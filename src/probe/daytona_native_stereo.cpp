@@ -17,6 +17,7 @@
 #include "daytona_auxiliary_surface_gate.hpp"
 #include "daytona_camera_profile_file.hpp"
 #include "daytona_clip_shader_runtime.hpp"
+#include "d3d9_projected_vb_observer.hpp"
 #include "daytona_calibrated_targets.hpp"
 #include "original_d3d9_draw_target_coverage.hpp"
 #include "verified_world_projection_epoch.hpp"
@@ -245,7 +246,8 @@ public:
                  const void* source,UINT stride,std::uint32_t caller,
                  unsigned family,Replay&& replay,
                  const void* indices=nullptr,D3DFORMAT index_format=D3DFMT_UNKNOWN,
-                 UINT min_vertex=0u,UINT declared_vertices=0u) {
+                 UINT min_vertex=0u,UINT declared_vertices=0u,
+                 UINT vertex_or_index_start=0u,INT base_vertex=0) {
         // An ordinary source-backed VB/IB Draw is replayed without modifying
         // game-managed VB/IB data. Only the separately proven Daytona UP
         // shader scene may receive the experimental two-eye X adjustment.
@@ -357,11 +359,12 @@ public:
             }
             if(valid && clip){
                 const auto elements_count=m2vr::drawprobe::PrimitiveSourceElementCount(primitive,count);
-                const std::size_t source_count=family==4u?declared_vertices:elements_count;
-                const std::size_t clip_bytes=source_count*32u;
+                const bool buffer_draw=family<=2u;
+                std::size_t source_count=family==4u?declared_vertices:elements_count;
+                std::size_t clip_bytes=source_count*32u;
                 IDirect3DVertexShader9* vs=nullptr;
                 IDirect3DVertexDeclaration9* decl=nullptr;
-                valid=(family==3u||family==4u) && source && stride==32u &&
+                valid=(buffer_draw || (source&&stride==32u)) &&
                     elements_count && source_count && source_count<=2048u && count>=2u &&
                     count<=m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles &&
                     original_vp.X==0 && original_vp.Y==0 &&
@@ -373,11 +376,11 @@ public:
                     std::array<D3DVERTEXELEMENT9,16> elements{};
                     UINT n=static_cast<UINT>(elements.size());
                     valid=SUCCEEDED(decl->GetDeclaration(elements.data(),&n)) &&
-                        m2vr::drawprobe::ExactDaytonaUPDeclaration(elements.data(),n,stride);
+                        m2vr::drawprobe::ExactDaytonaUPDeclaration(elements.data(),n,buffer_draw?32u:stride);
                     // Shader digest computation can allocate; release COM
                     // references even if the host allocator fails.
                     try{
-                        if(valid&&!ShaderDigestMatches(vs,rule->vertex_shader_sha256)){
+                        if(valid&&(buffer_draw||!ShaderDigestMatches(vs,rule->vertex_shader_sha256))){
                             auto* variant=calibrated_shaders_.Acquire(d,vs,rule->vertex_shader_sha256,max_vs_constants_);
                             valid=shader_replay.Prepare(d,variant);
                         }
@@ -387,7 +390,12 @@ public:
                 if(valid){
                     try{
                         std::vector<std::uint32_t> sequence,expanded;
-                        if(family==4u){
+                        if(buffer_draw){
+                            valid=m2vr::drawprobe::CopyOriginalShaderVBTopology(d,family==2u,primitive,
+                                vertex_or_index_start,base_vertex,min_vertex,declared_vertices,count,
+                                scratch_[0],expanded);
+                            clip_bytes=scratch_[0].size();source_count=clip_bytes/32u;
+                        }else if(family==4u){
                             std::array<std::uint8_t,768> index_copy{};
                             const auto index_bytes=std::size_t(elements_count)*
                                 (index_format==D3DFMT_INDEX16?2u:4u);
@@ -399,9 +407,12 @@ public:
                             sequence.resize(elements_count);
                             for(unsigned i=0;i<elements_count;++i)sequence[i]=i;
                         }
-                        valid=valid&&m2vr::drawprobe::ExpandOriginalTriangles(primitive,count,sequence,expanded);
-                        scratch_[0].resize(clip_bytes);scratch_[1].resize(clip_bytes);
-                        valid=valid&&GuardedCopy(scratch_[0].data(),source,clip_bytes);
+                        if(!buffer_draw){
+                            valid=valid&&m2vr::drawprobe::ExpandOriginalTriangles(primitive,count,sequence,expanded);
+                            scratch_[0].resize(clip_bytes);
+                            valid=valid&&GuardedCopy(scratch_[0].data(),source,clip_bytes);
+                        }
+                        scratch_[1].resize(clip_bytes);
                         if(valid){
                             std::memcpy(scratch_[1].data(),scratch_[0].data(),clip_bytes);
                             m2vr::drawprobe::PerspectiveCandidate fit{};
@@ -593,7 +604,7 @@ public:
         if(!original)return;
         DrawAny(d,p,n,nullptr,0u,caller,1u,[=](unsigned,const void*){
             return original(d,p,start,n);
-        });
+        },nullptr,D3DFMT_UNKNOWN,0u,0u,start,0);
     }
     void Indexed(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,INT base,
                  UINT min,UINT num,UINT start,UINT n,
@@ -601,7 +612,7 @@ public:
         if(!original)return;
         DrawAny(d,p,n,nullptr,0u,caller,2u,[=](unsigned,const void*){
             return original(d,p,base,min,num,start,n);
-        });
+        },nullptr,D3DFMT_UNKNOWN,min,num,start,base);
     }
     void IndexedUP(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT min,
                    UINT num,UINT n,const void* indices,D3DFORMAT format,

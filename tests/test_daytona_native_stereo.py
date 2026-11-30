@@ -1800,6 +1800,21 @@ class NativeStereoTest(unittest.TestCase):
             body=hooks.split("HRESULT STDMETHODCALLTYPE "+name+"(")[1].split("}",1)[0]
             self.assertIn("m2vr::daytona::IsEyeReplayActive()",body)
 
+    def test_calibrated_shader_buffers_keep_original_gpu_draw_and_restore(self):
+        gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
+        vb=(ROOT/"src/probe/d3d9_vb_material_bridge.cpp").read_text("utf-8")
+        clip=(ROOT/"src/probe/daytona_clip_shader_runtime.hpp").read_text("utf-8")
+        runtime=(ROOT/"src/probe/daytona_shader_epilogue_runtime.hpp").read_text("utf-8")
+        self.assertIn("CopyOriginalShaderVBTopology(d,family==2u",gpu)
+        self.assertIn("buffer_draw||!ShaderDigestMatches",gpu)
+        self.assertIn("CopyVBWindow(device,window,copy,stride,false,true)",vb)
+        self.assertIn("!lock.Release()",vb)
+        self.assertIn("shader_replay.Apply(d,eye)",gpu)
+        self.assertIn("shader_replay.Restore(d)",gpu)
+        self.assertIn("EvaluateShaderAffine(*affine,input,original[i])",clip)
+        self.assertIn("CreateVertexShader",runtime)
+        self.assertIn("SetVertexShader(variant->original)",runtime)
+
     def test_calibrated_shader_and_fixed_passes_use_actual_draw_replay(self):
         gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
         hooks=(ROOT/"src/probe/d3d9_probe.cpp").read_text("utf-8")

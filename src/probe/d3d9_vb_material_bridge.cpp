@@ -9,6 +9,7 @@
 #include "projected_up_world_source.hpp"
 #include "project_draw_correlator.hpp"
 #include "d3d9_projected_vb_observer.hpp"
+#include "daytona_up_decl_witness.hpp"
 #include "d3d9_vb_index_window.hpp"
 static_assert(m2vr::drawprobe::kMaxAuthenticatedProjectedCorners ==
     m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles*3u,
@@ -33,6 +34,10 @@ template<class T> struct ReadLock {
     bool locked=false;
     explicit ReadLock(T* p):resource(p){}
     ~ReadLock(){if(locked)resource->Unlock();}
+    bool Release()noexcept{
+        if(!locked)return false;
+        locked=false;return SUCCEEDED(resource->Unlock());
+    }
     ReadLock(const ReadLock&)=delete;
     ReadLock& operator=(const ReadLock&)=delete;
     bool Acquire(UINT offset,UINT size,void** data){
@@ -52,19 +57,30 @@ bool GuardRead(void* dst,const void* src,std::size_t size) noexcept {
 bool CopyVBWindow(IDirect3DDevice9* device,
                   const m2vr::drawprobe::VBVertexWindow& window,
                   std::vector<std::uint8_t>& bytes,UINT& stride,
-                  bool projected_screen=false) {
+                  bool projected_screen=false,bool shader_clip=false) {
     if(!device || !Model2VR_IsOriginalPrimaryD3D9Device(device) ||
        !window.count || window.count>2048u)return false;
     ComOwner<IDirect3DVertexBuffer9> vb;
     UINT stream_offset=0;
     if(FAILED(device->GetStreamSource(
            0,&vb.ptr,&stream_offset,&stride)) || !vb.ptr)return false;
-    DWORD fvf=0;
-    if(FAILED(device->GetFVF(&fvf)) ||
-       !(projected_screen ?
-         m2vr::drawprobe::ExactProjectedUPWorldFVF(fvf,stride) :
-         m2vr::drawprobe::DecodeWorldUpFVF(fvf,stride).eligible))
-        return false;
+    if(shader_clip){
+        ComOwner<IDirect3DVertexDeclaration9> declaration;
+        if(FAILED(device->GetVertexDeclaration(&declaration.ptr))||!declaration.ptr)return false;
+        std::array<D3DVERTEXELEMENT9,16> elements{};
+        UINT n=static_cast<UINT>(elements.size());
+        if(FAILED(declaration.ptr->GetDeclaration(elements.data(),&n))||
+           !m2vr::drawprobe::ExactDaytonaUPDeclaration(elements.data(),n,stride))return false;
+        UINT frequency=0;
+        if(FAILED(device->GetStreamSourceFreq(0,&frequency))||frequency!=1u)return false;
+    }else{
+        DWORD fvf=0;
+        if(FAILED(device->GetFVF(&fvf)) ||
+           !(projected_screen ?
+             m2vr::drawprobe::ExactProjectedUPWorldFVF(fvf,stride) :
+             m2vr::drawprobe::DecodeWorldUpFVF(fvf,stride).eligible))
+            return false;
+    }
     D3DVERTEXBUFFER_DESC desc{};
     if(FAILED(vb.ptr->GetDesc(&desc)) ||
        (desc.Usage&D3DUSAGE_WRITEONLY))return false;
@@ -80,7 +96,7 @@ bool CopyVBWindow(IDirect3DDevice9* device,
         void* mapped=nullptr;
         if(!lock.Acquire(static_cast<UINT>(offset),
                          static_cast<UINT>(size),&mapped))return false;
-        if(!GuardRead(bytes.data(),mapped,bytes.size()))return false;
+        if(!GuardRead(bytes.data(),mapped,bytes.size())||!lock.Release())return false;
     }
     return true;
 }
@@ -113,7 +129,7 @@ bool ReadIndicesTopology(IDirect3DDevice9* device,
         void* mapped=nullptr;
         if(!lock.Acquire(static_cast<UINT>(offset),
                          static_cast<UINT>(length),&mapped))return false;
-        if(!GuardRead(data.data(),mapped,data.size()))return false;
+        if(!GuardRead(data.data(),mapped,data.size())||!lock.Release())return false;
     }
     return m2vr::drawprobe::RemapIndexedTopology(
         data.data(),data.size(),desc.Format,topology,base_vertex,min_vertex,
@@ -401,6 +417,23 @@ extern "C" BOOL __stdcall Model2VR_AppendVerifiedProjectedD3D9IndexedVBTopologyT
 // function never enables world proof, touches emulator state or renders an
 // extra Draw. A failed LOCK is an ordinary unsupported source, not an error.
 namespace m2vr::drawprobe {
+bool CopyOriginalShaderVBTopology(IDirect3DDevice9* device,bool indexed,
+    D3DPRIMITIVETYPE topology,UINT start,INT base_vertex,UINT min_vertex,
+    UINT num_vertices,UINT triangles,std::vector<std::uint8_t>& vertices,
+    std::vector<std::uint32_t>& expanded)noexcept{
+    if(!device||triangles<2u||triangles>ProjectDrawCorrelator::kMaxJoinTriangles)return false;
+    try{
+        VBVertexWindow window{};
+        if(indexed){
+            if(!ReadIndicesTopology(device,topology,start,triangles,base_vertex,
+                min_vertex,num_vertices,window))return false;
+        }else if(!RemapSequentialTopology(start,topology,triangles,window))return false;
+        UINT stride=0;std::vector<std::uint8_t> copy;
+        if(!CopyVBWindow(device,window,copy,stride,false,true)||stride!=32u||
+           window.indices.size()!=std::size_t(triangles)*3u)return false;
+        vertices=std::move(copy);expanded=std::move(window.indices);return true;
+    }catch(...){return false;}
+}
 bool InspectProjectedD3D9VBTopologyJoin(
     IDirect3DDevice9* device,bool indexed,D3DPRIMITIVETYPE topology,
     UINT start_vertex,INT base_vertex,
