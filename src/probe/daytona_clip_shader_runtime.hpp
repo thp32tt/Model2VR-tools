@@ -54,11 +54,13 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     std::uint8_t* left,std::uint8_t* right,std::size_t bytes,
     drawprobe::PerspectiveCandidate& fit_out,
     const std::uint32_t* source_ids=nullptr,std::size_t source_count=0u,
-    const ShaderAffineVec* affine=nullptr,std::array<CameraMatrix,2>* adjustment=nullptr) noexcept {
+    const ShaderAffineVec* affine=nullptr,std::array<CameraMatrix,2>* adjustment=nullptr,
+    const ShaderEyeReplay* evaluator=nullptr) noexcept {
     using namespace m2vr::drawprobe;
     if(!left||!right||left==right||triangles<2u||
        triangles>ProjectDrawCorrelator::kMaxJoinTriangles||
-       !ClipPass(rule.pass)||(bool(affine)!=bool(adjustment)))return false;
+       !ClipPass(rule.pass)||(bool(affine||evaluator)!=bool(adjustment))||
+       (affine&&evaluator))return false;
     const auto corners=std::size_t(triangles)*3u;
     if(!source_ids)source_count=corners;
     if(!source_count||source_count>2048u||bytes!=source_count*32u)return false;
@@ -69,7 +71,8 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
         if(source_id>=source_count)return false;
         ShaderVec input{};
         std::memcpy(input.data(),left+source_id*32u,16u);
-        if(affine){if(!EvaluateShaderAffine(*affine,input,original[i]))return false;}
+        if(evaluator){if(!evaluator->Evaluate(left+source_id*32u,original[i]))return false;}
+        else if(affine){if(!EvaluateShaderAffine(*affine,input,original[i]))return false;}
         else original[i]=input;
         if(!CandidateClipToViewport(original[i].data(),vp.X,vp.Y,vp.Width,vp.Height,screen[i]))
             return false;

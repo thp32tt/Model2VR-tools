@@ -1,4 +1,4 @@
-#include "../src/probe/daytona_shader_epilogue.hpp"
+#include "../src/probe/daytona_shader_vertex_eval.hpp"
 using namespace m2vr::daytona;
 int main(){
     // Original shader computes position and another position-dependent
@@ -37,5 +37,29 @@ int main(){
     if(!BuildShaderEpilogue(vs3,std::size(vs3),256,p)||p.position!=2||
        !ShaderOutputAffine(p,c,affine)||!EvaluateShaderAffine(affine,{1,2,3,4},v)||
        v!=ShaderVec{1,2,3,4})return 7;
+    std::array<std::uint8_t,32> vertex{};
+    const ShaderVec position{2,3,4,5};
+    std::memcpy(vertex.data(),position.data(),16);
+    if(!BuildShaderEpilogue(nonlinear,std::size(nonlinear),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{4,9,16,25})return 8;
+    // POSITION output uses original UV and normalized D3DCOLOR.
+    const std::uint32_t attributes[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x8000000au,0x900f0001u,
+        0x0200001fu,0x80000005u,0x900f0002u,
+        0x03000005u,0x800f0000u,0x90e40000u,0x90e40001u,
+        0x03000002u,0xc00f0000u,0x80e40000u,0x90e40002u,0xffffu};
+    const std::uint32_t color=0xffff00ffu;
+    const float uv[2]{.25f,.5f};
+    std::memcpy(vertex.data()+16,&color,4);std::memcpy(vertex.data()+24,uv,8);
+    if(!BuildShaderEpilogue(attributes,std::size(attributes),16,p)||
+       ShaderOutputAffine(p,c,affine)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{2.25f,.5f,4,6})return 9;
+    // Undeclared/uninitialized temporary never passes a comparison.
+    const std::uint32_t unknown[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0300000du,0xc00f0000u,0x80e40000u,0x90e40000u,0xffffu};
+    if(!BuildShaderEpilogue(unknown,std::size(unknown),16,p)||
+       EvaluateShaderVertex(p,c,vertex.data(),v))return 10;
     return 0;
 }

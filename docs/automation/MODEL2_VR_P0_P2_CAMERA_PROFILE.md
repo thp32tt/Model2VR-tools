@@ -56,3 +56,7 @@ Private shader digest capture distinguishes strict pass-through (1), supported a
 ## Final color provenance
 
 A successful calibrated world draw marks only its slot-zero color. A complete verified surface copy propagates this identity to its destination. Full clears, fills and static uploads erase it; a frame cannot be published as stereo merely because an unrelated auxiliary world draw occurred. Texture-composited world whose final shader sampling is not independently proven remains fail-closed. This is intentionally conservative rather than a claim of complete effect coverage.
+
+## Numerical shader source evaluation
+
+The calibrated renderer retains the affine fast path and now also evaluates supported non-affine straight-line VS2/VS3 output on the original exact FLOAT4/D3DCOLOR/D3DCOLOR/FLOAT2 vertices and current constants. The real shader still executes on GPU with the position-only epilogue; numeric output must satisfy the original CPU correspondence and calibrated depth checks. Unknown, undefined or nonfinite position output fails closed. Control flow/relative addressing remain unsupported. Reference: Microsoft Learn VS3 instruction set (dx9-graphics-reference-asm-vs-instructions-vs-3-0).

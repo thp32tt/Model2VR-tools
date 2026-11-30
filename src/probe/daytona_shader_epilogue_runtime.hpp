@@ -1,5 +1,6 @@
 #pragma once
 #include "daytona_shader_epilogue.hpp"
+#include "daytona_shader_vertex_eval.hpp"
 #include "daytona_calibrated_camera.hpp"
 #include <d3d9.h>
 #include <bcrypt.h>
@@ -78,15 +79,22 @@ private:
 struct ShaderEyeReplay {
     ShaderVariant* variant=nullptr;
     ShaderAffineVec affine{};
+    ShaderConstants constants{};
+    bool affine_ready=false;
     std::array<float,16> saved{};
     std::array<CameraMatrix,2> transform{};
     bool Prepare(IDirect3DDevice9* d,ShaderVariant* entry)noexcept{
         if(!entry)return false;
-        ShaderConstants values{};
-        if(!ReadOriginalShaderConstants(d,entry->program,values)||
-           !ShaderOutputAffine(entry->program,values,affine)||
+        if(!ReadOriginalShaderConstants(d,entry->program,constants)||
            FAILED(d->GetVertexShaderConstantF(entry->program.spare_constant,saved.data(),4)))return false;
+        affine_ready=ShaderOutputAffine(entry->program,constants,affine);
         variant=entry;return true;
+    }
+    bool Evaluate(const std::uint8_t* bytes,ShaderVec& clip)const noexcept{
+        if(!variant||!bytes)return false;
+        if(affine_ready){ShaderVec input{};std::memcpy(input.data(),bytes,16);
+            return EvaluateShaderAffine(affine,input,clip);}
+        return EvaluateShaderVertex(variant->program,constants,bytes,clip);
     }
     bool Apply(IDirect3DDevice9* d,unsigned eye)const noexcept{
         if(!variant)return true;

@@ -1,0 +1,128 @@
+#pragma once
+// Numerical evaluation of the original VS2/VS3 position output on the
+// exact Daytona FLOAT4/D3DCOLOR/D3DCOLOR/FLOAT2 declaration. No approximation
+// is used to grant world ownership: every output must still join CPU source.
+#include "daytona_shader_epilogue.hpp"
+#include <cstring>
+#include <limits>
+namespace m2vr::daytona {
+inline float ShaderUnknown() noexcept {return std::numeric_limits<float>::quiet_NaN();}
+inline ShaderVec UnknownShaderVec()noexcept{
+    ShaderVec v{};v.fill(ShaderUnknown());return v;
+}
+inline ShaderVec DaytonaShaderColor(const std::uint8_t* bytes)noexcept{
+    std::uint32_t argb=0;std::memcpy(&argb,bytes,4);
+    return {float((argb>>16)&255u)/255.f,float((argb>>8)&255u)/255.f,
+            float(argb&255u)/255.f,float(argb>>24)/255.f};
+}
+inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& constants,
+    const std::uint8_t* bytes,ShaderVec& out)noexcept{
+    if(!bytes)return false;
+    std::array<ShaderVec,32> temp{};
+    std::array<ShaderVec,16> inputs{},outputs{};
+    for(auto& v:temp)v=UnknownShaderVec();
+    for(auto& v:inputs)v=UnknownShaderVec();
+    for(auto& v:outputs)v=UnknownShaderVec();
+    for(unsigned i=0;i<p.input_kind.size();++i){
+        switch(p.input_kind[i]){
+        case 1:std::memcpy(inputs[i].data(),bytes,16);break;
+        case 2:inputs[i]=DaytonaShaderColor(bytes+16);break;
+        case 3:inputs[i]=DaytonaShaderColor(bytes+20);break;
+        case 4:inputs[i]={0,0,0,1};std::memcpy(inputs[i].data(),bytes+24,8);break;
+        default:break;
+        }
+    }
+    const auto slot=[&](unsigned type,unsigned reg){
+        if(p.vs3)return type==6&&reg<12?reg:16u;
+        if(type==4&&reg<3)return reg;
+        if(type==5&&reg<2)return reg+3;
+        if(type==6&&reg<8)return reg+5;
+        return 16u;
+    };
+    const auto read=[&](std::uint32_t t){
+        auto raw=UnknownShaderVec();ShaderVec v{};
+        const auto type=ShType(t),reg=ShReg(t),mod=(t>>24)&15u;
+        if(type==0&&reg<temp.size())raw=temp[reg];
+        else if(type==1&&reg<inputs.size())raw=inputs[reg];
+        else if(type==2&&reg<p.constant_count)raw=p.defined[reg]?p.immediate[reg]:constants[reg];
+        else if(auto index=slot(type,reg);index<outputs.size())raw=outputs[index];
+        for(unsigned i=0;i<4;++i){
+            v[i]=raw[(t>>(16+2*i))&3u];
+            if(mod==11||mod==12)v[i]=std::abs(v[i]);
+            if(mod==1||mod==12)v[i]=-v[i];
+        }
+        return v;
+    };
+    const auto dot=[](const ShaderVec& a,const ShaderVec& b,unsigned n){
+        float sum=0;for(unsigned i=0;i<n;++i)sum+=a[i]*b[i];return sum;
+    };
+    const auto valid=[](float v){return std::isfinite(v);};
+    for(const auto& op:p.ops){
+        std::array<ShaderVec,3> s{};
+        for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j]);
+        const auto& a=s[0];const auto& b=s[1];const auto& c=s[2];
+        auto v=UnknownShaderVec();
+        if(auto rows=ShRows(op.opcode)){
+            for(unsigned j=0;j<rows;++j)v[j]=dot(a,read(op.src[1]+j),op.opcode<=21?4u:3u);
+        }else switch(op.opcode){
+        case 6:if(valid(a[0])&&a[0]!=0)v.fill(1.f/a[0]);break;
+        case 7:if(valid(a[0])&&a[0]!=0)v.fill(1.f/std::sqrt(std::abs(a[0])));break;
+        case 8:case 9:v.fill(dot(a,b,op.opcode==8?3u:4u));break;
+        case 14:if(valid(a[0]))v.fill(std::exp2(a[0]));break;
+        case 15:if(valid(a[0])&&a[0]!=0)v.fill(std::log2(std::abs(a[0])));break;
+        case 16:
+            v[0]=v[3]=1;
+            if(valid(a[0])){
+                v[1]=(std::max)(a[0],0.f);
+                if(a[0]<=0)v[2]=0;
+                else if(valid(a[1])&&valid(a[3]))
+                    v[2]=std::pow((std::max)(a[1],0.f),std::clamp(a[3],-128.f,128.f));
+            }
+            break;
+        case 17:v={1,a[1]*b[1],a[2],b[3]};break;
+        case 32:if(valid(a[0])&&valid(b[0]))v.fill(std::pow(std::abs(a[0]),b[0]));break;
+        case 33:v={a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],
+                    a[0]*b[1]-a[1]*b[0],ShaderUnknown()};break;
+        case 36:{
+            const float norm=dot(a,a,3);
+            if(valid(norm)&&norm>0)for(unsigned i=0;i<3;++i)v[i]=a[i]/std::sqrt(norm);
+            break;
+        }
+        default:
+            for(unsigned j=0;j<4;++j){
+                // Undefined inputs cannot be hidden by comparisons, MIN/MAX,
+                // or SAT. Leave unmodelled outputs unknown; GPU still runs
+                // all original operations for those independent varyings.
+                if(!valid(a[j])||(op.arity>=2&&!valid(b[j]))||(op.arity>=3&&!valid(c[j])))continue;
+                switch(op.opcode){
+                case 1:v[j]=a[j];break;
+                case 2:v[j]=a[j]+b[j];break;
+                case 3:v[j]=a[j]-b[j];break;
+                case 4:v[j]=a[j]*b[j]+c[j];break;
+                case 5:v[j]=a[j]*b[j];break;
+                case 10:v[j]=(std::min)(a[j],b[j]);break;
+                case 11:v[j]=(std::max)(a[j],b[j]);break;
+                case 12:v[j]=a[j]<b[j]?1.f:0.f;break;
+                case 13:v[j]=a[j]>=b[j]?1.f:0.f;break;
+                case 18:v[j]=a[j]*b[j]+(1.f-a[j])*c[j];break;
+                case 19:v[j]=a[j]-std::floor(a[j]);break;
+                case 35:v[j]=std::abs(a[j]);break;
+                default:break;
+                }
+            }
+        }
+        ShaderVec* dest=nullptr;
+        if(ShType(op.dst)==0&&ShReg(op.dst)<temp.size())dest=&temp[ShReg(op.dst)];
+        else if(auto index=slot(ShType(op.dst),ShReg(op.dst));index<outputs.size())dest=&outputs[index];
+        if(!dest)return false;
+        for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
+            if(!valid(v[j]))v[j]=ShaderUnknown();
+            else if(op.dst&0x00100000u)v[j]=std::clamp(v[j],0.f,1.f);
+            (*dest)[j]=v[j];
+        }
+    }
+    const auto v=outputs[p.vs3?p.position:0u];
+    for(auto x:v)if(!valid(x))return false;
+    out=v;return true;
+}
+}

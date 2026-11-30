@@ -70,6 +70,8 @@ struct ShaderEpilogue {
     bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
     std::array<bool,256> defined{},used{};
     std::array<bool,16> inputs{};
+    // Exact original declaration semantics: 1=position, 2/3=color0/1, 4=UV0.
+    std::array<unsigned,16> input_kind{};
     ShaderConstants immediate{};
     std::vector<Op> ops;
     std::vector<std::uint32_t> patched;
@@ -113,7 +115,10 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             const auto reg=ShReg(dst);const bool pos=(semantic&0x000f001fu)==0;
             if(ShType(dst)==1&&reg<p.inputs.size()){
                 if(p.inputs[reg])return false;p.inputs[reg]=true;
-                if(pos){if(p.position_input!=16)return false;p.position_input=reg;}
+                const auto usage=semantic&31u,index=(semantic>>16)&15u;
+                if(pos){if(p.position_input!=16)return false;p.position_input=reg;p.input_kind[reg]=1;}
+                else if(usage==10u&&index<2u)p.input_kind[reg]=2u+index;
+                else if(usage==5u&&!index)p.input_kind[reg]=4u;
             }else if(p.vs3&&ShType(dst)==6&&reg<outputs.size()){
                 if(outputs[reg])return false;outputs[reg]=true;
                 if(pos){if(p.position!=2048)return false;p.position=reg;}

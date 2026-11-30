@@ -419,8 +419,8 @@ public:
                             valid=ReprojectOriginalClipUP(calibrated_profile_,*rule,
                                 calibrated_pose_,original_vp,count,scratch_[0].data(),
                                 scratch_[1].data(),clip_bytes,fit,expanded.data(),source_count,
-                                shader_replay.variant?&shader_replay.affine:nullptr,
-                                shader_replay.variant?&shader_replay.transform:nullptr);
+                                nullptr,shader_replay.variant?&shader_replay.transform:nullptr,
+                                shader_replay.variant?&shader_replay:nullptr);
                             if(valid&&calibrated_world){
                                 const auto result=calibrated_clip_epoch_.Admit(
                                     calibrated_pose_.sequence,rule->projector,
