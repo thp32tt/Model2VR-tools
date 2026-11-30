@@ -61,7 +61,7 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
         if(!(in>>rule.family>>rule.caller>>pass)||rule.family<1u||
            rule.family>4u||!rule.caller||pass<1u||pass>(v2?6u:4u))return false;
         rule.pass=static_cast<CalibratedPass>(pass);
-        if(ClipPass(rule.pass) && (rule.family!=3u ||
+        if(ClipPass(rule.pass) && ((rule.family!=3u&&rule.family!=4u) ||
            !(in>>rule.projector>>rule.geometry_command>>rule.vertex_shader_sha256) ||
            !rule.projector||!rule.geometry_command||!ValidDigest(rule.vertex_shader_sha256)))
             return false;

@@ -81,5 +81,25 @@ int main(){
     lp=original;rp=original;
     if(ReprojectOriginalClipUP(clip_profile,badrule,frame,vp,2,
         lp.data(),rp.data(),lp.size(),fit)||lp!=original||rp!=original)return 13;
+    // Actual shader operations on independent varyings are allowed, and
+    // temp-register position copies preserve exact component provenance.
+    const std::uint32_t arithmetic[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x8000000au,0x900f0001u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x03000005u,0xd00f0000u,0x90e40001u,0xa0e40000u,
+        0x02000001u,0xc00f0000u,0x80e40000u,0x0000ffffu};
+    if(!ClipPositionPassthrough(arithmetic,std::size(arithmetic)))return 14;
+    auto contaminated=std::to_array(arithmetic);
+    contaminated[12]=0x90e40000u;
+    if(ClipPositionPassthrough(contaminated.data(),contaminated.size()))return 15;
+    // Shared vertices can now be used by the real triangle-strip/fan or
+    // indexed-UP path; source IDs cannot borrow a different capture.
+    const std::uint32_t shared[]{0,1,2,2,3,4,4,5,0};
+    lp=original;rp=original;
+    if(!ReprojectOriginalClipUP(clip_profile,rule,frame,vp,3,
+        lp.data(),rp.data(),lp.size(),fit,shared,6)||lp==rp)return 16;
+    for(unsigned i=0;i<6;++i)for(unsigned j=16;j<32;++j)
+        if(lp[32*i+j]!=original[32*i+j]||rp[32*i+j]!=original[32*i+j])return 17;
     return 0;
 }

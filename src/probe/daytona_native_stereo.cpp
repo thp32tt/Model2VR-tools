@@ -215,7 +215,9 @@ public:
     template<class Replay>
     void DrawAny(IDirect3DDevice9* d,D3DPRIMITIVETYPE primitive,UINT count,
                  const void* source,UINT stride,std::uint32_t caller,
-                 unsigned family,Replay&& replay) {
+                 unsigned family,Replay&& replay,
+                 const void* indices=nullptr,D3DFORMAT index_format=D3DFMT_UNKNOWN,
+                 UINT min_vertex=0u,UINT declared_vertices=0u) {
         // An ordinary source-backed VB/IB Draw is replayed without modifying
         // game-managed VB/IB data. Only the separately proven Daytona UP
         // shader scene may receive the experimental two-eye X adjustment.
@@ -322,11 +324,13 @@ public:
                 }
             }
             if(valid && clip){
-                const std::size_t clip_bytes=std::size_t(count)*96u;
+                const auto elements_count=m2vr::drawprobe::PrimitiveSourceElementCount(primitive,count);
+                const std::size_t source_count=family==4u?declared_vertices:elements_count;
+                const std::size_t clip_bytes=source_count*32u;
                 IDirect3DVertexShader9* vs=nullptr;
                 IDirect3DVertexDeclaration9* decl=nullptr;
-                valid=family==3u && source && stride==32u &&
-                    primitive==D3DPT_TRIANGLELIST && count>=2u &&
+                valid=(family==3u||family==4u) && source && stride==32u &&
+                    elements_count && source_count && source_count<=2048u && count>=2u &&
                     count<=m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles &&
                     original_vp.X==0 && original_vp.Y==0 &&
                     original_vp.Width==width_ && original_vp.Height==height_ &&
@@ -346,14 +350,28 @@ public:
                 Drop(vs);Drop(decl);
                 if(valid){
                     try{
+                        std::vector<std::uint32_t> sequence,expanded;
+                        if(family==4u){
+                            std::array<std::uint8_t,768> index_copy{};
+                            const auto index_bytes=std::size_t(elements_count)*
+                                (index_format==D3DFMT_INDEX16?2u:4u);
+                            valid=indices && index_bytes<=index_copy.size() &&
+                                GuardedCopy(index_copy.data(),indices,index_bytes) &&
+                                m2vr::drawprobe::RemapIndexedUPSourceElements(index_copy.data(),index_bytes,
+                                    index_format,min_vertex,declared_vertices,elements_count,sequence);
+                        }else{
+                            sequence.resize(elements_count);
+                            for(unsigned i=0;i<elements_count;++i)sequence[i]=i;
+                        }
+                        valid=valid&&m2vr::drawprobe::ExpandOriginalTriangles(primitive,count,sequence,expanded);
                         scratch_[0].resize(clip_bytes);scratch_[1].resize(clip_bytes);
-                        valid=GuardedCopy(scratch_[0].data(),source,clip_bytes);
+                        valid=valid&&GuardedCopy(scratch_[0].data(),source,clip_bytes);
                         if(valid){
                             std::memcpy(scratch_[1].data(),scratch_[0].data(),clip_bytes);
                             m2vr::drawprobe::PerspectiveCandidate fit{};
                             valid=ReprojectOriginalClipUP(calibrated_profile_,*rule,
                                 calibrated_pose_,original_vp,count,scratch_[0].data(),
-                                scratch_[1].data(),clip_bytes,fit);
+                                scratch_[1].data(),clip_bytes,fit,expanded.data(),source_count);
                             if(valid&&calibrated_world){
                                 const auto result=calibrated_clip_epoch_.Admit(
                                     calibrated_pose_.sequence,rule->projector,
@@ -416,7 +434,7 @@ public:
         }
         const bool bounded_up=source && stride>=16u && stride<=256u && count<=512u;
         const std::size_t bytes=bounded_up?std::size_t{count}*3u*stride:0u;
-        if(!profile_requested_ && bounded_up && caller==0x000BABADu && primitive==D3DPT_TRIANGLELIST &&
+        if(!profile_requested_ && bounded_up && family==3u && caller==0x000BABADu && primitive==D3DPT_TRIANGLELIST &&
            stride==32u && bytes<=49152u) {
             DWORD fvf=1,z=0,alpha=1;
             IDirect3DVertexShader9* vs=nullptr;
@@ -546,9 +564,9 @@ public:
         if(!original||!indices||!vertices||!stride)return;
         // IndexedUP stream-relative source indexing is preserved verbatim;
         // no false per-vertex scene shift or unproven index remapping.
-        DrawAny(d,p,n,nullptr,0u,caller,4u,[=](unsigned,const void*){
-            return original(d,p,min,num,n,indices,format,vertices,stride);
-        });
+        DrawAny(d,p,n,vertices,stride,caller,4u,[=](unsigned,const void* eye_vertices){
+            return original(d,p,min,num,n,indices,format,eye_vertices,stride);
+        },indices,format,min,num);
     }
     // Restore a successful original system-memory-to-backbuffer copy into
     // both eyes. Validate geometry before issuing either eye call.

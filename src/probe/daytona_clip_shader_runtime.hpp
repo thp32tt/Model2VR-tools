@@ -3,6 +3,8 @@
 #include "daytona_clip_shader_profile.hpp"
 #include "daytona_up_decl_witness.hpp"
 #include "project_draw_correlator.hpp"
+#include "d3d9_primitive_topology.hpp"
+#include "d3d9_indexed_up_window.hpp"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -49,22 +51,27 @@ inline bool ClipFitAxes(const drawprobe::PerspectiveCandidate& fit,
 inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRule& rule,
     const pose::Frame& pose,const D3DVIEWPORT9& vp,unsigned triangles,
     std::uint8_t* left,std::uint8_t* right,std::size_t bytes,
-    drawprobe::PerspectiveCandidate& fit_out) noexcept {
+    drawprobe::PerspectiveCandidate& fit_out,
+    const std::uint32_t* source_ids=nullptr,std::size_t source_count=0u) noexcept {
     using namespace m2vr::drawprobe;
     if(!left||!right||left==right||triangles<2u||
        triangles>ProjectDrawCorrelator::kMaxJoinTriangles||
-       bytes!=std::size_t(triangles)*96u||!ClipPass(rule.pass))return false;
+       !ClipPass(rule.pass))return false;
+    const auto corners=std::size_t(triangles)*3u;
+    if(!source_ids)source_count=corners;
+    if(!source_count||source_count>2048u||bytes!=source_count*32u)return false;
     std::array<ProjectedDrawVertex,kMaxOriginalProjectionSamples> screen{};
     std::array<std::array<float,4>,kMaxOriginalProjectionSamples> original{};
-    const auto corners=std::size_t(triangles)*3u;
     for(std::size_t i=0;i<corners;++i){
-        std::memcpy(original[i].data(),left+i*32u,16u);
+        const auto source_id=source_ids?source_ids[i]:i;
+        if(source_id>=source_count)return false;
+        std::memcpy(original[i].data(),left+source_id*32u,16u);
         if(!CandidateClipToViewport(original[i].data(),vp.X,vp.Y,vp.Width,vp.Height,screen[i]))
             return false;
         if(original[i][2]<0.f||original[i][2]>original[i][3])return false;
     }
     const auto joined=ThreadProjectDrawCorrelator().MatchTriangleList(
-        CurrentProjectDrawEpoch(),screen.data(),corners);
+        CurrentProjectDrawEpoch(),screen.data(),corners,source_ids);
     if(!joined.StableOriginalProjectionProvenance()||
        joined.camera_sample_count!=corners||
        joined.common_source_caller_rva!=rule.projector||
@@ -101,8 +108,9 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     // Preserve original color/specular/UV and material. Only clip POSITION
     // changes, and BOTH eyes are committed after the entire batch succeeds.
     for(std::size_t i=0;i<corners;++i){
-        std::memcpy(left+i*32u,staged[0][i].data(),16u);
-        std::memcpy(right+i*32u,staged[1][i].data(),16u);
+        const auto source_id=source_ids?source_ids[i]:i;
+        std::memcpy(left+source_id*32u,staged[0][i].data(),16u);
+        std::memcpy(right+source_id*32u,staged[1][i].data(),16u);
     }
     fit_out=fit;
     return true;

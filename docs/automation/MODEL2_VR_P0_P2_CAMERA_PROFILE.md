@@ -26,3 +26,7 @@ Set MODEL2VR_CAPTURE_SHADER_DIGEST=1 for local private diagnostics to record dig
 ## Private candidate extraction
 
 `python tools/model2_up_draw_outcomes.py <local-original.csv> --output <private-report.json>` now extracts same-witness shader digest, CPU projector, geometry command and candidate basis signs only after unique projector population and successful physical Draw/Present. Compare independent race and nonrace captures locally. No world authorization or metric scale is inferred. The synthetic native test also exercises original clip-UP reprojection and unchanged color/UV bytes, including atomic rejection on wrong geometry command.
+
+## Extended shader and UP topology implementation
+
+Straight-line original VS2/VS3 arithmetic on position-independent color/UV/constants is now admitted by component provenance; exact position through temporaries/swizzles is supported. Any position-dependent varying or nonidentity clip position is rejected. GPU executes the original shader; this is not a universal shader interpreter. Clip rules now accept family 4 indexed UP; source index windows are copied and checked, list/strip/fan are expanded for CPU witness joining, then original topology/indexing is retained during GPU replay. Shared source vertices are matched with original vertex identities. The 64-triangle and 2048-declared-vertex bounds remain. No original shader or calibration is bundled.
