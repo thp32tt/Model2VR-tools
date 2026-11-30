@@ -60,3 +60,7 @@ A successful calibrated world draw marks only its slot-zero color. A complete ve
 ## Numerical shader source evaluation
 
 The calibrated renderer retains the affine fast path and now also evaluates supported non-affine straight-line VS2/VS3 output on the original exact FLOAT4/D3DCOLOR/D3DCOLOR/FLOAT2 vertices and current constants. The real shader still executes on GPU with the position-only epilogue; numeric output must satisfy the original CPU correspondence and calibrated depth checks. Unknown, undefined or nonfinite position output fails closed. Control flow/relative addressing remain unsupported. Reference: Microsoft Learn VS3 instruction set (dx9-graphics-reference-asm-vs-instructions-vs-3-0).
+
+## Private shader evidence across original UP topologies
+
+The actual read-only sampled source path now handles list, strip and fan plus 16/32-bit IndexedUP with the real original index identities. Numeric shader evaluation is represented by diagnostic mode 3; private candidates still require complete same-witness CPU source, genuine Draw and Present outcomes, and independent review. Family 3 and 4 are separate identities, never merged in the profile builder. No new proprietary data is stored by this implementation.

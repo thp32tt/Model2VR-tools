@@ -1456,7 +1456,8 @@ void ObserveProjectionFit(IDirect3DDevice9* dev,std::uint64_t witness,
 std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                             void* caller,UINT stride,
                             D3DPRIMITIVETYPE topology,
-                            UINT primitive_count,const void* vertices);
+                            UINT primitive_count,const void* vertices,
+                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count);
 std::uint64_t ObserveUP(IDirect3DDevice9* dev,unsigned family,
                D3DPRIMITIVETYPE type,UINT primitive_count,void* caller,
                const void* vertices,UINT stride,const void* indices=nullptr,
@@ -1470,7 +1471,7 @@ std::uint64_t ObserveUP(IDirect3DDevice9* dev,unsigned family,
     if(FAILED(dev->GetFVF(&fvf)))return 0u;
     if(fvf==0u) {
         return ObserveUnknownUpLayout(dev,family,caller,stride,type,
-                                      primitive_count,vertices);
+                                      primitive_count,vertices,indices,index_format,first,vertex_count);
     }
     if((fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZ){
         return ObserveWorldUP(dev,family,type,primitive_count,caller,
@@ -1643,7 +1644,8 @@ void ObserveProjectionFit(IDirect3DDevice9* dev,std::uint64_t witness,
 std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                             void* caller,UINT stride,
                             D3DPRIMITIVETYPE topology,
-                            UINT primitive_count,const void* vertices) {
+                            UINT primitive_count,const void* vertices,
+                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count) {
     if(!dev || family<3u || family>4u)return 0u;
     const auto id=g_witness_serial.fetch_add(
         1u,std::memory_order_relaxed)+1u;
@@ -1660,7 +1662,9 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
             sizeof(value))==1u && value[0]=='1';
     }();
     m2vr::daytona::ShaderAffineVec diagnostic_affine{};
-    bool affine_ready=false;
+    bool affine_ready=false,numeric_ready=false;
+    m2vr::daytona::ShaderEpilogue diagnostic_program{};
+    m2vr::daytona::ShaderConstants diagnostic_constants{};
     if(vs&&capture_shader_digest){
         try{
             std::array<unsigned char,32> digest{};bool pass=false;
@@ -1671,16 +1675,15 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                     D3DCAPS9 caps{};
                     std::vector<std::uint32_t> code;
                     std::string sha;
-                    m2vr::daytona::ShaderEpilogue program{};
-                    m2vr::daytona::ShaderConstants values{};
-                    affine_ready=SUCCEEDED(dev->GetDeviceCaps(&caps))&&
+                    numeric_ready=SUCCEEDED(dev->GetDeviceCaps(&caps))&&
                         m2vr::daytona::ReadAffineShaderCode(vs,code,sha)&&
-                        m2vr::daytona::BuildShaderEpilogue(code.data(),code.size(),caps.MaxVertexShaderConst,program)&&
-                        m2vr::daytona::ReadOriginalShaderConstants(dev,program,values)&&
-                        m2vr::daytona::ShaderOutputAffine(program,values,diagnostic_affine);
+                        m2vr::daytona::BuildShaderEpilogue(code.data(),code.size(),caps.MaxVertexShaderConst,diagnostic_program)&&
+                        m2vr::daytona::ReadOriginalShaderConstants(dev,diagnostic_program,diagnostic_constants);
+                    affine_ready=numeric_ready&&m2vr::daytona::ShaderOutputAffine(
+                        diagnostic_program,diagnostic_constants,diagnostic_affine);
                 }
                 m2vr::LogEvent("model2_d3d9_private_vs_digest_lo",id,words[0],words[1],
-                    pass?1u:affine_ready?2u:0u);
+                    pass?1u:affine_ready?2u:numeric_ready?3u:0u);
                 m2vr::LogEvent("model2_d3d9_private_vs_digest_hi",id,words[2],words[3],0u);
             }
         }catch(...){}
@@ -1716,107 +1719,80 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
             (std::uint64_t{e.Method}<<16)|
             (std::uint64_t{e.Usage}<<8)|e.UsageIndex);
     }
-    // After v3 confirmed exactly this 32-byte declaration on *real*
-    // Daytona DrawPrimitiveUP, safely witness only its first triangle.
-    // FVF=0 alone is insufficient: reject any other declaration,
-    // stride, topology, missing shaders or indexed-source mapping.
-    // No GPU state is changed, and source vertices are never replayed.
-    if(family!=3u || !vertices || topology!=D3DPT_TRIANGLELIST ||
-       !primitive_count || vs_status!=2u || ps_status!=2u ||
-       !m2vr::drawprobe::ExactDaytonaUPDeclaration(
-           elements.data(),count,stride))return id;
-    std::array<m2vr::drawprobe::DaytonaUPVertex,3> samples{};
-    for(unsigned i=0;i<3u;++i) {
-        std::array<std::uint8_t,32> bytes{};
-        const std::size_t source_offset=std::size_t{i}*stride;
-        if(!SafeReadBytes(vertices,source_offset,bytes.data(),16u) ||
-           !SafeReadBytes(vertices,source_offset+24u,
-                          bytes.data()+24u,8u) ||
-           !m2vr::drawprobe::DecodeDaytonaUPVertex(bytes,samples[i]))
-            return id;
+    // Preserve original triangle order and true source vertex identity
+    // across list/strip/fan and IndexedUP. Sample only eight triangles;
+    // no new GPU draw, index rewrite or game-owned memory mutation.
+    using namespace m2vr::drawprobe;
+    if(!vertices||!primitive_count||vs_status!=2u||ps_status!=2u||
+       !ExactDaytonaUPDeclaration(elements.data(),count,stride))return id;
+    constexpr unsigned max_vertices=3u*ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles;
+    const unsigned limit=(std::min)(primitive_count,
+        static_cast<UINT>(ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles));
+    const auto n=PrimitiveSourceElementCount(topology,limit);
+    if(!n||n>max_vertices)return id;
+    std::vector<std::uint32_t> sequence,triangle_ids;
+    if(family==4u){
+        if(!indices||(index_format!=D3DFMT_INDEX16&&index_format!=D3DFMT_INDEX32))return id;
+        const unsigned index_bytes=index_format==D3DFMT_INDEX16?2u:4u;
+        std::array<std::uint8_t,max_vertices*4> copy{};
+        for(unsigned i=0;i<n;++i)
+            if(!SafeReadBytes(indices,std::size_t(i)*index_bytes,copy.data()+i*index_bytes,index_bytes))return id;
+        if(!RemapIndexedUPSourceElements(copy.data(),std::size_t(n)*index_bytes,
+            index_format,first,vertex_count,n,sequence))return id;
+    }else{
+        sequence.resize(n);for(unsigned i=0;i<n;++i)sequence[i]=i;
     }
-    m2vr::LogEvent("model2_d3d9_up_position_source",id,
-        CallerRva(caller),primitive_count,3u);
-    // Bind the known shader-UP witness to the original Present frame.
+    if(!ExpandOriginalTriangles(topology,limit,sequence,triangle_ids))return id;
+    std::array<DaytonaUPVertex,max_vertices> samples{};
+    std::array<m2vr::daytona::ShaderVec,max_vertices> clip_outputs{};
+    std::array<ProjectedDrawVertex,max_vertices> batch_vertices{};
+    D3DVIEWPORT9 vp{};
+    const bool valid_view=SUCCEEDED(dev->GetViewport(&vp))&&vp.MinZ==0.f&&vp.MaxZ==1.f;
+    unsigned valid_triangles=0;
+    for(unsigned tri=0;tri<limit;++tri){
+        bool valid=true;
+        for(unsigned j=0;j<3;++j){
+            const auto corner=tri*3+j;
+            const auto offset=std::size_t(triangle_ids[corner])*stride;
+            std::array<std::uint8_t,32> bytes{};
+            if(!SafeReadBytes(vertices,offset,bytes.data(),16u)||
+               !SafeReadBytes(vertices,offset+16u,bytes.data()+16u,16u)||
+               !DecodeDaytonaUPVertex(bytes,samples[corner])){valid=false;break;}
+            auto clip=samples[corner].position;
+            if(affine_ready){
+                if(!m2vr::daytona::EvaluateShaderAffine(diagnostic_affine,samples[corner].position,clip)){
+                    valid=false;break;}
+            }else if(numeric_ready&&!m2vr::daytona::EvaluateShaderVertex(
+                diagnostic_program,diagnostic_constants,bytes.data(),clip)){valid=false;break;}
+            clip_outputs[corner]=clip;
+            if(!valid_view||!CandidateClipToViewport(clip.data(),vp.X,vp.Y,vp.Width,vp.Height,
+                batch_vertices[corner])){valid=false;break;}
+        }
+        if(!valid)break;
+        ++valid_triangles;
+    }
+    // First raw triangle remains the historical source witness. Never
+    // manufacture missing shader output or log raw additional color bytes.
+    if(!valid_triangles)return id;
+    m2vr::LogEvent("model2_d3d9_up_position_source",id,CallerRva(caller),primitive_count,3u);
     m2vr::LogEvent("model2_d3d9_up_layout_frame",id,
-        g_present_count.load(std::memory_order_relaxed)+1u,
-        CallerRva(caller),0u);
-    for(unsigned i=0;i<3u;++i) {
+        g_present_count.load(std::memory_order_relaxed)+1u,CallerRva(caller),0u);
+    for(unsigned i=0;i<3u;++i){
         const auto& v=samples[i];
         m2vr::LogEvent("model2_d3d9_up_position",id,i,
-            m2vr::drawprobe::PackPair(v.position[0],v.position[1]),
-            m2vr::drawprobe::PackPair(v.position[2],v.position[3]));
+            PackPair(v.position[0],v.position[1]),PackPair(v.position[2],v.position[3]));
         m2vr::LogEvent("model2_d3d9_up_uv",id,i,
-            m2vr::drawprobe::PackPair(v.texcoord[0],v.texcoord[1]),0u);
+            PackPair(v.texcoord[0],v.texcoord[1]),0u);
     }
-    // Evidence only: evaluate a supported original affine vertex shader
-    // using actual float constants, or retain the historical raw-position
-    // diagnostic. Only a proven shader mode can form a profile candidate.
-    const auto to_screen=[&](const m2vr::drawprobe::DaytonaUPVertex& vertex,
-                             const D3DVIEWPORT9& vp,
-                             m2vr::drawprobe::ProjectedDrawVertex& screen)noexcept{
-        auto clip=vertex.position;
-        if(affine_ready&&!m2vr::daytona::EvaluateShaderAffine(
-            diagnostic_affine,vertex.position,clip))return false;
-        return m2vr::drawprobe::CandidateClipToViewport(
-            clip.data(),vp.X,vp.Y,vp.Width,vp.Height,screen);
-    };
-    // Compare output viewport pixels to native CPU projector
-    // witnesses from the same thread/Present epoch. Unknown shader WVP
-    // must never be promoted to a calibrated 6DoF game camera.
-    D3DVIEWPORT9 vp{};
-    if(SUCCEEDED(dev->GetViewport(&vp)) &&
-       vp.MinZ==0.f && vp.MaxZ==1.f){
-        std::array<m2vr::drawprobe::ProjectedDrawVertex,3> screen{};
-        bool candidate=true;
-        for(unsigned i=0;i<3u;++i){
-            if(!to_screen(samples[i],vp,screen[i])){
-                candidate=false;break;
-            }
-        }
-        if(candidate){
-            const auto join=m2vr::drawprobe::ThreadProjectDrawCorrelator().Match(
-                m2vr::drawprobe::CurrentProjectDrawEpoch(),
-                screen.data(),screen.size());
-            m2vr::LogEvent("model2_d3d9_cpu_shader_up_join",id,
-                join.matched,join.ambiguous,join.source_caller_rva);
-            // The earlier witness stopped after the first triangle even
-            // for hundreds of original shader-UP world candidates. Sample
-            // up to seven more, never read shader bytecode or change state.
-            constexpr unsigned max_vertices=
-                3u*m2vr::drawprobe::ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles;
-            std::array<m2vr::drawprobe::ProjectedDrawVertex,max_vertices>
-                batch_vertices{};
-            for(unsigned i=0;i<3u;++i)batch_vertices[i]=screen[i];
-            unsigned valid_triangles=1u;
-            const unsigned limit=primitive_count<
-                m2vr::drawprobe::ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles?
-                primitive_count:static_cast<unsigned>(
-                m2vr::drawprobe::ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles);
-            for(unsigned tri=1u;tri<limit;++tri){
-                bool valid=true;
-                for(unsigned j=0u;j<3u;++j){
-                    const std::size_t vertex_index=std::size_t(tri)*3u+j;
-                    std::array<std::uint8_t,32> bytes{};
-                    m2vr::drawprobe::DaytonaUPVertex vertex{};
-                    if(!SafeReadBytes(vertices,vertex_index*stride,
-                                      bytes.data(),16u) ||
-                       !SafeReadBytes(vertices,vertex_index*stride+24u,
-                                      bytes.data()+24u,8u) ||
-                       !m2vr::drawprobe::DecodeDaytonaUPVertex(bytes,vertex) ||
-                       !to_screen(vertex,vp,batch_vertices[vertex_index])){
-                        valid=false;break;
-                    }
-                }
-                if(!valid)break; // never count a partial triangle
-                ++valid_triangles;
-            }
-            const auto batch=
-                m2vr::drawprobe::ThreadProjectDrawCorrelator()
-                    .MatchTriangleList(
-                        m2vr::drawprobe::CurrentProjectDrawEpoch(),
-                        batch_vertices.data(),
-                        std::size_t(valid_triangles)*3u);
+    {
+        const auto& correlator=ThreadProjectDrawCorrelator();
+        const auto epoch=CurrentProjectDrawEpoch();
+        const auto join=correlator.Match(epoch,batch_vertices.data(),3u);
+        m2vr::LogEvent("model2_d3d9_cpu_shader_up_join",id,
+            join.matched,join.ambiguous,join.source_caller_rva);
+        {
+            const auto batch=correlator.MatchTriangleList(epoch,batch_vertices.data(),
+                std::size_t(valid_triangles)*3u,triangle_ids.data());
             m2vr::LogEvent("model2_d3d9_cpu_shader_up_join_batch",id,
                 (std::uint64_t{batch.inspected}<<32)|batch.complete,
                 (std::uint64_t{batch.partial}<<32)|batch.ambiguous,

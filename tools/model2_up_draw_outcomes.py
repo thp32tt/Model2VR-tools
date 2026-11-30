@@ -110,10 +110,10 @@ def shader_profile_candidate(rec):
     hi = rec.get("shader_digest_hi")
     fit = rec.get("projection_fit")
     quality = rec.get("projection_quality")
-    if (rec.get("kind") != "shader_decl" or rec.get("family") != 3 or
+    if (rec.get("kind") != "shader_decl" or rec.get("family") not in (3, 4) or
             rec.get("stride") != 32 or not all((lo, hi, fit, quality))):
         return None
-    if lo[2] not in (1, 2) or hi[2] != 0 or fit[0] != rec["join"][2]:
+    if lo[2] not in (1, 2, 3) or hi[2] != 0 or fit[0] != rec["join"][2]:
         return None
     if quality[0] != rec["fit_population"][0] or quality[2] != 0:
         return None
@@ -126,7 +126,7 @@ def shader_profile_candidate(rec):
     digest = b"".join(w.to_bytes(8, "little") for w in (*lo[:2], *hi[:2])).hex()
     if not int(digest, 16):
         return None
-    return (rec["caller"], fit[0], rec["shader_geometry"][0], digest,
+    return (rec["family"], rec["caller"], fit[0], rec["shader_geometry"][0], digest,
             1 if sx > 0 else -1, -1 if sy > 0 else 1,
             -1 if depth > 0 else 1)
 
@@ -834,9 +834,9 @@ def audit_csv(path):
             for (kind, family, caller), frames in sorted(caller_frames.items())
         ],
         "shader_profile_candidates": [
-            {"caller_rva": key[0], "projector_rva": key[1],
-             "geometry_command": key[2], "vertex_shader_sha256": key[3],
-             "view_to_xr_diagonal_candidate": list(key[4:]),
+            {"original_draw_family": key[0], "caller_rva": key[1], "projector_rva": key[2],
+             "geometry_command": key[3], "vertex_shader_sha256": key[4],
+             "view_to_xr_diagonal_candidate": list(key[5:]),
              "distinct_original_present_frames": len(frames),
              "world_pass_authorized": False}
             for key, frames in sorted(shader_frames.items())
