@@ -97,10 +97,10 @@ def build_profile(exe_sha, reports, review):
     scale = derive_scale(review["reference_lengths"])
     # Near/far are measured source projection distances in game units,
     # not guessed real-world view range; convert with calibrated scale.
-    near = positive(review["near_game_units"]) / scale
-    far = positive(review["far_game_units"]) / scale
-    if not .001 <= near < far <= 1e6:
-        raise ValueError("invalid calibrated clipping distances")
+    manual_depth = "near_game_units" in review or "far_game_units" in review
+    if manual_depth and not all(k in review for k in ("near_game_units", "far_game_units")):
+        raise ValueError("near and far must be provided together")
+    measured_depth = []
     all_candidates = {}
     for stage in STAGES:
         report = reports[stage]
@@ -112,7 +112,8 @@ def build_profile(exe_sha, reports, review):
             key = candidate_key(item)
             if key in candidates:
                 raise ValueError("duplicate candidate key")
-            candidates[key] = uint(item["distinct_original_present_frames"], 10000000)
+            uint(item["distinct_original_present_frames"], 10000000)
+            candidates[key] = item
         all_candidates[stage] = candidates
     rules = review["rules"]
     if not isinstance(rules, list) or not 1 <= len(rules) <= 128:
@@ -135,7 +136,7 @@ def build_profile(exe_sha, reports, review):
             elif basis != key[-1]:
                 raise ValueError("conflicting measured camera axes")
             stages = ("race_a", "race_b") if kind == 5 else ("sky",)
-            if any(all_candidates[stage].get(key, 0) < 2 for stage in stages):
+            if any(all_candidates[stage].get(key, {}).get("distinct_original_present_frames", 0) < 2 for stage in stages):
                 raise ValueError("missing repeated original shader/CPU candidate")
             if kind == 5:
                 # A world caller/command/VS identity must not also appear
@@ -143,6 +144,20 @@ def build_profile(exe_sha, reports, review):
                 if any(any(other[:5] == key[:5] for other in all_candidates[stage])
                        for stage in CONTROLS):
                     raise ValueError("world candidate reused in a control")
+                for stage in stages:
+                    item = all_candidates[stage][key]
+                    pairs = item.get("clip_depth_fit_frames", [])
+                    if item.get("clip_depth_fit_conflicts", 0):
+                        raise ValueError("contradictory original clipping measurements")
+                    if not manual_depth and len(pairs) < 2:
+                        raise ValueError("need two independent depth-fit frames per race")
+                    for pair in pairs:
+                        if not isinstance(pair, list) or len(pair) != 2:
+                            raise ValueError("invalid clipping fit")
+                        n, f = map(positive, pair)
+                        if not n < f:
+                            raise ValueError("invalid clipping fit range")
+                        measured_depth.append((n, f))
                 world = True
             lines.append(f"{family} {caller} {kind} {key[2]} {key[3]} {key[4]}")
         elif kind in (2, 3, 4):
@@ -151,6 +166,18 @@ def build_profile(exe_sha, reports, review):
             raise ValueError("fixed-function world needs separate original camera evidence")
     if not world or basis is None:
         raise ValueError("no independently reviewed clip world source")
+    if manual_depth:
+        near_units, far_units = positive(review["near_game_units"]), positive(review["far_game_units"])
+    elif measured_depth:
+        near_units = statistics.median(v[0] for v in measured_depth)
+        far_units = statistics.median(v[1] for v in measured_depth)
+    else:
+        raise ValueError("missing clipping measurements")
+    if any(abs(n / near_units - 1) > .03 or abs(f / far_units - 1) > .1 for n, f in measured_depth):
+        raise ValueError("original clipping measurements disagree")
+    near, far = near_units / scale, far_units / scale
+    if not .001 <= near < far <= 1e6:
+        raise ValueError("invalid calibrated clipping distances")
     a, b, c = basis
     matrix = f"{a} 0 0 0 {b} 0 0 0 {c}"
     return ("\n".join(["MODEL2VR_CAMERA_V2", exe_sha, matrix,

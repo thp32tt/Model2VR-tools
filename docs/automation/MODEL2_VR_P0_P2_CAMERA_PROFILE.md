@@ -64,3 +64,7 @@ The calibrated renderer retains the affine fast path and now also evaluates supp
 ## Private shader evidence across original UP topologies
 
 The actual read-only sampled source path now handles list, strip and fan plus 16/32-bit IndexedUP with the real original index identities. Numeric shader evaluation is represented by diagnostic mode 3; private candidates still require complete same-witness CPU source, genuine Draw and Present outcomes, and independent review. Family 3 and 4 are separate identities, never merged in the profile builder. No new proprietary data is stored by this implementation.
+
+## Measured clipping depth from original shader and CPU source
+
+Same-witness source depth and homogeneous shader output now fit forward perspective near/far in game units (with span, residual, W consistency and extrapolation gates). The private report retains up to 128 independent frame fits per candidate, rejects conflicts, and profile generation may derive near/far from both original race captures when manual values are omitted. Metric scale still needs real physical reference lengths; no actual Daytona numerical value is claimed.

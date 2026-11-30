@@ -72,6 +72,7 @@ META = {
     "model2_d3d9_private_vs_digest_hi": "shader_digest_hi",
     "model2_d3d9_cpu_projection_fit": "projection_fit",
     "model2_d3d9_cpu_projection_fit_quality": "projection_quality",
+    "model2_d3d9_private_clip_depth_fit": "clip_depth_fit",
     "model2_d3d9_up_source_fvf": "fvf",
     "model2_d3d9_source_draw_phase": "draw_phase",
     "model2_d3d9_source_scene_phase": "scene_phase",
@@ -173,6 +174,7 @@ def audit_csv(path):
     counts = Counter()
     examples = []
     shader_frames = defaultdict(set)
+    depth_frames = defaultdict(dict)
     caller_frames = defaultdict(set)
     caller_ordinals = defaultdict(set)
     phase_owner = {}
@@ -318,6 +320,22 @@ def audit_csv(path):
                         if candidate not in shader_frames and len(shader_frames) >= MAX_CALLERS:
                             raise ValueError("original shader candidate capacity exceeded")
                         shader_frames[candidate].add(frame)
+                        depth = rec.get("clip_depth_fit")
+                        if depth is not None and depth[2] == rec["fit_population"][1]:
+                            near, far = float_pair(depth[0])
+                            scale, rms = float_pair(depth[1])
+                            if (all(math.isfinite(v) for v in (near, far, scale, rms)) and
+                                    0 < near < far and scale > 0 and 0 <= rms <= 1e-5):
+                                # Preserve a bounded independent-frame population;
+                                # contradictory fits in one frame cannot vote twice.
+                                values = depth_frames[candidate]
+                                if frame in values:
+                                    old = values[frame]
+                                    if old is not None and (abs(near / old[0] - 1) > .03 or
+                                            abs(far / old[1] - 1) > .1):
+                                        values[frame] = None
+                                elif len(values) < 128:
+                                    values[frame] = (near, far)
                 key = (kind, family, caller)
                 if key not in caller_frames and len(caller_frames) >= MAX_CALLERS:
                     raise ValueError("original UP caller capacity exceeded")
@@ -838,6 +856,8 @@ def audit_csv(path):
              "geometry_command": key[3], "vertex_shader_sha256": key[4],
              "view_to_xr_diagonal_candidate": list(key[5:]),
              "distinct_original_present_frames": len(frames),
+             "clip_depth_fit_frames": [list(v) for v in depth_frames[key].values() if v is not None],
+             "clip_depth_fit_conflicts": sum(v is None for v in depth_frames[key].values()),
              "world_pass_authorized": False}
             for key, frames in sorted(shader_frames.items())
         ],

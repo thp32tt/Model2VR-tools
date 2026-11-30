@@ -1,4 +1,5 @@
 #include "../src/probe/daytona_shader_vertex_eval.hpp"
+#include "../src/probe/daytona_original_clip_depth_fit.hpp"
 using namespace m2vr::daytona;
 int main(){
     // Original shader computes position and another position-dependent
@@ -61,5 +62,18 @@ int main(){
         0x0300000du,0xc00f0000u,0x80e40000u,0x90e40000u,0xffffu};
     if(!BuildShaderEpilogue(unknown,std::size(unknown),16,p)||
        EvaluateShaderVertex(p,c,vertex.data(),v))return 10;
+    // Recover clipping planes in original game units, not metres.
+    std::array<m2vr::drawprobe::SourceProjectionSample,6> points{};
+    std::array<ShaderVec,6> clip{};
+    for(unsigned i=0;i<6;++i){
+        const float z=2.f+3.f*i;
+        points[i].source_xyz={0,0,-z};
+        clip[i]={0,0,2.f*(100.f/99.f)*(z-1.f),2.f*z};
+    }
+    auto fit=FitOriginalClipDepth(points.data(),clip.data(),points.size());
+    if(!fit.valid||std::abs(fit.near_units-1.f)>.0001f||
+       std::abs(fit.far_units-100.f)>.01f||std::abs(fit.w_scale-2.f)>.0001f)return 11;
+    clip[3][2]*=.9f;
+    if(FitOriginalClipDepth(points.data(),clip.data(),points.size()).valid)return 12;
     return 0;
 }

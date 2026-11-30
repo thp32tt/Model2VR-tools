@@ -3,6 +3,7 @@
 #include "daytona_native_stereo.hpp"
 #include "daytona_up_decl_witness.hpp"
 #include "daytona_clip_shader_runtime.hpp"
+#include "daytona_original_clip_depth_fit.hpp"
 #include "draw_origin_gate.hpp"
 #include "project_draw_correlator.hpp"
 #include "d3d9_source_pass_context.hpp"
@@ -1793,6 +1794,13 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         {
             const auto batch=correlator.MatchTriangleList(epoch,batch_vertices.data(),
                 std::size_t(valid_triangles)*3u,triangle_ids.data());
+            if(batch.StableOriginalProjectionProvenance()){
+                const auto fit=m2vr::daytona::FitOriginalClipDepth(batch.camera_samples.data(),
+                    clip_outputs.data(),batch.camera_sample_count);
+                if(fit.valid)m2vr::LogEvent("model2_d3d9_private_clip_depth_fit",id,
+                    PackPair(fit.near_units,fit.far_units),PackPair(fit.w_scale,fit.rms),
+                    batch.camera_sample_count);
+            }
             m2vr::LogEvent("model2_d3d9_cpu_shader_up_join_batch",id,
                 (std::uint64_t{batch.inspected}<<32)|batch.complete,
                 (std::uint64_t{batch.partial}<<32)|batch.ambiguous,

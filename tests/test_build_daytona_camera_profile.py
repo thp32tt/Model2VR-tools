@@ -41,3 +41,13 @@ class CameraProfileTest(unittest.TestCase):
         sample=self.review["reference_lengths"][0]
         with self.assertRaisesRegex(ValueError,"duplicate"):
             derive_scale([sample,sample])
+
+    def test_derive_clipping_from_both_original_races(self):
+        del self.review["near_game_units"]
+        del self.review["far_game_units"]
+        for stage in STAGES[:2]:
+            self.reports[stage]["shader_profile_candidates"][0]["clip_depth_fit_frames"] = [[.5, 10000], [.5, 10000]]
+        self.assertIn("10 0.05 1000 1",build_profile(self.sha,self.reports,self.review))
+        self.reports["race_b"]["shader_profile_candidates"][0]["clip_depth_fit_frames"][1][1]=20000
+        with self.assertRaisesRegex(ValueError,"disagree"):
+            build_profile(self.sha,self.reports,self.review)
