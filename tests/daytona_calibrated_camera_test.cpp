@@ -1,5 +1,6 @@
 #include "../src/probe/daytona_calibrated_camera.hpp"
 #include "../src/probe/daytona_clip_shader_runtime.hpp"
+#include "../src/probe/daytona_fullscreen_copy.hpp"
 #include <sstream>
 #include <cmath>
 using namespace m2vr::daytona;
@@ -101,5 +102,23 @@ int main(){
         lp.data(),rp.data(),lp.size(),fit,shared,6)||lp==rp)return 16;
     for(unsigned i=0;i<6;++i)for(unsigned j=16;j<32;++j)
         if(lp[32*i+j]!=original[32*i+j]||rp[32*i+j]!=original[32*i+j])return 17;
+    std::istringstream v3("MODEL2VR_CAMERA_V3 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 2 3 30 5 123 7 "+digest+" 3 31 7");
+    if(!ReadCameraProfile(v3,clip_profile)||clip_profile.Find(3,31)!=CalibratedPass::Composite)return 18;
+    const ScreenCopyVertex tl{-.5f,-.5f,0,1,0,0},tr{639.5f,-.5f,0,1,1,0},
+        bl{-.5f,479.5f,0,1,0,1},br{639.5f,479.5f,0,1,1,1};
+    std::array<ScreenCopyVertex,6> quad{tl,tr,bl,tr,br,bl};
+    if(!FullScreenCopyTriangles(quad.data(),6,640,480))return 19;
+    quad[4]=tl;
+    if(FullScreenCopyTriangles(quad.data(),6,640,480))return 20;
+    const std::uint32_t ps2[]{0xffff0200u,
+        0x0200001fu,0x80000000u,0xb00f0000u,
+        0x0200001fu,0x90000000u,0xa00f0801u,
+        0x03000042u,0x800f0000u,0xb0e40000u,0xa0e40801u,
+        0x02000001u,0x800f0800u,0x80e40000u,0xffffu};
+    unsigned sampler=0;
+    if(!PixelIdentityCopySampler(ps2,std::size(ps2),sampler)||sampler!=1)return 21;
+    auto wrong=std::to_array(ps2);wrong[13]=0x80e40001u;
+    if(PixelIdentityCopySampler(wrong.data(),wrong.size(),sampler))return 22;
     return 0;
 }

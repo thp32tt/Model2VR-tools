@@ -121,7 +121,7 @@ def build_profile(exe_sha, reports, review):
     lines, keys, basis = [], set(), None
     world = False
     for rule in rules:
-        family, caller, kind = uint(rule["family"], 4), uint(rule["caller_rva"]), uint(rule["pass"], 6)
+        family, caller, kind = uint(rule["family"], 4), uint(rule["caller_rva"]), uint(rule["pass"], 7)
         if (family, caller) in keys:
             raise ValueError("duplicate original Draw rule")
         keys.add((family, caller))
@@ -160,7 +160,7 @@ def build_profile(exe_sha, reports, review):
                         measured_depth.append((n, f))
                 world = True
             lines.append(f"{family} {caller} {kind} {key[2]} {key[3]} {key[4]}")
-        elif kind in (2, 3, 4):
+        elif kind in (2, 3, 4, 7):
             lines.append(f"{family} {caller} {kind}")
         else:
             raise ValueError("fixed-function world needs separate original camera evidence")
@@ -180,7 +180,8 @@ def build_profile(exe_sha, reports, review):
         raise ValueError("invalid calibrated clipping distances")
     a, b, c = basis
     matrix = f"{a} 0 0 0 {b} 0 0 0 {c}"
-    return ("\n".join(["MODEL2VR_CAMERA_V2", exe_sha, matrix,
+    version = "MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2"
+    return ("\n".join([version, exe_sha, matrix,
                        f"{scale:.9g} {near:.9g} {far:.9g} {len(lines)}", *lines]) + "\n")
 
 def main():

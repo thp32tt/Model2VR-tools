@@ -48,7 +48,8 @@ class Daytona2DPackageTests(unittest.TestCase):
         self.assertIn('model2_d3d9_up_uv', source)
         self.assertIn('ExactDaytonaUPDeclaration(', source)
         self.assertIn('SafeReadBytes(vertices,source_offset,bytes.data(),16u)', source)
-        self.assertIn('topology!=D3DPT_TRIANGLELIST', source)
+        self.assertIn('ExpandOriginalTriangles(topology,limit,sequence,triangle_ids)', source)
+        self.assertIn('RemapIndexedUPSourceElements(copy.data()', source)
         self.assertTrue((ROOT / "src" / "probe" /
                          "daytona_up_decl_witness.hpp").is_file())
         cmake=(ROOT/"CMakeLists.txt").read_text(encoding="utf-8")

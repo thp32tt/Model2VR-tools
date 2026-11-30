@@ -6,7 +6,7 @@
 #include <string>
 #include <utility>
 namespace m2vr::daytona {
-enum class CalibratedPass : unsigned { Unknown=0, World=1, Sky=2, Hud=3, Auxiliary=4, ClipWorld=5, ClipSky=6 };
+enum class CalibratedPass : unsigned { Unknown=0, World=1, Sky=2, Hud=3, Auxiliary=4, ClipWorld=5, ClipSky=6, Composite=7 };
 struct CameraRule {
     unsigned family=0,caller=0;
     CalibratedPass pass=CalibratedPass::Unknown;
@@ -44,9 +44,9 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     CameraProfile p{};
     std::string version;
     if(!(in>>version>>p.exe_sha256)||
-       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2")||
+       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2"&&version!="MODEL2VR_CAMERA_V3")||
        !ValidDigest(p.exe_sha256))return false;
-    const bool v2=version=="MODEL2VR_CAMERA_V2";
+    const unsigned max_pass=version=="MODEL2VR_CAMERA_V3"?7u:version=="MODEL2VR_CAMERA_V2"?6u:4u;
     for(float& x:p.calibration.view_to_xr)if(!(in>>x))return false;
     if(!(in>>p.calibration.units_per_meter>>p.calibration.min_depth_m>>p.far_m>>p.count))
         return false;
@@ -59,7 +59,7 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     for(unsigned i=0;i<p.count;++i){
         unsigned pass=0;auto& rule=p.rules[i];
         if(!(in>>rule.family>>rule.caller>>pass)||rule.family<1u||
-           rule.family>4u||!rule.caller||pass<1u||pass>(v2?6u:4u))return false;
+           rule.family>4u||!rule.caller||pass<1u||pass>max_pass)return false;
         rule.pass=static_cast<CalibratedPass>(pass);
         if(ClipPass(rule.pass) && (
            !(in>>rule.projector>>rule.geometry_command>>rule.vertex_shader_sha256) ||

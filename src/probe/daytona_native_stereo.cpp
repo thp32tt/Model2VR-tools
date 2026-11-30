@@ -19,6 +19,7 @@
 #include "daytona_clip_shader_runtime.hpp"
 #include "d3d9_projected_vb_observer.hpp"
 #include "daytona_calibrated_targets.hpp"
+#include "daytona_fullscreen_copy_runtime.hpp"
 #include "original_d3d9_draw_target_coverage.hpp"
 #include "verified_world_projection_epoch.hpp"
 #include "../vr/model2_head_recenter.hpp"
@@ -313,10 +314,12 @@ public:
         bool& depth_ready=backbuffer?main_depth_ready_:aux_depth_ready_;
         // A prior color-only Clear may have initialized pixels but not Z.
         // Do not rasterize an uninitialized clone depth surface.
+        const auto* source_rule=profile_requested_?calibrated_profile_.Rule(family,caller):nullptr;
+        const bool composite=source_rule&&source_rule->pass==m2vr::daytona::CalibratedPass::Composite;
         m2vr::daytona::CalibratedBindings strict_bindings;
         if(profile_requested_ && (!strict_bindings.Capture(d,mrt_slots_,calibrated_targets_,
-                backbuffer_,{eyes_[0].color,eyes_[1].color},frame_started_,main_world_ready_,false) ||
-            !strict_bindings.ReadyForDraw() ||
+                backbuffer_,{eyes_[0].color,eyes_[1].color},frame_started_,main_world_ready_,composite) ||
+            !strict_bindings.ReadyForDraw(composite) ||
             !strict_bindings.CaptureTextures(calibrated_targets_,vertex_textures_))){
             Drop(original_depth);Drop(target);return;
         }
@@ -332,13 +335,61 @@ public:
         std::array<D3DMATRIX,2> eye_view{},eye_projection{};
         if(profile_requested_){
             using namespace m2vr::daytona;
-            const auto* rule=calibrated_profile_.Rule(family,caller);
+            const auto* rule=source_rule;
             const auto pass=rule?rule->pass:CalibratedPass::Unknown;
             bool valid=pass!=CalibratedPass::Unknown &&
                 (backbuffer ? pass!=CalibratedPass::Auxiliary : true);
             if(valid && pass==CalibratedPass::Hud){
                 DWORD z=0;
                 valid=SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) && z==D3DZB_FALSE;
+            }
+            if(valid&&composite){
+                unsigned sampler=0;
+                valid=count==2u&&OriginalCopySampler(d,sampler)&&
+                    strict_bindings.HasWorldCopySource(sampler);
+                if(valid){
+                    try{
+                        std::array<ScreenCopyVertex,6> corners{};
+                        static_assert(sizeof(ScreenCopyVertex)==24u);
+                        std::vector<std::uint32_t> sequence,expanded;
+                        std::vector<std::uint8_t> buffer;
+                        if(family<=2u){
+                            valid=m2vr::drawprobe::CopyOriginalScreenVBTopology(d,family==2u,primitive,
+                                vertex_or_index_start,base_vertex,min_vertex,declared_vertices,count,
+                                buffer,expanded);
+                            if(valid&&expanded.size()==6u)
+                                for(unsigned i=0;i<6;++i){
+                                    const auto offset=std::size_t(expanded[i])*24u;
+                                    if(offset+24u>buffer.size()){valid=false;break;}
+                                    std::memcpy(&corners[i],buffer.data()+offset,24u);
+                                }
+                            else valid=false;
+                        }else{
+                            const unsigned elements=m2vr::drawprobe::PrimitiveSourceElementCount(primitive,count);
+                            valid=source&&stride==24u&&elements>0u&&elements<=6u;
+                            if(valid&&family==4u){
+                                std::array<std::uint8_t,24> copied{};
+                                const auto bytes=std::size_t(elements)*(index_format==D3DFMT_INDEX16?2u:4u);
+                                valid=indices&&GuardedCopy(copied.data(),indices,bytes)&&
+                                    m2vr::drawprobe::RemapIndexedUPSourceElements(copied.data(),bytes,index_format,
+                                        min_vertex,declared_vertices,elements,sequence);
+                            }else if(valid){
+                                sequence.resize(elements);for(unsigned i=0;i<elements;++i)sequence[i]=i;
+                            }
+                            valid=valid&&m2vr::drawprobe::ExpandOriginalTriangles(primitive,count,sequence,expanded)&&
+                                expanded.size()==6u;
+                            if(valid)for(unsigned i=0;i<6;++i){
+                                const auto offset=std::uint64_t(expanded[i])*24u;
+                                if(offset>65536u-24u||!GuardedCopy(&corners[i],
+                                    static_cast<const std::uint8_t*>(source)+std::size_t(offset),24u)){
+                                    valid=false;break;
+                                }
+                            }
+                        }
+                        valid=valid&&FullScreenCopyTriangles(corners.data(),6,
+                            strict_bindings.Extent().Width,strict_bindings.Extent().Height);
+                    }catch(...){valid=false;}
+                }
             }
             change_camera=pass==CalibratedPass::World || pass==CalibratedPass::Sky;
             calibrated_world=WorldPass(pass);
@@ -590,6 +641,7 @@ public:
         if(family>=1u && family<=4u)++mirrored_family_[family-1u];
         if(scene || calibrated_world)++scene_draws_;
         if(profile_requested_&&calibrated_world)strict_bindings.RecordWorldColor();
+        if(profile_requested_&&composite)strict_bindings.RecordCompositeColor();
         complete.ok=true;
     }
     void Draw(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT n,

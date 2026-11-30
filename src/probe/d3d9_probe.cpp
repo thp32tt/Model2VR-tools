@@ -1745,6 +1745,25 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     }
     if(!ExpandOriginalTriangles(topology,limit,sequence,triangle_ids))return id;
     std::array<DaytonaUPVertex,max_vertices> samples{};
+    for(unsigned i=0;i<3u;++i){
+        const auto source_offset=std::size_t(triangle_ids[i])*stride;
+        std::array<std::uint8_t,32> bytes{};
+        if(!SafeReadBytes(vertices,source_offset,bytes.data(),16u)||
+           !SafeReadBytes(vertices,source_offset+16u,bytes.data()+16u,16u)||
+           !DecodeDaytonaUPVertex(bytes,samples[i]))return id;
+    }
+    // First raw triangle remains the historical source witness. Never
+    // manufacture missing shader output or log raw additional color bytes.
+    m2vr::LogEvent("model2_d3d9_up_position_source",id,CallerRva(caller),primitive_count,3u);
+    m2vr::LogEvent("model2_d3d9_up_layout_frame",id,
+        g_present_count.load(std::memory_order_relaxed)+1u,CallerRva(caller),0u);
+    for(unsigned i=0;i<3u;++i){
+        const auto& v=samples[i];
+        m2vr::LogEvent("model2_d3d9_up_position",id,i,
+            PackPair(v.position[0],v.position[1]),PackPair(v.position[2],v.position[3]));
+        m2vr::LogEvent("model2_d3d9_up_uv",id,i,
+            PackPair(v.texcoord[0],v.texcoord[1]),0u);
+    }
     std::array<m2vr::daytona::ShaderVec,max_vertices> clip_outputs{};
     std::array<ProjectedDrawVertex,max_vertices> batch_vertices{};
     D3DVIEWPORT9 vp{};
@@ -1772,19 +1791,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         if(!valid)break;
         ++valid_triangles;
     }
-    // First raw triangle remains the historical source witness. Never
-    // manufacture missing shader output or log raw additional color bytes.
     if(!valid_triangles)return id;
-    m2vr::LogEvent("model2_d3d9_up_position_source",id,CallerRva(caller),primitive_count,3u);
-    m2vr::LogEvent("model2_d3d9_up_layout_frame",id,
-        g_present_count.load(std::memory_order_relaxed)+1u,CallerRva(caller),0u);
-    for(unsigned i=0;i<3u;++i){
-        const auto& v=samples[i];
-        m2vr::LogEvent("model2_d3d9_up_position",id,i,
-            PackPair(v.position[0],v.position[1]),PackPair(v.position[2],v.position[3]));
-        m2vr::LogEvent("model2_d3d9_up_uv",id,i,
-            PackPair(v.texcoord[0],v.texcoord[1]),0u);
-    }
     {
         const auto& correlator=ThreadProjectDrawCorrelator();
         const auto epoch=CurrentProjectDrawEpoch();

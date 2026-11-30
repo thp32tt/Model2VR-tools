@@ -167,8 +167,9 @@ public:
             std::uint64_t(viewport_.X)+viewport_.Width<=extent_.Width&&
             std::uint64_t(viewport_.Y)+viewport_.Height<=extent_.Height;
     }
-    bool ReadyForDraw()noexcept{
-        for(auto* ready:ready_)if(ready&&!*ready)return false;
+    bool ReadyForDraw(bool complete_copy=false)noexcept{
+        for(unsigned i=0;i<slots_;++i)
+            if(ready_[i]&&!*ready_[i]&&!(complete_copy&&i==0u))return false;
         DWORD z=0,stencil=0;
         if(FAILED(d_->GetRenderState(D3DRS_ZENABLE,&z))||
            FAILED(d_->GetRenderState(D3DRS_STENCILENABLE,&stencil)))return false;
@@ -262,6 +263,16 @@ public:
         ok=SUCCEEDED(d_->SetScissorRect(&scissor_))&&ok;
         for(auto& t:textures_)if(t.source)ok=SUCCEEDED(d_->SetTexture(t.stage,t.source))&&ok;
         return ok;
+    }
+    bool HasWorldCopySource(unsigned sampler)const noexcept{
+        if(sampler>=16||!textures_[sampler].mapped||!textures_[sampler].mapped->world||
+           !FullViewport()||extent_.MultiSampleType!=D3DMULTISAMPLE_NONE)return false;
+        for(unsigned i=1;i<slots_;++i)if(original_[i])return false;
+        return true;
+    }
+    void RecordCompositeColor()noexcept{
+        if(ready_[0])*ready_[0]=true;
+        RecordWorldColor();
     }
     // Slot zero only: bound auxiliary textures do not prove final color.
     void RecordWorldColor()noexcept{if(world_[0])*world_[0]=true;}

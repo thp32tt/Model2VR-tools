@@ -12,6 +12,10 @@ bool CopyOriginalShaderVBTopology(IDirect3DDevice9* device,bool indexed,
     D3DPRIMITIVETYPE topology,UINT start,INT base_vertex,UINT min_vertex,
     UINT num_vertices,UINT triangles,std::vector<std::uint8_t>& vertices,
     std::vector<std::uint32_t>& expanded)noexcept;
+bool CopyOriginalScreenVBTopology(IDirect3DDevice9* device,bool indexed,
+    D3DPRIMITIVETYPE topology,UINT start,INT base_vertex,UINT min_vertex,
+    UINT num_vertices,UINT triangles,std::vector<std::uint8_t>& vertices,
+    std::vector<std::uint32_t>& expanded)noexcept;
 bool InspectProjectedD3D9VBTopologyJoin(
     IDirect3DDevice9* device,bool indexed,D3DPRIMITIVETYPE topology,
     UINT start_vertex,INT base_vertex,

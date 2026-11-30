@@ -68,3 +68,7 @@ The actual read-only sampled source path now handles list, strip and fan plus 16
 ## Measured clipping depth from original shader and CPU source
 
 Same-witness source depth and homogeneous shader output now fit forward perspective near/far in game units (with span, residual, W consistency and extrapolation gates). The private report retains up to 128 independent frame fits per candidate, rejects conflicts, and profile generation may derive near/far from both original race captures when manual values are omitted. Metric scale still needs real physical reference lengths; no actual Daytona numerical value is claimed.
+
+## Final shader texture composition (V3)
+
+Explicit local MODEL2VR_CAMERA_V3 supports reviewed pass 7 (Composite). All four original Draw families admit a verified two-triangle fullscreen XYZRHW/TEX1 quad only with an initialized per-eye world texture, no other MRT, exact unblended raster state, and either fixed-function identity stage or actual PS2/PS3 one-sampler TEXLD/MOV identity. Full source UV coverage and rectangle diagonal are checked. Original Draw, shader and bindings are retained; after both eyes and restoration succeed, the destination color is marked initialized and world-bearing. Unknown effects and arbitrary post-processing shader output still cannot confer world ownership. Legacy profiles are unchanged.

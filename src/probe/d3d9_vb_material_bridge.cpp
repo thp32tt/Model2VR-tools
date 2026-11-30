@@ -434,6 +434,26 @@ bool CopyOriginalShaderVBTopology(IDirect3DDevice9* device,bool indexed,
         vertices=std::move(copy);expanded=std::move(window.indices);return true;
     }catch(...){return false;}
 }
+bool CopyOriginalScreenVBTopology(IDirect3DDevice9* device,bool indexed,
+    D3DPRIMITIVETYPE topology,UINT start,INT base_vertex,UINT min_vertex,
+    UINT num_vertices,UINT triangles,std::vector<std::uint8_t>& vertices,
+    std::vector<std::uint32_t>& expanded)noexcept{
+    if(!device||triangles!=2u)return false;
+    try{
+        VBVertexWindow window{};
+        if(indexed){
+            if(!ReadIndicesTopology(device,topology,start,triangles,base_vertex,
+                min_vertex,num_vertices,window))return false;
+        }else if(!RemapSequentialTopology(start,topology,triangles,window))return false;
+        DWORD fvf=0;UINT frequency=0,stride=0;
+        std::vector<std::uint8_t> copy;
+        if(FAILED(device->GetFVF(&fvf))||fvf!=(D3DFVF_XYZRHW|D3DFVF_TEX1)||
+           FAILED(device->GetStreamSourceFreq(0,&frequency))||frequency!=1||
+           !CopyVBWindow(device,window,copy,stride,true)||stride!=24u||
+           window.indices.size()!=6u)return false;
+        vertices=std::move(copy);expanded=std::move(window.indices);return true;
+    }catch(...){return false;}
+}
 bool InspectProjectedD3D9VBTopologyJoin(
     IDirect3DDevice9* device,bool indexed,D3DPRIMITIVETYPE topology,
     UINT start_vertex,INT base_vertex,
