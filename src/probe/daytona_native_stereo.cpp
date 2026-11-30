@@ -117,7 +117,7 @@ public:
         constexpr auto allowed=C::kAuxiliarySource|C::kMrtActive|C::kUnverifiedRaster|
             C::kInvalidDepth|C::kUnownedTarget;
         return profile_requested_&&profile_valid_&&!restore_failed_&&
-            !source_original_failed_&&!unknown&&!(flags&~allowed)&&
+            !source_original_failed_&&!surface_pending_method_&&!unknown&&!(flags&~allowed)&&
             draws&&draws==mirrored_draws_&&bad_depth<=draws&&frame_started_&&scene_draws_;
     }
     void MarkFailedOriginalScene(std::uint32_t transition,
@@ -154,7 +154,19 @@ public:
     void MarkOriginalGpuSurfaceMutationAfterEyes(std::uint32_t method)noexcept{
         if(method<1u || method>4u)return;
         std::lock_guard lock(mu_);
-        if(!enabled_ || source_original_failed_ ||
+        if(!enabled_)return;
+        if(profile_requested_&&profile_valid_){
+            // A real original surface write must receive a matching
+            // same-thread successful mirror before another draw/Present.
+            if(surface_pending_method_||source_original_failed_)
+                source_original_failed_=true;
+            else{
+                surface_pending_method_=method;
+                surface_pending_owner_=GetCurrentThreadId();
+            }
+            return;
+        }
+        if(source_original_failed_ ||
            (mirrored_draws_==0u && mirrored_stretches_==0u))return;
         source_original_failed_=true;
         m2vr::LogEvent("model2_vr_gpu_original_gpu_surface_mutation_stale",
@@ -245,7 +257,7 @@ public:
             ~CompleteDraw(){if(strict&&!ok)failed=true;}
         } complete{profile_requested_,source_original_failed_};
         if(!d||count==0||count>8192u)return;
-        if(profile_requested_&&(!profile_valid_||restore_failed_))return;
+        if(profile_requested_&&(!profile_valid_||restore_failed_||surface_pending_method_))return;
         if(source_original_failed_)return;
         // The OpenXR host supplies a coherent, fresh two-eye tracking pair.
         // Never allocate GPU resources, readback, or re-render when the Quest
@@ -603,7 +615,7 @@ public:
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
         StrictSourceWrite complete{profile_requested_,source_original_failed_};
-        if(source_original_failed_)return;
+        if(source_original_failed_||!ConsumeSurfaceReplay(2u))return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
         if(profile_requested_){
@@ -658,7 +670,7 @@ public:
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
         StrictSourceWrite complete{profile_requested_,source_original_failed_};
-        if(source_original_failed_)return;
+        if(source_original_failed_||!ConsumeSurfaceReplay(3u))return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
         if(profile_requested_){
@@ -717,7 +729,7 @@ public:
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
         StrictSourceWrite complete{profile_requested_,source_original_failed_};
-        if(source_original_failed_)return;
+        if(source_original_failed_||!ConsumeSurfaceReplay(4u))return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
         if(profile_requested_){
@@ -756,7 +768,7 @@ public:
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
         StrictSourceWrite complete{profile_requested_,source_original_failed_};
-        if(source_original_failed_)return;
+        if(source_original_failed_||!ConsumeSurfaceReplay(1u))return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
         if(profile_requested_){
@@ -776,9 +788,9 @@ public:
                 if(!bindings.Bind(eye)||FAILED(original(d,count,rects,flags,color,z,stencil))){
                     ok=false;break;
                 }
-            const bool restored=bindings.Restore();
-            if(!restored)restore_failed_=true;
-            if(!ok||!restored)return;
+            const bool calibrated_restored=bindings.Restore();
+            if(!calibrated_restored)restore_failed_=true;
+            if(!ok||!calibrated_restored)return;
             bindings.RecordClear(flags,full);
             ++mirrored_clears_;complete.ok=true;return;
         }
@@ -865,7 +877,7 @@ public:
         ScopedEyeReplay recursion_guard;
         pending_present_frame_=frame;
         pending_present_reason_=0u;
-        if(profile_requested_&&(!profile_valid_||restore_failed_))source_original_failed_=true;
+        if(profile_requested_&&(!profile_valid_||restore_failed_||surface_pending_method_))source_original_failed_=true;
         if(source_original_failed_){
             // Original game pixels remain valid as a flat/mono fallback;
             // never publish either speculative eye after scene/Draw failure.
@@ -1139,6 +1151,7 @@ private:
         calibrated_world_kind_=0u;calibrated_clip_epoch_.Reset();
         calibrated_fixed_view_ready_=false;
         calibrated_targets_.NextFrame();
+        surface_pending_method_=0;surface_pending_owner_=0;
     }
     static D3DVIEWPORT9 Clip(D3DVIEWPORT9 vp,UINT w,UINT h)noexcept {
         if(vp.X>=w||vp.Y>=h){vp.X=0;vp.Y=0;vp.Width=w;vp.Height=h;}
@@ -1167,6 +1180,13 @@ private:
            aux_original_depth_!=depth)return false;
         main_depth_=depth;
         main_depth_->AddRef();
+        return true;
+    }
+    bool ConsumeSurfaceReplay(unsigned method)noexcept{
+        if(!profile_requested_)return true;
+        if(!profile_valid_||surface_pending_method_!=method||
+           surface_pending_owner_!=GetCurrentThreadId())return false;
+        surface_pending_method_=0;surface_pending_owner_=0;
         return true;
     }
     struct StrictTransferTarget {
@@ -1546,6 +1566,8 @@ private:
     std::uint32_t last_bootstrap_reason_=0u,last_bootstrap_hr_=0u;
     bool profile_requested_=false,profile_valid_=false,calibrated_pose_ready_=false;
     bool restore_failed_=false,vertex_textures_=false;
+    unsigned surface_pending_method_=0;
+    DWORD surface_pending_owner_=0;
     m2vr::daytona::CalibratedTargetPool calibrated_targets_{};
     m2vr::daytona::CameraProfile calibrated_profile_{};
     unsigned calibrated_world_kind_=0u;

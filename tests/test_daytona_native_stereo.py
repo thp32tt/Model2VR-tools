@@ -561,7 +561,9 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("m2vr::daytona::MarkFailedOriginalScene(",hooks)
         self.assertIn("source_original_failed_=true;",gpu)
         self.assertIn("source_original_failed_=false;",gpu)
-        self.assertEqual(gpu.count("if(source_original_failed_)return;"),5)
+        self.assertEqual(gpu.count("if(source_original_failed_)return;"),1)
+        for method in range(1,5):
+            self.assertIn(f"if(source_original_failed_||!ConsumeSurfaceReplay({method}u))return;",gpu)
         self.assertIn("void MarkFailedOriginalDraw(std::uint32_t family,",gpu)
         self.assertIn("m2vr::daytona::MarkFailedOriginalDraw(",hooks)
         self.assertIn("model2_d3d9_original_draw_failed",hooks)
@@ -579,7 +581,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("if(!original_caller_rva)return hr;",hooks)
         replay_clear=gpu.split("    void Clear(IDirect3DDevice9*")[1].split(
             "    void PreparePresent(")[0]
-        self.assertIn("if(source_original_failed_)return;",replay_clear)
+        self.assertIn("if(source_original_failed_||!ConsumeSurfaceReplay(1u))return;",replay_clear)
         self.assertIn("if(source_original_failed_){",gpu)
         self.assertIn("pending_present_reason_=SourceFailureReason();",gpu)
         self.assertIn("OriginalCameraComUnsafe",gpu)
@@ -2116,7 +2118,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("if(source_is_main){main_depth_=depth;main_depth_->AddRef();}",gpu)
         self.assertIn("MainDepthMatches(original_depth)",gpu)
         self.assertIn("aux_original_depth_!=depth",gpu)
-        self.assertIn("if(depth_bound && active_started && !depth_ready)",gpu)
+        self.assertIn("if(!profile_requested_ && depth_bound && active_started && !depth_ready)",gpu)
         self.assertIn("if(full_depth_clear)depth_ready=true;",gpu)
         self.assertIn("if(full_color_clear)active_started=true;",gpu)
         self.assertIn("const bool full_color_clear=",gpu)
