@@ -119,7 +119,7 @@ public:
             C::kInvalidDepth|C::kUnownedTarget;
         return profile_requested_&&profile_valid_&&!restore_failed_&&
             !source_original_failed_&&!surface_pending_method_&&!unknown&&!(flags&~allowed)&&
-            draws&&draws==mirrored_draws_&&bad_depth<=draws&&frame_started_&&scene_draws_;
+            draws&&draws==mirrored_draws_&&bad_depth<=draws&&frame_started_&&scene_draws_&&main_world_ready_;
     }
     void MarkFailedOriginalScene(std::uint32_t transition,
                                  std::uint32_t original_hresult)noexcept{
@@ -315,7 +315,7 @@ public:
         // Do not rasterize an uninitialized clone depth surface.
         m2vr::daytona::CalibratedBindings strict_bindings;
         if(profile_requested_ && (!strict_bindings.Capture(d,mrt_slots_,calibrated_targets_,
-                backbuffer_,{eyes_[0].color,eyes_[1].color},frame_started_,false) ||
+                backbuffer_,{eyes_[0].color,eyes_[1].color},frame_started_,main_world_ready_,false) ||
             !strict_bindings.ReadyForDraw() ||
             !strict_bindings.CaptureTextures(calibrated_targets_,vertex_textures_))){
             Drop(original_depth);Drop(target);return;
@@ -589,6 +589,7 @@ public:
         ++mirrored_draws_;
         if(family>=1u && family<=4u)++mirrored_family_[family-1u];
         if(scene || calibrated_world)++scene_draws_;
+        if(profile_requested_&&calibrated_world)strict_bindings.RecordWorldColor();
         complete.ok=true;
     }
     void Draw(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT n,
@@ -651,7 +652,7 @@ public:
                    source_desc.Height,dst_point,out.width,out.height,full)||
                !m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
             for(auto* eye:out.eye)if(FAILED(original(d,src,src_rect,eye,dst_point)))return;
-            if(full)*out.ready=true;
+            if(full){*out.ready=true;*out.world=false;}
             ++mirrored_updates_;complete.ok=true;return;
         }
         const bool to_main=dst==backbuffer_;
@@ -707,7 +708,10 @@ public:
             if(!m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
             for(unsigned i=0;i<2;++i)if(FAILED(original(d,mapped?in.eye[i]:src,
                 src_rect,out.eye[i],dst_rect,filter)))return;
-            if(full)*out.ready=true;
+            if(full){
+                *out.ready=true;
+                *out.world=mapped&&*in.world&&m2vr::daytona::FullSurfaceRect(src_rect,in.width,in.height);
+            }
             if(mapped)++mirrored_aux_blits_;
             ++mirrored_stretches_;complete.ok=true;return;
         }
@@ -759,7 +763,7 @@ public:
             const bool full=m2vr::daytona::FullSurfaceRect(rect,out.width,out.height);
             if(!m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
             for(auto* eye:out.eye)if(FAILED(original(d,eye,rect,color)))return;
-            if(full)*out.ready=true;
+            if(full){*out.ready=true;*out.world=false;}
             ++mirrored_fills_;complete.ok=true;return;
         }
         const bool to_main=dst==backbuffer_;
@@ -796,7 +800,7 @@ public:
             CalibratedBindings bindings;
             if(restore_failed_||!profile_valid_||
                !bindings.Capture(d,mrt_slots_,calibrated_targets_,backbuffer_,
-                   {eyes_[0].color,eyes_[1].color},frame_started_,true))return;
+                   {eyes_[0].color,eyes_[1].color},frame_started_,main_world_ready_,true))return;
             const auto& extent=bindings.Extent();
             // Full original Clear is the only initialization of a fresh
             // color/depth/stencil allocation; no synthetic guessed pixels.
@@ -928,7 +932,7 @@ public:
         const bool fresh_pose=pose_admitted_ && LatchedStereoPoseStillLive();
         const std::uint32_t gate=
             (!frame_started_ ? 1u : 0u) |
-            (!scene_draws_ ? 2u : 0u) |
+            ((!scene_draws_ || (profile_requested_&&!main_world_ready_)) ? 2u : 0u) |
             (!d || d!=device_ ? 4u : 0u) |
             (!pose_admitted_ ? 8u : 0u) |
             (!fresh_pose ? 16u : 0u);
@@ -1157,7 +1161,7 @@ private:
         source_original_failed_=false;
         original_camera_com_unsafe_=false;
         pending_mono_ready_=false;pending_mono_source_reason_=0u;
-        frame_started_=false;scene_draws_=0;
+        frame_started_=false;main_world_ready_=false;scene_draws_=0;
         main_depth_ready_=false;aux_depth_ready_=false;
         mirrored_draws_=0;mirrored_clears_=0;
         mirrored_stretches_=0;mirrored_fills_=0;mirrored_updates_=0;
@@ -1211,17 +1215,17 @@ private:
     }
     struct StrictTransferTarget {
         std::array<IDirect3DSurface9*,2> eye{};
-        bool* ready=nullptr;UINT width=0,height=0;
+        bool* ready=nullptr;bool* world=nullptr;UINT width=0,height=0;
     };
     bool TransferTarget(IDirect3DDevice9* d,IDirect3DSurface9* source,
                         bool create,StrictTransferTarget& out)noexcept{
         if(source==backbuffer_){
-            out={{eyes_[0].color,eyes_[1].color},&frame_started_,width_,height_};
+            out={{eyes_[0].color,eyes_[1].color},&frame_started_,&main_world_ready_,width_,height_};
             return out.eye[0]&&out.eye[1];
         }
         auto* entry=calibrated_targets_.Color(d,source,create);
         if(!entry)return false;
-        out={entry->eye,&entry->ready,entry->desc.Width,entry->desc.Height};return true;
+        out={entry->eye,&entry->ready,&entry->world,entry->desc.Width,entry->desc.Height};return true;
     }
     bool EnsureAuxiliary(IDirect3DDevice9* d,IDirect3DSurface9* target,
                          IDirect3DSurface9* depth){
@@ -1580,6 +1584,7 @@ private:
     std::mutex mu_;
     m2vr::producerhealth::Link health_;
     bool enabled_=false,frame_started_=false,writer_ready_=false;
+    bool main_world_ready_=false;
     bool source_original_failed_=false,original_camera_com_unsafe_=false;
     std::uint64_t pending_present_frame_=0u;
     std::uint32_t pending_present_reason_=0u;

@@ -1800,6 +1800,16 @@ class NativeStereoTest(unittest.TestCase):
             body=hooks.split("HRESULT STDMETHODCALLTYPE "+name+"(")[1].split("}",1)[0]
             self.assertIn("m2vr::daytona::IsEyeReplayActive()",body)
 
+    def test_calibrated_offscreen_world_must_reach_final_backbuffer(self):
+        gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
+        targets=(ROOT/"src/probe/daytona_calibrated_targets.hpp").read_text("utf-8")
+        self.assertIn("strict_bindings.RecordWorldColor()",gpu)
+        self.assertIn("profile_requested_&&!main_world_ready_",gpu)
+        self.assertIn("*out.world=mapped&&*in.world",gpu)
+        self.assertIn("if(world_[i])*world_[i]=false",targets)
+        self.assertIn("if(world_[0])*world_[0]=true",targets)
+        self.assertIn("main_world_ready_=false;scene_draws_=0",gpu)
+
     def test_calibrated_shader_buffers_keep_original_gpu_draw_and_restore(self):
         gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
         vb=(ROOT/"src/probe/d3d9_vb_material_bridge.cpp").read_text("utf-8")
@@ -1858,7 +1868,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("pending_present_frame_=frame;",gpu)
         self.assertIn("FinalPresentReason(",gpu)
         self.assertIn("MayPublishGameStereo(reason)",gpu)
-        self.assertIn("!scene_draws_ ? 2u : 0u",gpu)
+        self.assertIn("!scene_draws_ || (profile_requested_&&!main_world_ready_)",gpu)
         self.assertIn("!fresh_pose ? 16u : 0u",gpu)
         self.assertIn("reason=64u",gpu)
         self.assertIn("reason=128u",gpu)

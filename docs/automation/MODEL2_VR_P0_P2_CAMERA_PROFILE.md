@@ -52,3 +52,7 @@ All four Draw families can now use clip profiles. DrawPrimitive/DrawIndexedPrimi
 ## Affine diagnostic and offscreen bootstrap
 
 Private shader digest capture distinguishes strict pass-through (1), supported affine output evaluated with actual original constants (2), and unsupported (0). Both recognized modes still require physical draw outcomes, unique CPU correspondence, and independent review. Calibrated target initialization no longer depends on the initial pass being full-size or depth-bound; actual source targets and depth are allocated and validated independently at their Clear/Draw boundaries. This does not infer actual camera scale or scene ownership.
+
+## Final color provenance
+
+A successful calibrated world draw marks only its slot-zero color. A complete verified surface copy propagates this identity to its destination. Full clears, fills and static uploads erase it; a frame cannot be published as stereo merely because an unrelated auxiliary world draw occurred. Texture-composited world whose final shader sampling is not independently proven remains fail-closed. This is intentionally conservative rather than a claim of complete effect coverage.

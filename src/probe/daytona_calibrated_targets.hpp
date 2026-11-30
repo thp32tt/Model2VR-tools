@@ -12,11 +12,11 @@ struct CalibratedColorTarget {
     std::array<IDirect3DSurface9*,2> eye{};
     std::array<IDirect3DTexture9*,2> eye_texture{};
     D3DSURFACE_DESC desc{};
-    bool ready=false;
+    bool ready=false,world=false;
     void Reset()noexcept{
         for(auto& p:eye)ReleaseTarget(p);
         for(auto& p:eye_texture)ReleaseTarget(p);
-        ReleaseTarget(texture);ReleaseTarget(source);ready=false;desc={};
+        ReleaseTarget(texture);ReleaseTarget(source);ready=false;world=false;desc={};
     }
 };
 struct CalibratedDepthTarget {
@@ -47,7 +47,7 @@ public:
         for(auto& t:depths_)t.Reset();
     }
     void NextFrame()noexcept{
-        for(auto& t:colors_)t.ready=false;
+        for(auto& t:colors_){t.ready=false;t.world=false;}
         for(auto& t:depths_){t.ready=false;t.stencil=false;}
     }
     CalibratedColorTarget* Color(IDirect3DDevice9* d,IDirect3DSurface9* source,
@@ -134,7 +134,7 @@ public:
     CalibratedBindings(const CalibratedBindings&)=delete;
     bool Capture(IDirect3DDevice9* d,unsigned slots,CalibratedTargetPool& pool,
         IDirect3DSurface9* back,const std::array<IDirect3DSurface9*,2>& main,
-        bool& main_ready,bool create)noexcept{
+        bool& main_ready,bool& main_world,bool create)noexcept{
         if(!d||!back||!main[0]||!main[1]||!slots||slots>4)return false;
         d_=d;slots_=slots;
         if(FAILED(d->GetViewport(&viewport_))||FAILED(d->GetScissorRect(&scissor_)))return false;
@@ -150,11 +150,11 @@ public:
             else if(!EyeTargetSameExtent(extent_,desc))return false;
             if(source==back){
                 if(slot)return false;
-                color_[slot]=main;ready_[slot]=&main_ready;
+                color_[slot]=main;ready_[slot]=&main_ready;world_[slot]=&main_world;
             }else{
                 auto* t=pool.Color(d,source,create);
                 if(!t)return false;
-                color_[slot]=t->eye;ready_[slot]=&t->ready;
+                color_[slot]=t->eye;ready_[slot]=&t->ready;world_[slot]=&t->world;
             }
         }
         const HRESULT dh=d->GetDepthStencilSurface(&original_depth_);
@@ -191,7 +191,10 @@ public:
     }
     void RecordClear(DWORD flags,bool full)noexcept{
         if(!full)return;
-        if(flags&D3DCLEAR_TARGET)for(auto* ready:ready_)if(ready)*ready=true;
+        if(flags&D3DCLEAR_TARGET)for(unsigned i=0;i<slots_;++i){
+            if(ready_[i])*ready_[i]=true;
+            if(world_[i])*world_[i]=false;
+        }
         if(depth_){
             if(flags&D3DCLEAR_ZBUFFER)depth_->ready=true;
             if(flags&D3DCLEAR_STENCIL)depth_->stencil=true;
@@ -260,6 +263,8 @@ public:
         for(auto& t:textures_)if(t.source)ok=SUCCEEDED(d_->SetTexture(t.stage,t.source))&&ok;
         return ok;
     }
+    // Slot zero only: bound auxiliary textures do not prove final color.
+    void RecordWorldColor()noexcept{if(world_[0])*world_[0]=true;}
     const D3DSURFACE_DESC& Extent()const noexcept{return extent_;}
     bool MainSource(IDirect3DSurface9* back)const noexcept{return original_[0]==back;}
 private:
@@ -275,7 +280,7 @@ private:
     D3DVIEWPORT9 viewport_{};RECT scissor_{};D3DSURFACE_DESC extent_{};
     std::array<IDirect3DSurface9*,4> original_{};
     std::array<std::array<IDirect3DSurface9*,2>,4> color_{};
-    std::array<bool*,4> ready_{};
+    std::array<bool*,4> ready_{},world_{};
     IDirect3DSurface9* original_depth_=nullptr;
     CalibratedDepthTarget* depth_=nullptr;
     std::array<TextureBinding,20> textures_{};
