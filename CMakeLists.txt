@@ -561,3 +561,8 @@ target_compile_features(daytona_aux_surface_gate_x86_test PRIVATE cxx_std_20)
 target_compile_definitions(daytona_aux_surface_gate_x86_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 add_test(NAME daytona_auxiliary_scene_blit_route_x86
          COMMAND daytona_aux_surface_gate_x86_test)
+
+add_executable(daytona_calibrated_camera_test tests/daytona_calibrated_camera_test.cpp)
+target_compile_features(daytona_calibrated_camera_test PRIVATE cxx_std_20)
+target_compile_definitions(daytona_calibrated_camera_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+add_test(NAME daytona_calibrated_camera_pass_projection COMMAND daytona_calibrated_camera_test)

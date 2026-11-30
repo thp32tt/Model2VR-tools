@@ -2154,7 +2154,7 @@ HRESULT STDMETHODCALLTYPE DrawHook(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT s
                                source_scene,source_scene_open,original_lineage);
     TrackOriginalD3D9DrawResult(hr,1u,caller,d);
     if(SUCCEEDED(hr) && g_native_stereo)
-        m2vr::daytona::MirrorPrimitive(d,p,start,count,g_draw);
+        m2vr::daytona::MirrorPrimitive(d,p,start,count,CallerRva(caller),g_draw);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE IndexedHook(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,INT base,
@@ -2227,7 +2227,7 @@ HRESULT STDMETHODCALLTYPE IndexedHook(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,INT
                                source_scene,source_scene_open,original_lineage);
     TrackOriginalD3D9DrawResult(hr,2u,caller,d);
     if(SUCCEEDED(hr) && g_native_stereo)
-        m2vr::daytona::MirrorIndexed(d,p,base,min,num,start,count,g_draw_indexed);
+        m2vr::daytona::MirrorIndexed(d,p,base,min,num,start,count,CallerRva(caller),g_draw_indexed);
     return hr;
 }
 HRESULT STDMETHODCALLTYPE DrawUPHook(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT count,
@@ -2375,7 +2375,7 @@ HRESULT STDMETHODCALLTYPE IndexedUPHook(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,U
                                source_scene,source_scene_open,original_lineage);
     TrackOriginalD3D9DrawResult(hr,4u,caller,d);
     if(SUCCEEDED(hr) && g_native_stereo)
-        m2vr::daytona::MirrorIndexedUP(d,p,min,num,count,idx,fmt,verts,stride,g_draw_indexed_up);
+        m2vr::daytona::MirrorIndexedUP(d,p,min,num,count,idx,fmt,verts,stride,CallerRva(caller),g_draw_indexed_up);
     return hr;
 }
 // Optional read-only scene boundary hooks: never add a scene or change

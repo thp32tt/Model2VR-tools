@@ -34,14 +34,14 @@ void MirrorDraw(IDirect3DDevice9* device,D3DPRIMITIVETYPE primitive,
 // Mirror only successfully completed original draws into independent eyes.
 // No second emulator simulation/input/FFB path and no game draw suppression.
 void MirrorPrimitive(IDirect3DDevice9* device,D3DPRIMITIVETYPE primitive,
-                     UINT start,UINT count,OriginalDrawPrimitive original) noexcept;
+                     UINT start,UINT count,std::uint32_t caller_rva,OriginalDrawPrimitive original) noexcept;
 void MirrorIndexed(IDirect3DDevice9* device,D3DPRIMITIVETYPE primitive,
                    INT base,UINT min,UINT num,UINT start,UINT count,
-                   OriginalDrawIndexed original) noexcept;
+                   std::uint32_t caller_rva,OriginalDrawIndexed original) noexcept;
 void MirrorIndexedUP(IDirect3DDevice9* device,D3DPRIMITIVETYPE primitive,
                      UINT min,UINT num,UINT count,const void* indices,
                      D3DFORMAT format,const void* vertices,UINT stride,
-                     OriginalDrawIndexedUP original) noexcept;
+                     std::uint32_t caller_rva,OriginalDrawIndexedUP original) noexcept;
 // Preserve source clear colour, Z, stencil and partial clear rectangles.
 void MirrorClear(IDirect3DDevice9* device,DWORD count,const D3DRECT* rects,
                  DWORD flags,D3DCOLOR color,float z,DWORD stencil,
