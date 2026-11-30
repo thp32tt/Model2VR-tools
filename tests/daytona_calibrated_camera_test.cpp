@@ -1,5 +1,5 @@
 #include "../src/probe/daytona_calibrated_camera.hpp"
-#include "../src/probe/daytona_clip_shader_profile.hpp"
+#include "../src/probe/daytona_clip_shader_runtime.hpp"
 #include <sstream>
 #include <cmath>
 using namespace m2vr::daytona;
@@ -53,5 +53,33 @@ int main(){
     invalid[6]=0x90e40001u;
     if(ClipPositionPassthrough(invalid.data(),invalid.size())||
        ClipPositionPassthrough(vs2,std::size(vs2)-1))return 10;
+    // Synthetic original projector witnesses exercise the production path.
+    m2vr::pose::Frame frame{};
+    frame.eyes[0]=a;frame.eyes[1]=a;frame.eyes[1].position_m[0]=.032f;
+    D3DVIEWPORT9 vp{0,0,640,480,0.f,1.f};
+    const float xyz[6][3]={{-2,-1,10},{2,-1,10},{0,2,10},
+        {-3,-2,20},{4,1,20},{-1,4,20}};
+    std::array<std::uint8_t,192> original{};
+    original.fill(0x5a);
+    for(unsigned i=0;i<6;++i){
+        const auto& q=xyz[i];
+        const float d=q[2];
+        const float screen[3]={320.f+320.f*q[0]/d,240.f-240.f*q[1]/d,0.f};
+        const float homogeneous[4]={q[0],q[1],10000.f/(10000.f-.5f)*(d-.5f),d};
+        std::memcpy(original.data()+32*i,homogeneous,16);
+        m2vr::drawprobe::ThreadProjectDrawCorrelator().Capture(
+            m2vr::drawprobe::CurrentProjectDrawEpoch(),123,q,screen,1,1,7);
+    }
+    auto lp=original,rp=original;
+    m2vr::drawprobe::PerspectiveCandidate fit{};
+    const auto& rule=*clip_profile.Rule(3,30);
+    if(!ReprojectOriginalClipUP(clip_profile,rule,frame,vp,2,
+        lp.data(),rp.data(),lp.size(),fit)||lp==rp||lp==original)return 11;
+    for(unsigned i=0;i<6;++i)for(unsigned j=16;j<32;++j)
+        if(lp[32*i+j]!=original[32*i+j]||rp[32*i+j]!=original[32*i+j])return 12;
+    auto badrule=rule;badrule.geometry_command=8;
+    lp=original;rp=original;
+    if(ReprojectOriginalClipUP(clip_profile,badrule,frame,vp,2,
+        lp.data(),rp.data(),lp.size(),fit)||lp!=original||rp!=original)return 13;
     return 0;
 }

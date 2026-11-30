@@ -1686,7 +1686,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("Hook(vtable[43],reinterpret_cast<void*>(&ClearHook),g_clear)",hooks)
         self.assertIn("const HRESULT hr=g_clear(d,count,rects,flags,color,z,stencil);",hooks)
         self.assertIn("const bool bounded_up=source &&",gpu)
-        self.assertIn("const void* vertices=scene?scratch_[eye].data():source;",gpu)
+        self.assertIn("const void* vertices=(scene||clip_scene)?scratch_[eye].data():source;",gpu)
         self.assertIn("original(d,p,start,n)",gpu)
         self.assertIn("original(d,p,base,min,num,start,n)",gpu)
         self.assertIn("original(d,p,min,num,n,indices,format,vertices,stride)",gpu)

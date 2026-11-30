@@ -10,6 +10,8 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
+import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -66,6 +68,10 @@ def unique_fit_population(rec):
             not aliases and unique >= 6)
 
 META = {
+    "model2_d3d9_private_vs_digest_lo": "shader_digest_lo",
+    "model2_d3d9_private_vs_digest_hi": "shader_digest_hi",
+    "model2_d3d9_cpu_projection_fit": "projection_fit",
+    "model2_d3d9_cpu_projection_fit_quality": "projection_quality",
     "model2_d3d9_up_source_fvf": "fvf",
     "model2_d3d9_source_draw_phase": "draw_phase",
     "model2_d3d9_source_scene_phase": "scene_phase",
@@ -94,6 +100,35 @@ def number(value):
 
 def halves(value):
     return (value >> 32, value & 0xffffffff)
+
+def float_pair(word):
+    return struct.unpack(">ff", word.to_bytes(8, "big"))
+
+def shader_profile_candidate(rec):
+    """Return a private candidate identity, never authorize a world pass."""
+    lo = rec.get("shader_digest_lo")
+    hi = rec.get("shader_digest_hi")
+    fit = rec.get("projection_fit")
+    quality = rec.get("projection_quality")
+    if (rec.get("kind") != "shader_decl" or rec.get("family") != 3 or
+            rec.get("stride") != 32 or not all((lo, hi, fit, quality))):
+        return None
+    if lo[2] != 1 or hi[2] != 0 or fit[0] != rec["join"][2]:
+        return None
+    if quality[0] != rec["fit_population"][0] or quality[2] != 0:
+        return None
+    cx, cy = float_pair(fit[1])
+    sx, sy = float_pair(fit[2])
+    rms, depth = float_pair(quality[1])
+    if (not all(math.isfinite(v) for v in (cx, cy, sx, sy, rms, depth)) or
+            not sx or not sy or rms < 0 or depth not in (-1., 1.)):
+        return None
+    digest = b"".join(w.to_bytes(8, "little") for w in (*lo[:2], *hi[:2])).hex()
+    if not int(digest, 16):
+        return None
+    return (rec["caller"], fit[0], rec["shader_geometry"][0], digest,
+            1 if sx > 0 else -1, -1 if sy > 0 else 1,
+            -1 if depth > 0 else 1)
 
 def main_depth_source(flags):
     # Matches strict original main backbuffer + full viewport + compatible Z
@@ -137,6 +172,7 @@ def camera_joined(rec, frame):
 def audit_csv(path):
     counts = Counter()
     examples = []
+    shader_frames = defaultdict(set)
     caller_frames = defaultdict(set)
     caller_ordinals = defaultdict(set)
     phase_owner = {}
@@ -277,6 +313,11 @@ def audit_csv(path):
                 counts["same_witness_cpu_camera_present_candidate"] += 1
                 if genuine_unique_population:
                     counts["same_witness_unique_cpu_camera_present_candidate"] += 1
+                    candidate = shader_profile_candidate(rec)
+                    if candidate is not None:
+                        if candidate not in shader_frames and len(shader_frames) >= MAX_CALLERS:
+                            raise ValueError("original shader candidate capacity exceeded")
+                        shader_frames[candidate].add(frame)
                 key = (kind, family, caller)
                 if key not in caller_frames and len(caller_frames) >= MAX_CALLERS:
                     raise ValueError("original UP caller capacity exceeded")
@@ -791,6 +832,14 @@ def audit_csv(path):
                 "world_pass_authorized": False,
             }
             for (kind, family, caller), frames in sorted(caller_frames.items())
+        ],
+        "shader_profile_candidates": [
+            {"caller_rva": key[0], "projector_rva": key[1],
+             "geometry_command": key[2], "vertex_shader_sha256": key[3],
+             "view_to_xr_diagonal_candidate": list(key[4:]),
+             "distinct_original_present_frames": len(frames),
+             "world_pass_authorized": False}
+            for key, frames in sorted(shader_frames.items())
         ],
         "examples": examples,
     }

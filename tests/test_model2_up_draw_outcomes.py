@@ -464,6 +464,39 @@ class OriginalUPPhysicalOutcomeTest(unittest.TestCase):
             got["physically_presented_same_witness_camera_callers"][0]
                ["original_source_kind"], "shader_decl")
 
+    def test_shader_profile_candidate_requires_physical_unique_source(self):
+        import struct
+        def fp(a, b):
+            return int.from_bytes(struct.pack(">ff", a, b), "big")
+        events = [
+            event("model2_d3d9_source_pass_context", 32, 8, 0xEFD, pack(640, 480)),
+            event("model2_d3d9_up_layout", 32, 0x2222, pack(3, 32), pack(2, 2)),
+            event("model2_d3d9_up_layout_frame", 32, 8, 0x2222, 0),
+            event("model2_d3d9_cpu_shader_up_join_batch", 32, pack(2, 2), 0, 0x1234),
+            event("model2_d3d9_cpu_shader_up_source_cardinality", 32, 6, 0, 0),
+            event("model2_d3d9_cpu_shader_up_fit_population", 32, 6, 6, 0),
+            event("model2_d3d9_cpu_shader_matrix_identity", 32, 0x1010, 0, 0x1234),
+            event("model2_d3d9_cpu_shader_matrix_content", 32, 0x12345678, 0, 0x1010),
+            event("model2_d3d9_cpu_shader_geometry_command", 32, 0x44, 0, 0x12345678),
+            event("model2_d3d9_private_vs_digest_lo", 32, 1, 2, 1),
+            event("model2_d3d9_private_vs_digest_hi", 32, 3, 4, 0),
+            event("model2_d3d9_cpu_projection_fit", 32, 0x1234, fp(320., 240.), fp(320., -240.)),
+            event("model2_d3d9_cpu_projection_fit_quality", 32, 6, fp(0., 1.), 0),
+            event("model2_d3d9_source_scene_phase", 32, 8, 2, 1),
+            event("model2_d3d9_source_draw_phase", 32, 8, 26, pack(0x2222, 3)),
+            event("model2_d3d9_up_original_result", 32, 0, 0x2222, pack(8, 3)),
+            event("model2_d3d9_original_present_result", 8, 0, 1, 0),
+        ]
+        candidates = self.report(events)["shader_profile_candidates"]
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["view_to_xr_diagonal_candidate"], [1, 1, -1])
+        self.assertEqual(candidates[0]["vertex_shader_sha256"],
+                         b"".join(i.to_bytes(8, "little") for i in range(1, 5)).hex())
+        self.assertFalse(candidates[0]["world_pass_authorized"])
+        self.assertFalse(self.report(events[:-1])["shader_profile_candidates"])
+        events[9] = event("model2_d3d9_private_vs_digest_lo", 32, 1, 2, 0)
+        self.assertFalse(self.report(events)["shader_profile_candidates"])
+
     def test_no_main_depth_and_changing_geometry_do_not_establish_join(self):
         events = self.projected()
         events[0] = event("model2_d3d9_source_pass_context", 21,
