@@ -40,9 +40,24 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         if(type==6&&reg<8)return reg+5;
         return 16u;
     };
-    const auto read=[&](std::uint32_t t){
+    std::array<std::int32_t,4> address{};
+    std::array<bool,4> address_valid{};
+    std::int64_t loop_index=0;bool loop_index_valid=false,relative_error=false;
+    const auto read=[&](std::uint32_t t,std::uint32_t relative=0u){
         auto raw=UnknownShaderVec();ShaderVec v{};
-        const auto type=ShType(t),reg=ShReg(t),mod=(t>>24)&15u;
+        const auto type=ShType(t),mod=(t>>24)&15u;
+        auto reg=ShReg(t);
+        if(relative){
+            const unsigned lane=(relative>>16)&3u;
+            const bool loop=ShType(relative)==15u;
+            if(loop?!loop_index_valid:!address_valid[lane]){relative_error=true;return raw;}
+            const auto index=std::int64_t(reg)+(loop?loop_index:address[lane]);
+            if(index<0||index>=p.constant_count||
+               (index>=p.spare_constant&&index<p.spare_constant+4u)){
+                relative_error=true;return raw;
+            }
+            reg=static_cast<unsigned>(index);
+        }
         if(type==0&&reg<temp.size())raw=temp[reg];
         else if(type==1&&reg<inputs.size())raw=inputs[reg];
         else if(type==2&&reg<p.constant_count)raw=p.defined[reg]?p.immediate[reg]:constants[reg];
@@ -58,7 +73,8 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         float sum=0;for(unsigned i=0;i<n;++i)sum+=a[i]*b[i];return sum;
     };
     const auto valid=[](float v){return std::isfinite(v);};
-    struct LoopFrame{std::size_t start,end;std::uint32_t remaining;};
+    struct LoopFrame{std::size_t start,end;std::uint32_t remaining;bool indexed;
+        std::int64_t previous,step;bool previous_valid;};
     struct CallFrame{std::size_t next;unsigned loop_depth;};
     std::array<LoopFrame,16> loops{};unsigned loop_depth=0;
     std::array<CallFrame,16> calls{};unsigned call_depth=0;
@@ -103,18 +119,22 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
             if(reg>=16u||(!p.int_defined[reg]&&!integers)||op.target<=pc||
                op.target>p.ops.size())return false;
             const auto& iv=p.int_defined[reg]?p.int_immediate[reg]:(*integers)[reg];
-            const auto count=iv[(op.src[0]>>16)&3u];
+            const auto count=iv[0];
             if(count<0||count>255)return false;
             if(!count){pc=op.target;continue;}
             if(loop_depth>=loops.size())return false;
-            loops[loop_depth++]={pc,op.target,static_cast<std::uint32_t>(count)};
+            const bool indexed=op.opcode==27u;
+            loops[loop_depth++]={pc,op.target,static_cast<std::uint32_t>(count),indexed,
+                loop_index,iv[2],loop_index_valid};
+            if(indexed){loop_index=iv[1];loop_index_valid=true;}
             ++pc;continue;
         }
         if(op.opcode==29u||op.opcode==39u){
             if(!loop_depth||loops[loop_depth-1].start!=op.target)return false;
             auto& loop=loops[loop_depth-1];
-            if(--loop.remaining)pc=loop.start+1u;
-            else{--loop_depth;++pc;}
+            if(--loop.remaining){if(loop.indexed)loop_index+=loop.step;pc=loop.start+1u;}
+            else{if(loop.indexed){loop_index=loop.previous;loop_index_valid=loop.previous_valid;}
+                --loop_depth;++pc;}
             continue;
         }
         if(op.opcode==44u||op.opcode==45u){
@@ -122,6 +142,8 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
             if(op.opcode==45u&&!comparison(op,take))return false;
             if(!take){++pc;continue;}
             if(!loop_depth||loops[loop_depth-1].end!=op.target)return false;
+            const auto& loop=loops[loop_depth-1];
+            if(loop.indexed){loop_index=loop.previous;loop_index_valid=loop.previous_valid;}
             --loop_depth;pc=op.target;continue;
         }
         if(op.opcode>=40u&&op.opcode<=43u){
@@ -148,11 +170,21 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         }
         ++pc;
         std::array<ShaderVec,3> s{};
-        for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j]);
+        for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j],op.relative[j]);
+        if(relative_error)return false;
         const auto& a=s[0];const auto& b=s[1];const auto& c=s[2];
+        if(op.opcode==46u){
+            for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
+                // Only stable integer addresses are accepted; fractional
+                // or near-tie results could differ on actual GPU hardware.
+                if(!valid(a[j])||std::abs(a[j])>32767.f||a[j]!=std::trunc(a[j]))return false;
+                address[j]=static_cast<std::int32_t>(a[j]);address_valid[j]=true;
+            }
+            continue;
+        }
         auto v=UnknownShaderVec();
         if(auto rows=ShRows(op.opcode)){
-            for(unsigned j=0;j<rows;++j)v[j]=dot(a,read(op.src[1]+j),op.opcode<=21?4u:3u);
+            for(unsigned j=0;j<rows;++j)v[j]=dot(a,read(op.src[1]+j,op.relative[1]),op.opcode<=21?4u:3u);
         }else switch(op.opcode){
         case 6:if(valid(a[0])&&a[0]!=0)v.fill(1.f/a[0]);break;
         case 7:if(valid(a[0])&&a[0]!=0)v.fill(1.f/std::sqrt(std::abs(a[0])));break;
@@ -200,6 +232,7 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
                 }
             }
         }
+        if(relative_error)return false;
         ShaderVec* dest=nullptr;
         if(ShType(op.dst)==0&&ShReg(op.dst)<temp.size())dest=&temp[ShReg(op.dst)];
         else if(auto index=slot(ShType(op.dst),ShReg(op.dst));index<outputs.size())dest=&outputs[index];

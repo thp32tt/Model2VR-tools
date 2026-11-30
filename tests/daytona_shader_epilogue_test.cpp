@@ -152,5 +152,35 @@ int main(){
        EvaluateShaderVertex(p,c,vertex.data(),v)||
        !EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints)||
        v!=ShaderVec{4,5,6,7})return 22;
+    // MOVA and c[a0.x + offset] keep original GPU instructions and
+    // reject any dynamic read of the four reserved eye constants.
+    const std::uint32_t indirect[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x0200002eu,0xb0010000u,0xa0000000u,
+        0x04000002u,0xe00f0000u,0x90e40000u,0xa0e42001u,0xb0000000u,
+        0xffffu};
+    c[0]={2,0,0,0};c[3]={4,5,6,7};
+    if(!BuildShaderEpilogue(indirect,std::size(indirect),16,p)||!p.has_relative||
+       ShaderOutputAffine(p,c,affine)||!EvaluateShaderVertex(p,c,vertex.data(),v)||
+       v!=ShaderVec{6,8,10,12})return 23;
+    c[0][0]=float(p.spare_constant-1);
+    if(EvaluateShaderVertex(p,c,vertex.data(),v))return 24;
+    c[0][0]=1.5f;
+    if(EvaluateShaderVertex(p,c,vertex.data(),v))return 25;
+    const std::uint32_t loop_address[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x0200001bu,0xf0e40800u,0xf0e40000u,
+        0x04000002u,0x800f0000u,0x80e40000u,0xa0e42000u,0xf0000800u,
+        0x0000001du,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    ints[0]={2,1,2,0};c[1]={1,1,1,1};c[3]={3,3,3,3};
+    if(!BuildShaderEpilogue(loop_address,std::size(loop_address),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints)||
+       v!=ShaderVec{6,7,8,9})return 26;
+    ints[0]={2,1,12,0};
+    if(EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints))return 27;
     return 0;
 }

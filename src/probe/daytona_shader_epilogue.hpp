@@ -29,7 +29,7 @@ inline bool ShSrc(std::uint32_t t)noexcept{
 }
 inline unsigned ShArity(unsigned o)noexcept{
     switch(o){
-    case 1:case 6:case 7:case 14:case 15:case 16:case 19:case 35:case 36:return 1;
+    case 1:case 6:case 7:case 14:case 15:case 16:case 19:case 35:case 36:case 46:return 1;
     case 2:case 3:case 5:case 8:case 9:case 10:case 11:case 12:case 13:
     case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:return 2;
     case 4:case 18:return 3;
@@ -68,13 +68,13 @@ inline ShaderAffine ShMul(const ShaderAffine& a,const ShaderAffine& b)noexcept{
 }
 using ShaderAffineVec=std::array<ShaderAffine,4>;
 struct ShaderEpilogue {
-    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{};unsigned arity=0,control=0;std::size_t target=0;};
+    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{},relative{};unsigned arity=0,control=0;std::size_t target=0;};
     bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
     std::array<bool,256> defined{},used{};
     ShaderBoolConstants bool_used{},bool_defined{},bool_immediate{};
     ShaderBoolConstants int_used{},int_defined{};
     ShaderIntConstants int_immediate{};
-    bool has_flow=false;
+    bool has_flow=false,has_relative=false;
     std::array<bool,16> inputs{};
     // Exact original declaration semantics: 1=position, 2/3=color0/1, 4=UV0.
     std::array<unsigned,16> input_kind{};
@@ -273,17 +273,32 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             p.ops.push_back(item);continue;
         }
         const auto arity=ShArity(op);
-        if(!arity||len!=arity+1||p.position_input==16||p.position==2048)return false;
+        if(!arity||len<arity+1||len>2*arity+1||p.position_input==16||p.position==2048)return false;
+        const auto instruction_end=i+len;
         executed=true;ShaderEpilogue::Op item{};item.opcode=op;item.arity=arity;
         const auto offset=i;item.dst=code[i++];
-        if(!ShDst(item.dst)||!valid_reg(item.dst,true))return false;
+        if(!ShDst(item.dst))return false;
+        if(op==46u){
+            if(ShType(item.dst)!=3u||ShReg(item.dst)!=0u||(item.dst&0x00100000u))return false;
+            p.has_relative=true;
+        }else if(!valid_reg(item.dst,true))return false;
         if(p.Pos(item.dst)){position_mask|=(item.dst>>16)&15u;rewrite.push_back(offset);}
         for(unsigned j=0;j<arity;++j){
-            const auto at=i;const auto t=code[i++];
+            if(i>=instruction_end)return false;
+            const auto at=i;const auto raw=code[i++],t=raw&~0x2000u;
             if(!ShSrc(t)||!valid_reg(t,false))return false;
             if(p.Pos(t))rewrite.push_back(at);
+            if(raw&0x2000u){
+                if(ShType(t)!=2u||i>=instruction_end)return false;
+                const auto rel=code[i++],type=ShType(rel),sw=(rel>>16)&255u;
+                if(!ShSrc(rel)||ShReg(rel)!=0u||((rel>>24)&15u)||
+                   (type!=3u&&type!=15u)||
+                   (sw!=0u&&sw!=0x55u&&sw!=0xaau&&sw!=0xffu&&!(type==15u&&sw==0xe4u)))return false;
+                item.relative[j]=rel;p.has_relative=true;
+            }
             item.src[j]=t;
         }
+        if(i!=instruction_end)return false;
         if(const auto rows=ShRows(op)){
             const auto t=item.src[1],reg=ShReg(t);
             if(ShType(t)!=2||reg+rows>p.constant_count||(t&0x0fff0000u)!=0x00e40000u)return false;
@@ -329,7 +344,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
 // the GPU variant preserves them, even if the CPU cannot model them.
 inline bool ShaderOutputAffine(const ShaderEpilogue& p,const ShaderConstants& constants,
     ShaderAffineVec& out)noexcept{
-    if(p.has_flow)return false; // numeric evaluator follows actual per-vertex branch
+    if(p.has_flow||p.has_relative)return false; // numeric evaluator follows actual per-vertex branch
     std::array<ShaderAffineVec,32> temp{};std::array<ShaderAffineVec,16> output{};
     const auto slot=[&](unsigned type,unsigned reg){
         if(p.vs3)return type==6&&reg<12?reg:16u;

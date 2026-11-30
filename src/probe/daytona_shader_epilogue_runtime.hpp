@@ -29,9 +29,9 @@ inline bool ReadOriginalShaderConstants(IDirect3DDevice9* d,const ShaderEpilogue
     ShaderConstants& out)noexcept{
     // Read only referenced float-constant runs, never the whole bank.
     for(unsigned i=0;i<p.constant_count;){
-        if(!p.used[i]||p.defined[i]){++i;continue;}
+        if((!p.has_relative&&!p.used[i])||p.defined[i]){++i;continue;}
         const unsigned start=i++;
-        while(i<p.constant_count&&p.used[i]&&!p.defined[i])++i;
+        while(i<p.constant_count&&(p.has_relative||p.used[i])&&!p.defined[i])++i;
         if(FAILED(d->GetVertexShaderConstantF(start,out[start].data(),i-start)))return false;
     }
     return true;

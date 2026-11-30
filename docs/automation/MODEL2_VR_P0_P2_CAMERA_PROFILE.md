@@ -84,3 +84,7 @@ The actual calibrated correspondence path now admits up to 128 original triangle
 ## Original shader loops and subroutine control flow
 
 Structured LOOP/ENDLOOP, REP/ENDREP, BREAK/BREAKC, DEFI and device integer constants are supported in the numerical position evaluator. CALL/CALLNZ, LABEL, RET are validated as forward-only subroutines; the GPU position epilogue is inserted before main RET, not after subroutines. A bounded instruction budget, call/loop stack and actual evaluated position prevent unsupported control flow from granting stereo world ownership. Relative addressing and unsupported instructions still fail closed. Reference: Microsoft D3D9 instruction opcode reference and vs_3_0 instructions.
+
+## Original shader relative float-constant reads
+
+MOVA with exact integral inputs and constant-relative a0/aL source operands are preserved in the original shader variant. The CPU evaluator follows original loop start/increment and restores nested loop address state; it reads the full original float constant bank for these programs. Every evaluated relative address must stay in bounds and avoid the four reserved eye constants, including indirect matrix rows and non-position outputs. Fractional MOVA, unsupported relative input/output operands and invalid addresses fail closed. CPU/GPU rounding and actual game shader inventory still require physical verification. Reference: Microsoft D3D9 shader relative addressing and mova instructions.
