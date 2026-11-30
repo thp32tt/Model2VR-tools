@@ -48,3 +48,7 @@ For an explicitly digest-matched clip profile whose shader is not a strict posit
 ## Original vertex/index-buffer shader source
 
 All four Draw families can now use clip profiles. DrawPrimitive/DrawIndexedPrimitive use an exact 32-byte original shader declaration, actual stream-zero buffer offset, original signed BaseVertexIndex and 16/32-bit index window, guarded read-only Locks and confirmed Unlock. Original VB/IB are never modified or replaced; the verified shader epilogue changes the final clip position only. Write-only buffers, other vertex declarations, missing correspondence, and unsupported topology still reject. Private automatic profile generation still requires independently reviewed matching source evidence.
+
+## Affine diagnostic and offscreen bootstrap
+
+Private shader digest capture distinguishes strict pass-through (1), supported affine output evaluated with actual original constants (2), and unsupported (0). Both recognized modes still require physical draw outcomes, unique CPU correspondence, and independent review. Calibrated target initialization no longer depends on the initial pass being full-size or depth-bound; actual source targets and depth are allocated and validated independently at their Clear/Draw boundaries. This does not infer actual camera scale or scene ownership.

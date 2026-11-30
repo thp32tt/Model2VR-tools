@@ -494,6 +494,8 @@ class OriginalUPPhysicalOutcomeTest(unittest.TestCase):
                          b"".join(i.to_bytes(8, "little") for i in range(1, 5)).hex())
         self.assertFalse(candidates[0]["world_pass_authorized"])
         self.assertFalse(self.report(events[:-1])["shader_profile_candidates"])
+        events[9] = event("model2_d3d9_private_vs_digest_lo", 32, 1, 2, 2)
+        self.assertTrue(self.report(events)["shader_profile_candidates"])
         events[9] = event("model2_d3d9_private_vs_digest_lo", 32, 1, 2, 0)
         self.assertFalse(self.report(events)["shader_profile_candidates"])
 

@@ -113,7 +113,7 @@ def shader_profile_candidate(rec):
     if (rec.get("kind") != "shader_decl" or rec.get("family") != 3 or
             rec.get("stride") != 32 or not all((lo, hi, fit, quality))):
         return None
-    if lo[2] != 1 or hi[2] != 0 or fit[0] != rec["join"][2]:
+    if lo[2] not in (1, 2) or hi[2] != 0 or fit[0] != rec["join"][2]:
         return None
     if quality[0] != rec["fit_population"][0] or quality[2] != 0:
         return None

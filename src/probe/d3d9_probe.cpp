@@ -1659,13 +1659,28 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         return GetEnvironmentVariableA("MODEL2VR_CAPTURE_SHADER_DIGEST",value,
             sizeof(value))==1u && value[0]=='1';
     }();
+    m2vr::daytona::ShaderAffineVec diagnostic_affine{};
+    bool affine_ready=false;
     if(vs&&capture_shader_digest){
         try{
             std::array<unsigned char,32> digest{};bool pass=false;
             if(m2vr::daytona::ShaderDigest(vs,digest,pass)){
                 std::array<std::uint64_t,4> words{};
                 std::memcpy(words.data(),digest.data(),digest.size());
-                m2vr::LogEvent("model2_d3d9_private_vs_digest_lo",id,words[0],words[1],pass?1u:0u);
+                if(!pass){
+                    D3DCAPS9 caps{};
+                    std::vector<std::uint32_t> code;
+                    std::string sha;
+                    m2vr::daytona::ShaderEpilogue program{};
+                    m2vr::daytona::ShaderConstants values{};
+                    affine_ready=SUCCEEDED(dev->GetDeviceCaps(&caps))&&
+                        m2vr::daytona::ReadAffineShaderCode(vs,code,sha)&&
+                        m2vr::daytona::BuildShaderEpilogue(code.data(),code.size(),caps.MaxVertexShaderConst,program)&&
+                        m2vr::daytona::ReadOriginalShaderConstants(dev,program,values)&&
+                        m2vr::daytona::ShaderOutputAffine(program,values,diagnostic_affine);
+                }
+                m2vr::LogEvent("model2_d3d9_private_vs_digest_lo",id,words[0],words[1],
+                    pass?1u:affine_ready?2u:0u);
                 m2vr::LogEvent("model2_d3d9_private_vs_digest_hi",id,words[2],words[3],0u);
             }
         }catch(...){}
@@ -1734,8 +1749,19 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         m2vr::LogEvent("model2_d3d9_up_uv",id,i,
             m2vr::drawprobe::PackPair(v.texcoord[0],v.texcoord[1]),0u);
     }
-    // Hypothesis only: evaluate the original 32-byte shader-UP POSITION0
-    // as clip-space, compare its viewport pixels to native CPU projector
+    // Evidence only: evaluate a supported original affine vertex shader
+    // using actual float constants, or retain the historical raw-position
+    // diagnostic. Only a proven shader mode can form a profile candidate.
+    const auto to_screen=[&](const m2vr::drawprobe::DaytonaUPVertex& vertex,
+                             const D3DVIEWPORT9& vp,
+                             m2vr::drawprobe::ProjectedDrawVertex& screen)noexcept{
+        auto clip=vertex.position;
+        if(affine_ready&&!m2vr::daytona::EvaluateShaderAffine(
+            diagnostic_affine,vertex.position,clip))return false;
+        return m2vr::drawprobe::CandidateClipToViewport(
+            clip.data(),vp.X,vp.Y,vp.Width,vp.Height,screen);
+    };
+    // Compare output viewport pixels to native CPU projector
     // witnesses from the same thread/Present epoch. Unknown shader WVP
     // must never be promoted to a calibrated 6DoF game camera.
     D3DVIEWPORT9 vp{};
@@ -1744,9 +1770,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         std::array<m2vr::drawprobe::ProjectedDrawVertex,3> screen{};
         bool candidate=true;
         for(unsigned i=0;i<3u;++i){
-            if(!m2vr::drawprobe::CandidateClipToViewport(
-                   samples[i].position.data(),vp.X,vp.Y,
-                   vp.Width,vp.Height,screen[i])){
+            if(!to_screen(samples[i],vp,screen[i])){
                 candidate=false;break;
             }
         }
@@ -1780,10 +1804,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                        !SafeReadBytes(vertices,vertex_index*stride+24u,
                                       bytes.data()+24u,8u) ||
                        !m2vr::drawprobe::DecodeDaytonaUPVertex(bytes,vertex) ||
-                       !m2vr::drawprobe::CandidateClipToViewport(
-                           vertex.position.data(),vp.X,vp.Y,
-                           vp.Width,vp.Height,
-                           batch_vertices[vertex_index])){
+                       !to_screen(vertex,vp,batch_vertices[vertex_index])){
                         valid=false;break;
                     }
                 }

@@ -1313,12 +1313,15 @@ private:
         IDirect3DSurface9* current=nullptr;
         IDirect3DSurface9* depth=nullptr;
         D3DSURFACE_DESC source_desc{},dd{};
-        if(FAILED(d->GetRenderTarget(0,&current)) || !current ||
+        // Calibrated mode allocates per-original-target depth independently.
+        // A small or depthless offscreen first pass must not prevent stereo
+        // bootstrap; its actual Clear/Draw still passes strict target checks.
+        if(!profile_requested_ && (FAILED(d->GetRenderTarget(0,&current)) || !current ||
            FAILED(d->GetDepthStencilSurface(&depth)) || !depth ||
            FAILED(current->GetDesc(&source_desc)) ||
            FAILED(depth->GetDesc(&dd)) ||
            !m2vr::daytona::BootstrapTargetCompatible(
-               source_desc,dd,desc)){
+               source_desc,dd,desc))){
             Drop(depth);Drop(current);Drop(back);
             return RejectBootstrap(3u,S_OK,&desc);
         }
@@ -1351,11 +1354,13 @@ private:
             if(FAILED(color_hr)){
                 Reset();return RejectBootstrap(6u,color_hr,&desc);
             }
-            const HRESULT depth_hr=d->CreateDepthStencilSurface(
-                width_,height_,depth_format,desc.MultiSampleType,
-                desc.MultiSampleQuality,TRUE,&eye.depth,nullptr);
-            if(FAILED(depth_hr)){
-                Reset();return RejectBootstrap(7u,depth_hr,&desc);
+            if(!profile_requested_){
+                const HRESULT depth_hr=d->CreateDepthStencilSurface(
+                    width_,height_,depth_format,desc.MultiSampleType,
+                    desc.MultiSampleQuality,TRUE,&eye.depth,nullptr);
+                if(FAILED(depth_hr)){
+                    Reset();return RejectBootstrap(7u,depth_hr,&desc);
+                }
             }
             if(desc.MultiSampleType!=D3DMULTISAMPLE_NONE){
                 const HRESULT resolve_hr=d->CreateRenderTarget(
