@@ -28,6 +28,8 @@ using OriginalDrawUP=HRESULT (STDMETHODCALLTYPE*)(
 void Configure(bool enabled,std::uint32_t shift_milliunits) noexcept;
 // Pure thread-local guard: internal eye calls may already own the GPU mutex.
 bool IsEyeReplayActive() noexcept;
+bool AcceptCalibratedTargetCoverage(std::uint32_t flags,std::uint32_t unknown,
+    std::uint32_t bad_depth,std::uint64_t draws)noexcept;
 void MirrorDraw(IDirect3DDevice9* device,D3DPRIMITIVETYPE primitive,
                 UINT count,const void* data,UINT stride,
                 std::uint32_t caller_rva,OriginalDrawUP original) noexcept;

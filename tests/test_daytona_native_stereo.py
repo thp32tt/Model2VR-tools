@@ -1689,7 +1689,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("const void* vertices=(scene||clip_scene)?scratch_[eye].data():source;",gpu)
         self.assertIn("original(d,p,start,n)",gpu)
         self.assertIn("original(d,p,base,min,num,start,n)",gpu)
-        self.assertIn("original(d,p,min,num,n,indices,format,vertices,stride)",gpu)
+        self.assertIn("original(d,p,min,num,n,indices,format,eye_vertices,stride)",gpu)
         self.assertIn("active_started=true;",gpu)
         self.assertIn("auto& active_eyes=backbuffer?eyes_:aux_eyes_;",gpu)
         self.assertIn("d->SetDepthStencilSurface(original_depth)",gpu)
@@ -1778,6 +1778,25 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("ScopedEyeReplay recursion_guard;",prepare)
         self.assertLess(prepare.index("ScopedEyeReplay recursion_guard;"),
                         prepare.index("d->StretchRect(eyes_[eye].color,nullptr"))
+
+    def test_calibrated_targets_bind_restore_all_mrt_and_texture_dependencies(self):
+        gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
+        targets=(ROOT/"src/probe/daytona_calibrated_targets.hpp").read_text("utf-8")
+        hooks=(ROOT/"src/probe/d3d9_probe.cpp").read_text("utf-8")
+        bridge=(ROOT/"src/probe/verified_world_bridge.cpp").read_text("utf-8")
+        self.assertIn("strict_bindings.CaptureTextures(calibrated_targets_",gpu)
+        self.assertIn("strict_bindings.Bind(eye)",gpu)
+        self.assertIn("strict_bindings.Restore()",gpu)
+        self.assertIn("calibrated_targets_.NextFrame()",gpu)
+        self.assertIn("d_->SetRenderTarget(i,original_[i])",targets)
+        self.assertIn("d_->SetTexture(t.stage,t.mapped->eye_texture[eye])",targets)
+        self.assertIn("d_->SetTexture(t.stage,t.source)",targets)
+        self.assertIn("mapped->ready",targets)
+        self.assertIn("draws==mirrored_draws_",gpu)
+        self.assertIn("AcceptCalibratedTargetCoverage(flags,unknown_target_draws",bridge)
+        for name in ("SetRenderTargetHook","SetDepthStencilSurfaceHook","SetViewportHook","SetScissorRectHook"):
+            body=hooks.split("HRESULT STDMETHODCALLTYPE "+name+"(")[1].split("}",1)[0]
+            self.assertIn("m2vr::daytona::IsEyeReplayActive()",body)
 
     def test_calibrated_shader_and_fixed_passes_use_actual_draw_replay(self):
         gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")

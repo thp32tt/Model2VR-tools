@@ -17,6 +17,8 @@
 #include "daytona_auxiliary_surface_gate.hpp"
 #include "daytona_camera_profile_file.hpp"
 #include "daytona_clip_shader_runtime.hpp"
+#include "daytona_calibrated_targets.hpp"
+#include "original_d3d9_draw_target_coverage.hpp"
 #include "verified_world_projection_epoch.hpp"
 #include "../vr/model2_head_recenter.hpp"
 #include "logger.h"
@@ -84,6 +86,7 @@ public:
         profile_valid_=enable && m2vr::daytona::LoadLocalCameraProfile(
             profile_requested_,calibrated_profile_);
         calibrated_origin_.Reset();
+        restore_failed_=false;
         if(profile_requested_)m2vr::LogEvent("model2_vr_calibrated_profile",
             profile_valid_?1u:0u,0u,0u,0u);
         shift_=float((std::clamp)(shift,1u,250u))/1000.f;
@@ -95,7 +98,7 @@ public:
     }
     void ResetExternal()noexcept{
         std::lock_guard lock(mu_);
-        Reset();
+        Reset();restore_failed_=false;
         last_bootstrap_reason_=0u;
         last_bootstrap_hr_=0u;
     }
@@ -103,6 +106,19 @@ public:
         std::lock_guard lock(mu_);
         Reset();
         if(profile_requested_)source_original_failed_=true;
+    }
+    bool AcceptCalibratedCoverage(std::uint32_t flags,std::uint32_t unknown,
+        std::uint32_t bad_depth,std::uint64_t draws)noexcept{
+        std::lock_guard lock(mu_);
+        using C=m2vr::drawprobe::OriginalPhysicalTargetDrawCoverage;
+        // CPU direct-world remains restricted to a single fully attested
+        // backbuffer. The GPU route independently captures exact RT/DS and
+        // every actual original Draw. Never waive lifetime/foreign errors.
+        constexpr auto allowed=C::kAuxiliarySource|C::kMrtActive|C::kUnverifiedRaster|
+            C::kInvalidDepth|C::kUnownedTarget;
+        return profile_requested_&&profile_valid_&&!restore_failed_&&
+            !source_original_failed_&&!unknown&&!(flags&~allowed)&&
+            draws&&draws==mirrored_draws_&&bad_depth<=draws&&frame_started_&&scene_draws_;
     }
     void MarkFailedOriginalScene(std::uint32_t transition,
                                  std::uint32_t original_hresult)noexcept{
@@ -229,7 +245,7 @@ public:
             ~CompleteDraw(){if(strict&&!ok)failed=true;}
         } complete{profile_requested_,source_original_failed_};
         if(!d||count==0||count>8192u)return;
-        if(profile_requested_&&!profile_valid_)return;
+        if(profile_requested_&&(!profile_valid_||restore_failed_))return;
         if(source_original_failed_)return;
         // The OpenXR host supplies a coherent, fresh two-eye tracking pair.
         // Never allocate GPU resources, readback, or re-render when the Quest
@@ -242,7 +258,7 @@ public:
         const bool backbuffer=(target==backbuffer_);
         // Device caps are immutable: Ensure() proves them once per device.
         // Recheck actual extra MRT binding for every original draw.
-        for(DWORD slot=1u;slot<mrt_slots_;++slot){
+        for(DWORD slot=1u;!profile_requested_&&slot<mrt_slots_;++slot){
             IDirect3DSurface9* other=nullptr;
             const HRESULT hr=d->GetRenderTarget(slot,&other);
             const bool bound=SUCCEEDED(hr)&&other;
@@ -269,13 +285,13 @@ public:
                 Drop(original_depth);Drop(target);return;
             }
         }
-        if(backbuffer && depth_bound && !MainDepthMatches(original_depth)){
+        if(!profile_requested_ && backbuffer && depth_bound && !MainDepthMatches(original_depth)){
             Drop(original_depth);Drop(target);Reset();return;
         }
         const bool aux=!backbuffer &&
             target==aux_original_ && aux_eyes_[0].color &&
             (!depth_bound || original_depth==aux_original_depth_);
-        if(!backbuffer && (!aux || !aux_frame_started_)){
+        if(!profile_requested_ && !backbuffer && (!aux || !aux_frame_started_)){
             Drop(original_depth);Drop(target);return;
         }
         auto& active_eyes=backbuffer?eyes_:aux_eyes_;
@@ -283,10 +299,14 @@ public:
         bool& depth_ready=backbuffer?main_depth_ready_:aux_depth_ready_;
         // A prior color-only Clear may have initialized pixels but not Z.
         // Do not rasterize an uninitialized clone depth surface.
-        if(profile_requested_ && (!active_started || (depth_bound&&!depth_ready))){
+        m2vr::daytona::CalibratedBindings strict_bindings;
+        if(profile_requested_ && (!strict_bindings.Capture(d,mrt_slots_,calibrated_targets_,
+                backbuffer_,{eyes_[0].color,eyes_[1].color},frame_started_,false) ||
+            !strict_bindings.ReadyForDraw() ||
+            !strict_bindings.CaptureTextures(calibrated_targets_,vertex_textures_))){
             Drop(original_depth);Drop(target);return;
         }
-        if(depth_bound && active_started && !depth_ready){
+        if(!profile_requested_ && depth_bound && active_started && !depth_ready){
             Drop(original_depth);Drop(target);return;
         }
         // A camera candidate requires an exact independently observed
@@ -300,8 +320,7 @@ public:
             const auto* rule=calibrated_profile_.Rule(family,caller);
             const auto pass=rule?rule->pass:CalibratedPass::Unknown;
             bool valid=pass!=CalibratedPass::Unknown &&
-                (backbuffer ? pass!=CalibratedPass::Auxiliary :
-                              pass==CalibratedPass::Auxiliary);
+                (backbuffer ? pass!=CalibratedPass::Auxiliary : true);
             if(valid && pass==CalibratedPass::Hud){
                 DWORD z=0;
                 valid=SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) && z==D3DZB_FALSE;
@@ -333,7 +352,7 @@ public:
                     elements_count && source_count && source_count<=2048u && count>=2u &&
                     count<=m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles &&
                     original_vp.X==0 && original_vp.Y==0 &&
-                    original_vp.Width==width_ && original_vp.Height==height_ &&
+                    original_vp.Width==strict_bindings.Extent().Width && original_vp.Height==strict_bindings.Extent().Height &&
                     original_vp.MinZ==0.f && original_vp.MaxZ==1.f &&
                     SUCCEEDED(d->GetVertexShader(&vs)) && vs &&
                     SUCCEEDED(d->GetVertexDeclaration(&decl)) && decl;
@@ -388,7 +407,7 @@ public:
                 IDirect3DVertexShader9* vs=nullptr;
                 IDirect3DPixelShader9* ps=nullptr;
                 valid=original_vp.X==0 && original_vp.Y==0 &&
-                    original_vp.Width==width_ && original_vp.Height==height_ &&
+                    original_vp.Width==strict_bindings.Extent().Width && original_vp.Height==strict_bindings.Extent().Height &&
                     original_vp.MinZ==0.f && original_vp.MaxZ==1.f &&
                     (pass!=CalibratedPass::World || depth_bound) &&
                     SUCCEEDED(d->GetFVF(&fvf)) &&
@@ -485,13 +504,15 @@ public:
         for(unsigned eye=0;eye<2;++eye){
             // SetDepthStencilSurface(nullptr) first avoids surface size/MSAA
             // mismatch while switching the original render-target.
-            if(FAILED(d->SetDepthStencilSurface(nullptr)) ||
+            if(profile_requested_){
+                if(!strict_bindings.Bind(eye)){both=false;break;}
+            }else if(FAILED(d->SetDepthStencilSurface(nullptr)) ||
                FAILED(d->SetRenderTarget(0,active_eyes[eye].color)) ||
                FAILED(d->SetDepthStencilSurface(depth_bound?active_eyes[eye].depth:nullptr)) ||
                FAILED(d->SetViewport(&viewport))) {
                 both=false;break;
             }
-            if(!active_started) {
+            if(!profile_requested_ && !active_started) {
                 // Preserve an actual source Z-only Clear already mirrored
                 // before the first color draw. Only seed Z if still unknown.
                 const DWORD clear_flags=D3DCLEAR_TARGET|
@@ -512,23 +533,27 @@ public:
         }
         // Restore original game's RT, DS and exact viewport even if one
         // stereo eye fails. Never suppress its original successful draw.
-        const HRESULT detach=d->SetDepthStencilSurface(nullptr);
-        const HRESULT target_restore=d->SetRenderTarget(0,target);
-        const HRESULT depth_restore=d->SetDepthStencilSurface(original_depth);
-        const HRESULT viewport_restore=d->SetViewport(&original_vp);
+        const HRESULT detach=profile_requested_?S_OK:d->SetDepthStencilSurface(nullptr);
+        const HRESULT target_restore=profile_requested_?S_OK:d->SetRenderTarget(0,target);
+        const HRESULT depth_restore=profile_requested_?S_OK:d->SetDepthStencilSurface(original_depth);
+        const HRESULT viewport_restore=profile_requested_?S_OK:d->SetViewport(&original_vp);
+        const bool strict_restored=!profile_requested_||strict_bindings.Restore();
         const HRESULT view_restore=change_camera?
             d->SetTransform(D3DTS_VIEW,&saved_view):S_OK;
         const HRESULT projection_restore=change_camera?
             d->SetTransform(D3DTS_PROJECTION,&saved_projection):S_OK;
         const bool restored=SUCCEEDED(detach)&&SUCCEEDED(target_restore)&&
             SUCCEEDED(depth_restore)&&SUCCEEDED(viewport_restore)&&
-            SUCCEEDED(view_restore)&&SUCCEEDED(projection_restore);
+            SUCCEEDED(view_restore)&&SUCCEEDED(projection_restore)&&strict_restored;
         Drop(original_depth);Drop(target);
+        if(!restored&&profile_requested_)restore_failed_=true;
         if(!both || !restored){Reset();return;}
-        // The synthetic first-draw clear initializes both color and Z.
-        if(depth_bound && !active_started)depth_ready=true;
-        active_started=true;
-        if(aux)++mirrored_aux_draws_;
+        // Only legacy mode may seed a synthetic first-draw clear.
+        if(!profile_requested_){
+            if(depth_bound && !active_started)depth_ready=true;
+            active_started=true;
+        }
+        if(aux || (profile_requested_&&!backbuffer))++mirrored_aux_draws_;
         ++mirrored_draws_;
         if(family>=1u && family<=4u)++mirrored_family_[family-1u];
         if(scene || calibrated_world)++scene_draws_;
@@ -581,6 +606,22 @@ public:
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
+        if(profile_requested_){
+            if(restore_failed_||!profile_valid_||src==backbuffer_||
+               calibrated_targets_.Color(d,src,false))return;
+            StrictTransferTarget out{};
+            if(!TransferTarget(d,dst,true,out))return;
+            D3DSURFACE_DESC source_desc{};
+            bool full=false;
+            if(FAILED(src->GetDesc(&source_desc))||
+               (source_desc.Usage&D3DUSAGE_RENDERTARGET)||
+               !m2vr::daytona::UpdateSurfaceBounds(src_rect,source_desc.Width,
+                   source_desc.Height,dst_point,out.width,out.height,full)||
+               !m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
+            for(auto* eye:out.eye)if(FAILED(original(d,src,src_rect,eye,dst_point)))return;
+            if(full)*out.ready=true;
+            ++mirrored_updates_;complete.ok=true;return;
+        }
         const bool to_main=dst==backbuffer_;
         const bool to_aux=dst==aux_original_ && aux_eyes_[0].color;
         if((!to_main && !to_aux) || src==backbuffer_ ||
@@ -620,6 +661,24 @@ public:
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
+        if(profile_requested_){
+            if(restore_failed_||!profile_valid_||src==dst)return;
+            StrictTransferTarget out{},in{};
+            if(!TransferTarget(d,dst,true,out))return;
+            const bool mapped=TransferTarget(d,src,false,in);
+            if(mapped){if(!*in.ready)return;}
+            else{
+                D3DSURFACE_DESC desc{};
+                if(FAILED(src->GetDesc(&desc))||(desc.Usage&D3DUSAGE_RENDERTARGET))return;
+            }
+            const bool full=m2vr::daytona::FullSurfaceRect(dst_rect,out.width,out.height);
+            if(!m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
+            for(unsigned i=0;i<2;++i)if(FAILED(original(d,mapped?in.eye[i]:src,
+                src_rect,out.eye[i],dst_rect,filter)))return;
+            if(full)*out.ready=true;
+            if(mapped)++mirrored_aux_blits_;
+            ++mirrored_stretches_;complete.ok=true;return;
+        }
         const bool to_main=dst==backbuffer_;
         const bool to_aux=dst==aux_original_ && aux_eyes_[0].color;
         const auto route=m2vr::daytona::RouteOriginalToMain(
@@ -661,6 +720,16 @@ public:
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
+        if(profile_requested_){
+            if(restore_failed_||!profile_valid_)return;
+            StrictTransferTarget out{};
+            if(!TransferTarget(d,dst,true,out))return;
+            const bool full=m2vr::daytona::FullSurfaceRect(rect,out.width,out.height);
+            if(!m2vr::daytona::CanMirrorSurfaceTransfer(true,true,full,*out.ready))return;
+            for(auto* eye:out.eye)if(FAILED(original(d,eye,rect,color)))return;
+            if(full)*out.ready=true;
+            ++mirrored_fills_;complete.ok=true;return;
+        }
         const bool to_main=dst==backbuffer_;
         const bool to_aux=dst==aux_original_ && aux_eyes_[0].color;
         if(!to_main && !to_aux)return;
@@ -690,6 +759,29 @@ public:
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
+        if(profile_requested_){
+            using namespace m2vr::daytona;
+            CalibratedBindings bindings;
+            if(restore_failed_||!profile_valid_||
+               !bindings.Capture(d,mrt_slots_,calibrated_targets_,backbuffer_,
+                   {eyes_[0].color,eyes_[1].color},frame_started_,true))return;
+            const auto& extent=bindings.Extent();
+            // Full original Clear is the only initialization of a fresh
+            // color/depth/stencil allocation; no synthetic guessed pixels.
+            const bool full=bindings.FullViewport()&&
+                FullInitialColorClear(count,rects,D3DCLEAR_TARGET,extent.Width,extent.Height);
+            if(!bindings.AdmitClear(flags,full))return;
+            bool ok=true;
+            for(unsigned eye=0;eye<2;++eye)
+                if(!bindings.Bind(eye)||FAILED(original(d,count,rects,flags,color,z,stencil))){
+                    ok=false;break;
+                }
+            const bool restored=bindings.Restore();
+            if(!restored)restore_failed_=true;
+            if(!ok||!restored)return;
+            bindings.RecordClear(flags,full);
+            ++mirrored_clears_;complete.ok=true;return;
+        }
         IDirect3DSurface9* target=nullptr;
         if(FAILED(d->GetRenderTarget(0,&target))||!target)return;
         const bool backbuffer=target==backbuffer_;
@@ -773,7 +865,7 @@ public:
         ScopedEyeReplay recursion_guard;
         pending_present_frame_=frame;
         pending_present_reason_=0u;
-        if(profile_requested_&&!profile_valid_)source_original_failed_=true;
+        if(profile_requested_&&(!profile_valid_||restore_failed_))source_original_failed_=true;
         if(source_original_failed_){
             // Original game pixels remain valid as a flat/mono fallback;
             // never publish either speculative eye after scene/Draw failure.
@@ -1046,6 +1138,7 @@ private:
         calibrated_pose_ready_=false;calibrated_source_pose_={};calibrated_pose_={};
         calibrated_world_kind_=0u;calibrated_clip_epoch_.Reset();
         calibrated_fixed_view_ready_=false;
+        calibrated_targets_.NextFrame();
     }
     static D3DVIEWPORT9 Clip(D3DVIEWPORT9 vp,UINT w,UINT h)noexcept {
         if(vp.X>=w||vp.Y>=h){vp.X=0;vp.Y=0;vp.Width=w;vp.Height=h;}
@@ -1075,6 +1168,20 @@ private:
         main_depth_=depth;
         main_depth_->AddRef();
         return true;
+    }
+    struct StrictTransferTarget {
+        std::array<IDirect3DSurface9*,2> eye{};
+        bool* ready=nullptr;UINT width=0,height=0;
+    };
+    bool TransferTarget(IDirect3DDevice9* d,IDirect3DSurface9* source,
+                        bool create,StrictTransferTarget& out)noexcept{
+        if(source==backbuffer_){
+            out={{eyes_[0].color,eyes_[1].color},&frame_started_,width_,height_};
+            return out.eye[0]&&out.eye[1];
+        }
+        auto* entry=calibrated_targets_.Color(d,source,create);
+        if(!entry)return false;
+        out={entry->eye,&entry->ready,entry->desc.Width,entry->desc.Height};return true;
     }
     bool EnsureAuxiliary(IDirect3DDevice9* d,IDirect3DSurface9* target,
                          IDirect3DSurface9* depth){
@@ -1186,6 +1293,7 @@ private:
             return RejectBootstrap(4u,caps_hr,&desc);
         }
         mrt_slots_=caps.NumSimultaneousRTs;
+        vertex_textures_=caps.VertexShaderVersion>=D3DVS_VERSION(3,0);
         // If bootstrap began on auxiliary, postpone main DS ownership.
         // Both provisional eye depths are shared with that auxiliary.
         if(source_is_main){main_depth_=depth;main_depth_->AddRef();}
@@ -1413,6 +1521,7 @@ private:
         last_mono_failure_stage_=last_mono_failure_hr_=0u;
         mono_scale_=m2vr::daytona::ReadbackScalePlan{};
         mono_evidence_={};
+        calibrated_targets_.Reset();
         for(auto& eye:aux_eyes_)eye.Clear();
         Drop(aux_original_);Drop(aux_original_depth_);
         for(auto& eye:eyes_)eye.Clear();
@@ -1436,6 +1545,8 @@ private:
     std::uint32_t last_mono_failure_stage_=0u,last_mono_failure_hr_=0u;
     std::uint32_t last_bootstrap_reason_=0u,last_bootstrap_hr_=0u;
     bool profile_requested_=false,profile_valid_=false,calibrated_pose_ready_=false;
+    bool restore_failed_=false,vertex_textures_=false;
+    m2vr::daytona::CalibratedTargetPool calibrated_targets_{};
     m2vr::daytona::CameraProfile calibrated_profile_{};
     unsigned calibrated_world_kind_=0u;
     bool calibrated_fixed_view_ready_=false;
@@ -1484,6 +1595,10 @@ EyeClones g_eye;
 
 namespace m2vr::daytona {
 bool IsEyeReplayActive()noexcept{return g_in_eye_replay;}
+bool AcceptCalibratedTargetCoverage(std::uint32_t flags,std::uint32_t unknown,
+    std::uint32_t bad_depth,std::uint64_t draws)noexcept{
+    return g_eye.AcceptCalibratedCoverage(flags,unknown,bad_depth,draws);
+}
 void Configure(bool enabled,std::uint32_t shift)noexcept{
     g_eye.Configure(enabled,shift);
 }

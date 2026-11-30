@@ -1,0 +1,283 @@
+#pragma once
+// Independent original RT/DS identities, bounded to a single D3D9 device.
+// No auxiliary surface is treated as a static mono texture after a write.
+#include <d3d9.h>
+#include <array>
+#include <cstdint>
+namespace m2vr::daytona {
+template<class T> inline void ReleaseTarget(T*& p) noexcept {if(p){p->Release();p=nullptr;}}
+struct CalibratedColorTarget {
+    IDirect3DSurface9* source=nullptr;
+    IDirect3DTexture9* texture=nullptr;
+    std::array<IDirect3DSurface9*,2> eye{};
+    std::array<IDirect3DTexture9*,2> eye_texture{};
+    D3DSURFACE_DESC desc{};
+    bool ready=false;
+    void Reset()noexcept{
+        for(auto& p:eye)ReleaseTarget(p);
+        for(auto& p:eye_texture)ReleaseTarget(p);
+        ReleaseTarget(texture);ReleaseTarget(source);ready=false;desc={};
+    }
+};
+struct CalibratedDepthTarget {
+    IDirect3DSurface9* source=nullptr;
+    std::array<IDirect3DSurface9*,2> eye{};
+    D3DSURFACE_DESC desc{};
+    bool ready=false,stencil=false;
+    void Reset()noexcept{
+        for(auto& p:eye)ReleaseTarget(p);
+        ReleaseTarget(source);ready=false;stencil=false;desc={};
+    }
+};
+inline bool EyeTargetLayout(const D3DSURFACE_DESC& x)noexcept{
+    return x.Pool==D3DPOOL_DEFAULT&&x.Width&&x.Height&&
+        x.Width<=2048u&&x.Height<=2048u;
+}
+inline bool EyeTargetSameExtent(const D3DSURFACE_DESC& a,const D3DSURFACE_DESC& b)noexcept{
+    return a.Width==b.Width&&a.Height==b.Height&&
+        a.MultiSampleType==b.MultiSampleType&&a.MultiSampleQuality==b.MultiSampleQuality;
+}
+class CalibratedTargetPool {
+public:
+    ~CalibratedTargetPool(){Reset();}
+    CalibratedTargetPool()=default;
+    CalibratedTargetPool(const CalibratedTargetPool&)=delete;
+    void Reset()noexcept{
+        for(auto& t:colors_)t.Reset();
+        for(auto& t:depths_)t.Reset();
+    }
+    void NextFrame()noexcept{
+        for(auto& t:colors_)t.ready=false;
+        for(auto& t:depths_){t.ready=false;t.stencil=false;}
+    }
+    CalibratedColorTarget* Color(IDirect3DDevice9* d,IDirect3DSurface9* source,
+                                 bool create)noexcept{
+        if(!source)return nullptr;
+        CalibratedColorTarget* free=nullptr;
+        for(auto& t:colors_){
+            if(t.source==source)return &t;
+            if(!t.source&&!free)free=&t;
+        }
+        if(!create||!free||!d)return nullptr;
+        auto& t=*free;
+        if(FAILED(source->GetDesc(&t.desc))||!EyeTargetLayout(t.desc)||
+            !(t.desc.Usage&D3DUSAGE_RENDERTARGET))return nullptr;
+        // Texture-backed render targets get actual independent textures,
+        // not standalone surfaces that cannot feed later shader samples.
+        const HRESULT container=source->GetContainer(IID_IDirect3DTexture9,
+            reinterpret_cast<void**>(&t.texture));
+        if(SUCCEEDED(container)&&t.texture){
+            IDirect3DSurface9* level=nullptr;
+            const bool exact=t.texture->GetLevelCount()==1u&&
+                t.desc.MultiSampleType==D3DMULTISAMPLE_NONE&&
+                SUCCEEDED(t.texture->GetSurfaceLevel(0,&level))&&level==source;
+            ReleaseTarget(level);
+            if(!exact){t.Reset();return nullptr;}
+        }else{
+            ReleaseTarget(t.texture);
+            // Reject cube/volume/unknown containers; only a standalone
+            // surface with an actual device container is supported.
+            IDirect3DDevice9* owner=nullptr;
+            const bool standalone=SUCCEEDED(source->GetContainer(IID_IDirect3DDevice9,
+                reinterpret_cast<void**>(&owner)))&&owner==d;
+            ReleaseTarget(owner);
+            if(!standalone){t.Reset();return nullptr;}
+        }
+        for(unsigned i=0;i<2;++i){
+            HRESULT hr=E_FAIL;
+            if(t.texture){
+                hr=d->CreateTexture(t.desc.Width,t.desc.Height,1,D3DUSAGE_RENDERTARGET,
+                    t.desc.Format,D3DPOOL_DEFAULT,&t.eye_texture[i],nullptr);
+                if(SUCCEEDED(hr)&&t.eye_texture[i])
+                    hr=t.eye_texture[i]->GetSurfaceLevel(0,&t.eye[i]);
+            }else hr=d->CreateRenderTarget(t.desc.Width,t.desc.Height,t.desc.Format,
+                t.desc.MultiSampleType,t.desc.MultiSampleQuality,FALSE,&t.eye[i],nullptr);
+            if(FAILED(hr)||!t.eye[i]){t.Reset();return nullptr;}
+        }
+        t.source=source;source->AddRef();return &t;
+    }
+    CalibratedDepthTarget* Depth(IDirect3DDevice9* d,IDirect3DSurface9* source,
+                                 bool create)noexcept{
+        if(!source)return nullptr;
+        CalibratedDepthTarget* free=nullptr;
+        for(auto& t:depths_){
+            if(t.source==source)return &t;
+            if(!t.source&&!free)free=&t;
+        }
+        if(!create||!free||!d)return nullptr;
+        auto& t=*free;
+        if(FAILED(source->GetDesc(&t.desc))||!EyeTargetLayout(t.desc)||
+            !(t.desc.Usage&D3DUSAGE_DEPTHSTENCIL))return nullptr;
+        for(auto& e:t.eye)
+            if(FAILED(d->CreateDepthStencilSurface(t.desc.Width,t.desc.Height,
+                t.desc.Format,t.desc.MultiSampleType,t.desc.MultiSampleQuality,
+                FALSE,&e,nullptr))||!e){t.Reset();return nullptr;}
+        t.source=source;source->AddRef();return &t;
+    }
+    CalibratedColorTarget* Texture(IDirect3DBaseTexture9* source)noexcept{
+        if(!source)return nullptr;
+        for(auto& t:colors_)if(t.texture==source)return &t;
+        return nullptr;
+    }
+private:
+    // Hard bounded resource allocation; no LRU eviction of live dependencies.
+    std::array<CalibratedColorTarget,6> colors_{};
+    std::array<CalibratedDepthTarget,6> depths_{};
+};
+// One physical source binding set. Snapshot first; never alter any state
+// until all targets, depth and sampled eye textures have passed preflight.
+class CalibratedBindings {
+public:
+    ~CalibratedBindings(){for(auto& p:original_)ReleaseTarget(p);
+        ReleaseTarget(original_depth_);for(auto& p:textures_)ReleaseTarget(p.source);}
+    CalibratedBindings()=default;
+    CalibratedBindings(const CalibratedBindings&)=delete;
+    bool Capture(IDirect3DDevice9* d,unsigned slots,CalibratedTargetPool& pool,
+        IDirect3DSurface9* back,const std::array<IDirect3DSurface9*,2>& main,
+        bool& main_ready,bool create)noexcept{
+        if(!d||!back||!main[0]||!main[1]||!slots||slots>4)return false;
+        d_=d;slots_=slots;
+        if(FAILED(d->GetViewport(&viewport_))||FAILED(d->GetScissorRect(&scissor_)))return false;
+        for(unsigned slot=0;slot<slots_;++slot){
+            const HRESULT hr=d->GetRenderTarget(slot,&original_[slot]);
+            if(FAILED(hr)&&hr!=D3DERR_NOTFOUND)return false;
+            auto* source=original_[slot];
+            if(!source){if(!slot)return false;continue;}
+            for(unsigned prior=0;prior<slot;++prior)if(original_[prior]==source)return false;
+            D3DSURFACE_DESC desc{};
+            if(FAILED(source->GetDesc(&desc))||!EyeTargetLayout(desc))return false;
+            if(!slot)extent_=desc;
+            else if(!EyeTargetSameExtent(extent_,desc))return false;
+            if(source==back){
+                if(slot)return false;
+                color_[slot]=main;ready_[slot]=&main_ready;
+            }else{
+                auto* t=pool.Color(d,source,create);
+                if(!t)return false;
+                color_[slot]=t->eye;ready_[slot]=&t->ready;
+            }
+        }
+        const HRESULT dh=d->GetDepthStencilSurface(&original_depth_);
+        if(FAILED(dh)&&dh!=D3DERR_NOTFOUND)return false;
+        if(original_depth_){
+            depth_=pool.Depth(d,original_depth_,create);
+            if(!depth_||!EyeTargetSameExtent(extent_,depth_->desc))return false;
+        }
+        return viewport_.Width&&viewport_.Height&&
+            std::uint64_t(viewport_.X)+viewport_.Width<=extent_.Width&&
+            std::uint64_t(viewport_.Y)+viewport_.Height<=extent_.Height;
+    }
+    bool ReadyForDraw()noexcept{
+        for(auto* ready:ready_)if(ready&&!*ready)return false;
+        DWORD z=0,stencil=0;
+        if(FAILED(d_->GetRenderState(D3DRS_ZENABLE,&z))||
+           FAILED(d_->GetRenderState(D3DRS_STENCILENABLE,&stencil)))return false;
+        return (!z||(depth_&&depth_->ready))&&
+            (!stencil||(depth_&&depth_->stencil));
+    }
+    bool FullViewport()const noexcept{
+        return viewport_.X==0&&viewport_.Y==0&&viewport_.Width==extent_.Width&&
+            viewport_.Height==extent_.Height;
+    }
+    bool AdmitClear(DWORD flags,bool full)const noexcept{
+        if(flags&D3DCLEAR_TARGET)
+            for(auto* ready:ready_)if(ready&&!*ready&&!full)return false;
+        if(flags&(D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)){
+            if(!depth_)return false;
+            if(!full&&((flags&D3DCLEAR_ZBUFFER&&!depth_->ready)||
+                        (flags&D3DCLEAR_STENCIL&&!depth_->stencil)))return false;
+        }
+        return true;
+    }
+    void RecordClear(DWORD flags,bool full)noexcept{
+        if(!full)return;
+        if(flags&D3DCLEAR_TARGET)for(auto* ready:ready_)if(ready)*ready=true;
+        if(depth_){
+            if(flags&D3DCLEAR_ZBUFFER)depth_->ready=true;
+            if(flags&D3DCLEAR_STENCIL)depth_->stencil=true;
+        }
+    }
+    bool CaptureTextures(CalibratedTargetPool& pool,bool vertex_textures)noexcept{
+        const unsigned count=vertex_textures?20u:16u;
+        for(unsigned n=0;n<count;++n){
+            const DWORD stage=n<16u?n:D3DVERTEXTEXTURESAMPLER0+n-16u;
+            IDirect3DBaseTexture9* src=nullptr;
+            if(FAILED(d_->GetTexture(stage,&src))){ReleaseTarget(src);return false;}
+            if(!src)continue;
+            auto* mapped=pool.Texture(src);
+            if(mapped){
+                bool feedback=false;
+                for(auto* p:original_)feedback|=p==mapped->source;
+                if(feedback||!mapped->ready||!mapped->eye_texture[0]||!mapped->eye_texture[1]){
+                    ReleaseTarget(src);return false;
+                }
+                textures_[n]={stage,src,mapped};
+            }else{
+                // Ordinary static textures retain the exact game object.
+                // Unknown render-to-texture output may NOT be read mono.
+                bool supported=true;
+                if(src->GetType()==D3DRTYPE_TEXTURE){
+                    D3DSURFACE_DESC desc{};
+                    auto* texture=static_cast<IDirect3DTexture9*>(src);
+                    supported=SUCCEEDED(texture->GetLevelDesc(0,&desc))&&
+                        !(desc.Usage&(D3DUSAGE_RENDERTARGET|D3DUSAGE_DEPTHSTENCIL));
+                }else if(src->GetType()==D3DRTYPE_CUBETEXTURE){
+                    D3DSURFACE_DESC desc{};
+                    auto* texture=static_cast<IDirect3DCubeTexture9*>(src);
+                    supported=SUCCEEDED(texture->GetLevelDesc(0,&desc))&&
+                        !(desc.Usage&(D3DUSAGE_RENDERTARGET|D3DUSAGE_DEPTHSTENCIL));
+                }
+                ReleaseTarget(src);if(!supported)return false;
+            }
+        }
+        return true;
+    }
+    bool Bind(unsigned eye)noexcept{
+        if(eye>1u)return false;
+        bool ok=UnbindTextures();
+        ok=SUCCEEDED(d_->SetDepthStencilSurface(nullptr))&&ok;
+        for(unsigned i=1;i<slots_;++i)ok=SUCCEEDED(d_->SetRenderTarget(i,nullptr))&&ok;
+        if(!ok)return false;
+        if(FAILED(d_->SetRenderTarget(0,color_[0][eye])))return false;
+        for(unsigned i=1;i<slots_;++i)
+            if(color_[i][eye]&&FAILED(d_->SetRenderTarget(i,color_[i][eye])))return false;
+        if(FAILED(d_->SetDepthStencilSurface(depth_?depth_->eye[eye]:nullptr))||
+           FAILED(d_->SetViewport(&viewport_))||FAILED(d_->SetScissorRect(&scissor_)))return false;
+        for(auto& t:textures_)if(t.source&&
+            FAILED(d_->SetTexture(t.stage,t.mapped->eye_texture[eye])))return false;
+        return true;
+    }
+    bool Restore()noexcept{
+        // Attempt every restoration even if a preceding COM call failed.
+        bool ok=UnbindTextures();
+        ok=SUCCEEDED(d_->SetDepthStencilSurface(nullptr))&&ok;
+        for(unsigned i=1;i<slots_;++i)ok=SUCCEEDED(d_->SetRenderTarget(i,nullptr))&&ok;
+        ok=SUCCEEDED(d_->SetRenderTarget(0,original_[0]))&&ok;
+        for(unsigned i=1;i<slots_;++i)ok=SUCCEEDED(d_->SetRenderTarget(i,original_[i]))&&ok;
+        ok=SUCCEEDED(d_->SetDepthStencilSurface(original_depth_))&&ok;
+        ok=SUCCEEDED(d_->SetViewport(&viewport_))&&ok;
+        ok=SUCCEEDED(d_->SetScissorRect(&scissor_))&&ok;
+        for(auto& t:textures_)if(t.source)ok=SUCCEEDED(d_->SetTexture(t.stage,t.source))&&ok;
+        return ok;
+    }
+    const D3DSURFACE_DESC& Extent()const noexcept{return extent_;}
+    bool MainSource(IDirect3DSurface9* back)const noexcept{return original_[0]==back;}
+private:
+    bool UnbindTextures()noexcept{
+        bool ok=true;
+        for(auto& t:textures_)if(t.source)ok=SUCCEEDED(d_->SetTexture(t.stage,nullptr))&&ok;
+        return ok;
+    }
+    struct TextureBinding {DWORD stage=0;IDirect3DBaseTexture9* source=nullptr;
+        CalibratedColorTarget* mapped=nullptr;};
+    IDirect3DDevice9* d_=nullptr;
+    unsigned slots_=0;
+    D3DVIEWPORT9 viewport_{};RECT scissor_{};D3DSURFACE_DESC extent_{};
+    std::array<IDirect3DSurface9*,4> original_{};
+    std::array<std::array<IDirect3DSurface9*,2>,4> color_{};
+    std::array<bool*,4> ready_{};
+    IDirect3DSurface9* original_depth_=nullptr;
+    CalibratedDepthTarget* depth_=nullptr;
+    std::array<TextureBinding,20> textures_{};
+};
+}

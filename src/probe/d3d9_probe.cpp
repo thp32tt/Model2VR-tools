@@ -701,7 +701,7 @@ extern "C" void __stdcall Model2VR_RejectFailedOriginalD3D9Surface(
     std::uint32_t method,std::uint32_t result_bits,
     std::uint32_t caller_rva);
 extern "C" void __stdcall Model2VR_RejectOriginalD3D9TargetDrawCoverage(
-    unsigned long long,unsigned int,unsigned int,unsigned int);
+    unsigned long long,unsigned int,unsigned int,unsigned int,unsigned long long);
 extern "C" void __stdcall Model2VR_RejectOriginalD3D9CameraComLifetime(
     unsigned long long,unsigned int,unsigned int,unsigned int);
 extern "C" void __stdcall Model2VR_RejectOriginalD3D9StateBlockMutation(
@@ -2602,7 +2602,7 @@ HRESULT STDMETHODCALLTYPE ColorFillHook(IDirect3DDevice9* d,
 // authenticated CPU-world eyes for the same physical original Present.
 HRESULT STDMETHODCALLTYPE SetRenderTargetHook(IDirect3DDevice9* d,DWORD slot,
                                               IDirect3DSurface9* surface){
-    if(!g_primary_device.Owns(d))
+    if(!g_primary_device.Owns(d) || m2vr::daytona::IsEyeReplayActive())
         return g_set_render_target(d,slot,surface);
     void* const caller=_ReturnAddress();
     const auto target_bind=g_original_target_draw_coverage.EnterBind();
@@ -2623,7 +2623,7 @@ HRESULT STDMETHODCALLTYPE SetRenderTargetHook(IDirect3DDevice9* d,DWORD slot,
 }
 HRESULT STDMETHODCALLTYPE SetDepthStencilSurfaceHook(IDirect3DDevice9* d,
                                                      IDirect3DSurface9* surface){
-    if(!g_primary_device.Owns(d))
+    if(!g_primary_device.Owns(d) || m2vr::daytona::IsEyeReplayActive())
         return g_set_depth_surface(d,surface);
     void* const caller=_ReturnAddress();
     const auto depth_bind=g_original_target_draw_coverage.EnterBind();
@@ -3153,7 +3153,7 @@ HRESULT STDMETHODCALLTYPE SetRenderStateHook(IDirect3DDevice9* d,D3DRENDERSTATET
 // verified CPU-world and speculative GPU-eye source for the physical Present.
 HRESULT STDMETHODCALLTYPE SetViewportHook(IDirect3DDevice9* d,
                                            const D3DVIEWPORT9* vp){
-    if(!g_primary_device.Owns(d))return g_set_viewport(d,vp);
+    if(!g_primary_device.Owns(d) || m2vr::daytona::IsEyeReplayActive())return g_set_viewport(d,vp);
     void* const caller=_ReturnAddress();
     const auto token=g_original_target_draw_coverage.EnterBind();
     const HRESULT hr=g_set_viewport(d,vp);
@@ -3169,7 +3169,7 @@ HRESULT STDMETHODCALLTYPE SetViewportHook(IDirect3DDevice9* d,
 }
 HRESULT STDMETHODCALLTYPE SetScissorRectHook(IDirect3DDevice9* d,
                                              const RECT* rect){
-    if(!g_primary_device.Owns(d))return g_set_scissor(d,rect);
+    if(!g_primary_device.Owns(d) || m2vr::daytona::IsEyeReplayActive())return g_set_scissor(d,rect);
     void* const caller=_ReturnAddress();
     const auto token=g_original_target_draw_coverage.EnterBind();
     const HRESULT hr=g_set_scissor(d,rect);
@@ -3356,7 +3356,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9* d,CONST RECT* a,CONST RE
         Model2VR_RejectOriginalD3D9TargetDrawCoverage(
             scene_source_frame,original_target_coverage.flags,
             original_target_coverage.unknown,
-            original_target_coverage.incompatible_depth);
+            original_target_coverage.incompatible_depth,original_target_coverage.TotalDraws());
     // Real game source frame is no longer fully Scene-owned. Revoke BOTH
     // partially prepared CPU and GPU eyes before physical COM Present.
     // Never change the source D3D9 call, displayed mono or game input/FFB.

@@ -1270,7 +1270,8 @@ extern "C" void __stdcall Model2VR_RejectOriginalD3D9SceneDrawCoverage(
 // negative evidence, NEVER an automatic 3D/HMD permission grant.
 extern "C" void __stdcall Model2VR_RejectOriginalD3D9TargetDrawCoverage(
     unsigned long long physical_present,unsigned int flags,
-    unsigned int unknown_target_draws,unsigned int invalid_depth_draws){
+    unsigned int unknown_target_draws,unsigned int invalid_depth_draws,
+    unsigned long long total_draws){
     using namespace m2vr::vrbridge;
     if(!physical_present ||
        !(flags || unknown_target_draws || invalid_depth_draws) ||
@@ -1291,7 +1292,8 @@ extern "C" void __stdcall Model2VR_RejectOriginalD3D9TargetDrawCoverage(
         m2vr::LogEvent("model2_d3d9_original_target_coverage_rejected",
             physical_present,flags,unknown_target_draws,invalid_depth_draws);
     // The original game device/mono/2D/menu/FFB continue unchanged.
-    m2vr::daytona::MarkOriginalLineageMismatch();
+    if(!m2vr::daytona::AcceptCalibratedTargetCoverage(flags,unknown_target_draws,
+         invalid_depth_draws,total_draws))m2vr::daytona::MarkOriginalLineageMismatch();
 }
 // Actual primary x86 camera COM mutations must remain from same Draw
 // through the original physical Present. This rejects speculative CPU/GPU
