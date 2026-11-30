@@ -1,0 +1,110 @@
+#pragma once
+#include "daytona_calibrated_camera.hpp"
+#include "daytona_clip_shader_profile.hpp"
+#include "daytona_up_decl_witness.hpp"
+#include "project_draw_correlator.hpp"
+#include <bcrypt.h>
+#include <vector>
+#include <cstring>
+namespace m2vr::daytona {
+inline bool ShaderDigest(IDirect3DVertexShader9* shader,
+    std::array<unsigned char,32>& digest,bool& passthrough) {
+    passthrough=false;
+    if(!shader)return false;
+    UINT bytes=0;
+    if(FAILED(shader->GetFunction(nullptr,&bytes))||bytes<8u||
+       bytes>65536u||bytes%4u)return false;
+    std::vector<std::uint32_t> code(bytes/4u);
+    UINT actual=bytes;
+    if(FAILED(shader->GetFunction(code.data(),&actual))||actual!=bytes)return false;
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return false;
+    const auto hr=BCryptHash(alg,nullptr,0,reinterpret_cast<PUCHAR>(code.data()),
+        bytes,digest.data(),static_cast<ULONG>(digest.size()));
+    BCryptCloseAlgorithmProvider(alg,0);
+    if(hr<0)return false;
+    passthrough=ClipPositionPassthrough(code.data(),code.size());
+    return true;
+}
+inline bool ShaderDigestMatches(IDirect3DVertexShader9* shader,const std::string& expected) {
+    std::array<unsigned char,32> digest{};bool passthrough=false;
+    if(!ValidDigest(expected)||!ShaderDigest(shader,digest,passthrough)||!passthrough)return false;
+    constexpr char hex[]="0123456789abcdef";
+    for(std::size_t i=0;i<digest.size();++i)
+        if(expected[i*2]!=hex[digest[i]>>4]||expected[i*2+1]!=hex[digest[i]&15])return false;
+    return true;
+}
+// Source projection fit signs must agree with the explicit profile axes.
+inline bool ClipFitAxes(const drawprobe::PerspectiveCandidate& fit,
+                        const vr::Model2CameraCalibration& c) noexcept {
+    if(!fit.plausible)return false;
+    const std::array<float,9> expected{
+        fit.scale_x>0.f?1.f:-1.f,0,0,0,fit.scale_y>0.f?-1.f:1.f,0,
+        0,0,fit.depth_positive?-1.f:1.f};
+    for(unsigned i=0;i<9;++i)if(std::abs(c.view_to_xr[i]-expected[i])>.01f)return false;
+    return true;
+}
+// All 32-byte source vertices are copied before this call. Use the actual
+// same-thread original CPU projector batch, not guessed shader W as depth.
+inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRule& rule,
+    const pose::Frame& pose,const D3DVIEWPORT9& vp,unsigned triangles,
+    std::uint8_t* left,std::uint8_t* right,std::size_t bytes,
+    drawprobe::PerspectiveCandidate& fit_out) noexcept {
+    using namespace m2vr::drawprobe;
+    if(!left||!right||left==right||triangles<2u||
+       triangles>ProjectDrawCorrelator::kMaxJoinTriangles||
+       bytes!=std::size_t(triangles)*96u||!ClipPass(rule.pass))return false;
+    std::array<ProjectedDrawVertex,kMaxOriginalProjectionSamples> screen{};
+    std::array<std::array<float,4>,kMaxOriginalProjectionSamples> original{};
+    const auto corners=std::size_t(triangles)*3u;
+    for(std::size_t i=0;i<corners;++i){
+        std::memcpy(original[i].data(),left+i*32u,16u);
+        if(!CandidateClipToViewport(original[i].data(),vp.X,vp.Y,vp.Width,vp.Height,screen[i]))
+            return false;
+        if(original[i][2]<0.f||original[i][2]>original[i][3])return false;
+    }
+    const auto joined=ThreadProjectDrawCorrelator().MatchTriangleList(
+        CurrentProjectDrawEpoch(),screen.data(),corners);
+    if(!joined.StableOriginalProjectionProvenance()||
+       joined.camera_sample_count!=corners||
+       joined.common_source_caller_rva!=rule.projector||
+       joined.common_geometry_command!=rule.geometry_command)return false;
+    const auto fit=FitSourcePerspective(joined.fit_samples.data(),joined.fit_sample_count,
+        vp.X,vp.Y,vp.Width,vp.Height);
+    if(!ClipFitAxes(fit,profile.calibration))return false;
+    const float units=profile.calibration.units_per_meter;
+    const float near_z=profile.calibration.min_depth_m*units,far_z=profile.far_m*units;
+    if(!std::isfinite(near_z)||!std::isfinite(far_z)||near_z<=0.f||far_z<=near_z)return false;
+    float w_scale=0;
+    for(std::size_t i=0;i<corners;++i){
+        const float depth=std::abs(joined.camera_samples[i].source_xyz[2]);
+        if(depth<near_z||depth>far_z)return false;
+        const float scale=original[i][3]/depth;
+        if(!std::isfinite(scale)||scale<=0.f)return false;
+        if(!i)w_scale=scale;
+        else if(std::abs(scale-w_scale)>.02f*w_scale)return false;
+        // Require the profile's source depth convention, not just screen XY.
+        const float z=(far_z/(far_z-near_z))*(1.f-near_z/depth);
+        if(std::abs(original[i][2]/original[i][3]-z)>.01f)return false;
+    }
+    const CameraMatrix identity{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
+    std::array<std::array<std::array<float,4>,kMaxOriginalProjectionSamples>,2> staged{};
+    for(unsigned eye=0;eye<2;++eye){
+        EyeMatrices camera{};
+        if(!BuildCalibratedEye(identity,profile,pose.eyes[eye],
+           rule.pass==CalibratedPass::ClipSky?CalibratedPass::Sky:CalibratedPass::World,camera))
+            return false;
+        for(std::size_t i=0;i<corners;++i)
+            if(!ProjectCalibratedClip(camera,joined.camera_samples[i].source_xyz,
+                w_scale,staged[eye][i]))return false;
+    }
+    // Preserve original color/specular/UV and material. Only clip POSITION
+    // changes, and BOTH eyes are committed after the entire batch succeeds.
+    for(std::size_t i=0;i<corners;++i){
+        std::memcpy(left+i*32u,staged[0][i].data(),16u);
+        std::memcpy(right+i*32u,staged[1][i].data(),16u);
+    }
+    fit_out=fit;
+    return true;
+}
+}

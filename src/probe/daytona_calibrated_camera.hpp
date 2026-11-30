@@ -6,18 +6,33 @@
 #include <string>
 #include <utility>
 namespace m2vr::daytona {
-enum class CalibratedPass : unsigned { Unknown=0, World=1, Sky=2, Hud=3, Auxiliary=4 };
-struct CameraRule {unsigned family=0,caller=0;CalibratedPass pass=CalibratedPass::Unknown;};
+enum class CalibratedPass : unsigned { Unknown=0, World=1, Sky=2, Hud=3, Auxiliary=4, ClipWorld=5, ClipSky=6 };
+struct CameraRule {
+    unsigned family=0,caller=0;
+    CalibratedPass pass=CalibratedPass::Unknown;
+    unsigned projector=0,geometry_command=0;
+    std::string vertex_shader_sha256;
+};
+inline constexpr bool ClipPass(CalibratedPass p) noexcept {
+    return p==CalibratedPass::ClipWorld||p==CalibratedPass::ClipSky;
+}
+inline constexpr bool WorldPass(CalibratedPass p) noexcept {
+    return p==CalibratedPass::World||p==CalibratedPass::ClipWorld;
+}
 struct CameraProfile {
     std::string exe_sha256;
     vr::Model2CameraCalibration calibration{};
     float far_m=0;
     std::array<CameraRule,128> rules{};
     unsigned count=0;
-    CalibratedPass Find(unsigned family,unsigned caller)const noexcept {
+    const CameraRule* Rule(unsigned family,unsigned caller)const noexcept {
         for(unsigned i=0;i<count;++i)
-            if(rules[i].family==family && rules[i].caller==caller)return rules[i].pass;
-        return CalibratedPass::Unknown;
+            if(rules[i].family==family && rules[i].caller==caller)return &rules[i];
+        return nullptr;
+    }
+    CalibratedPass Find(unsigned family,unsigned caller)const noexcept {
+        const auto* rule=Rule(family,caller);
+        return rule?rule->pass:CalibratedPass::Unknown;
     }
 };
 inline bool ValidDigest(const std::string& s) noexcept {
@@ -28,8 +43,10 @@ inline bool ValidDigest(const std::string& s) noexcept {
 inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     CameraProfile p{};
     std::string version;
-    if(!(in>>version>>p.exe_sha256)||version!="MODEL2VR_CAMERA_V1"||
+    if(!(in>>version>>p.exe_sha256)||
+       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2")||
        !ValidDigest(p.exe_sha256))return false;
+    const bool v2=version=="MODEL2VR_CAMERA_V2";
     for(float& x:p.calibration.view_to_xr)if(!(in>>x))return false;
     if(!(in>>p.calibration.units_per_meter>>p.calibration.min_depth_m>>p.far_m>>p.count))
         return false;
@@ -42,11 +59,15 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     for(unsigned i=0;i<p.count;++i){
         unsigned pass=0;auto& rule=p.rules[i];
         if(!(in>>rule.family>>rule.caller>>pass)||rule.family<1u||
-           rule.family>4u||!rule.caller||pass<1u||pass>4u)return false;
+           rule.family>4u||!rule.caller||pass<1u||pass>(v2?6u:4u))return false;
         rule.pass=static_cast<CalibratedPass>(pass);
+        if(ClipPass(rule.pass) && (rule.family!=3u ||
+           !(in>>rule.projector>>rule.geometry_command>>rule.vertex_shader_sha256) ||
+           !rule.projector||!rule.geometry_command||!ValidDigest(rule.vertex_shader_sha256)))
+            return false;
         for(unsigned j=0;j<i;++j)
             if(p.rules[j].family==rule.family&&p.rules[j].caller==rule.caller)return false;
-        world|=rule.pass==CalibratedPass::World;
+        world|=WorldPass(rule.pass);
     }
     std::string extra;
     if(!world||(in>>extra)||!in.eof())return false;
@@ -64,8 +85,9 @@ inline CameraMatrix MultiplyCamera(const CameraMatrix& a,const CameraMatrix& b) 
         for(unsigned k=0;k<4;++k)out[i*4+j]+=a[i*4+k]*b[k*4+j];
     return out;
 }
-// D3D9 row vectors: original view -> calibrated XR metres -> inverse eye
-// rotation and translation -> positive-Z D3D9 camera. No game world mutation.
+// D3D9 row vectors: original view -> calibrated XR axes -> inverse eye
+// rotation and metric eye translation in GAME UNITS -> positive-Z camera.
+// Keeping view units preserves source fog/light distances.
 inline bool BuildCalibratedEye(const CameraMatrix& original_view,
     const CameraProfile& profile,const pose::EyeView& eye,
     CalibratedPass pass,EyeMatrices& out) noexcept {
@@ -76,8 +98,8 @@ inline bool BuildCalibratedEye(const CameraMatrix& original_view,
        std::abs(original_view[11])>1.e-5f||std::abs(original_view[15]-1.f)>1.e-5f||
        !QuaternionValid(eye.orientation_xyzw))return false;
     const auto& c=profile.calibration;
-    const float n=c.min_depth_m,f=profile.far_m;
-    if(!std::isfinite(f)||f<=n)return false;
+    const float n=c.min_depth_m*c.units_per_meter,f=profile.far_m*c.units_per_meter;
+    if(!std::isfinite(n)||!std::isfinite(f)||n<=0.f||f<=n)return false;
     for(float v:eye.position_m)if(!Finite(v)||std::abs(v)>10000.f)return false;
     const auto& angles=eye.fov_left_right_up_down;
     for(float a:angles)if(!Finite(a)||std::abs(a)>=1.55f)return false;
@@ -88,13 +110,14 @@ inline bool BuildCalibratedEye(const CameraMatrix& original_view,
     const auto& b=c.view_to_xr;
     for(unsigned i=0;i<3;++i){
         const auto q=RotateInverse(eye.orientation_xyzw,
-            {b[i]/c.units_per_meter,b[3+i]/c.units_per_meter,b[6+i]/c.units_per_meter});
+            {b[i],b[3+i],b[6+i]});
         delta[i*4]=q.x;delta[i*4+1]=q.y;delta[i*4+2]=-q.z;
     }
     if(pass==CalibratedPass::World){
         const auto t=RotateInverse(eye.orientation_xyzw,
             {-eye.position_m[0],-eye.position_m[1],-eye.position_m[2]});
-        delta[12]=t.x;delta[13]=t.y;delta[14]=-t.z;
+        delta[12]=t.x*c.units_per_meter;delta[13]=t.y*c.units_per_meter;
+        delta[14]=-t.z*c.units_per_meter;
     }
     delta[15]=1.f;
     EyeMatrices candidate{};
@@ -105,5 +128,20 @@ inline bool BuildCalibratedEye(const CameraMatrix& original_view,
     p[10]=f/(f-n);p[11]=1.f;p[14]=-n*(f/(f-n));
     if(!FiniteMatrix(candidate.view)||!FiniteMatrix(p))return false;
     out=candidate;return true;
+}
+// Homogeneous shader input: let the original GPU clip triangles crossing
+// the new eye frustum; do not clamp individual vertices or discard one eye.
+inline bool ProjectCalibratedClip(const EyeMatrices& eye,
+    const std::array<float,3>& source,float w_scale,
+    std::array<float,4>& output) noexcept {
+    if(!std::isfinite(w_scale)||w_scale<=0.f)return false;
+    const auto combined=MultiplyCamera(eye.view,eye.projection);
+    std::array<float,4> next{};
+    for(unsigned j=0;j<4;++j){
+        next[j]=(source[0]*combined[j]+source[1]*combined[4+j]+
+                 source[2]*combined[8+j]+combined[12+j])*w_scale;
+        if(!std::isfinite(next[j]))return false;
+    }
+    output=next;return true;
 }
 }

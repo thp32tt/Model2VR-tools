@@ -16,6 +16,8 @@
 #include "daytona_surface_transfer_gate.hpp"
 #include "daytona_auxiliary_surface_gate.hpp"
 #include "daytona_camera_profile_file.hpp"
+#include "daytona_clip_shader_runtime.hpp"
+#include "verified_world_projection_epoch.hpp"
 #include "../vr/model2_head_recenter.hpp"
 #include "logger.h"
 #include "../common/stereo_frame_ipc.h"
@@ -48,6 +50,10 @@ namespace {
 // through the device vtable while the eye mutex is held; do NOT recurse into
 // MirrorClear or try to acquire the same mutex again on this render thread.
 thread_local bool g_in_eye_replay=false;
+struct StrictSourceWrite {
+    bool strict;bool& failed;bool ok=false;
+    ~StrictSourceWrite(){if(strict&&!ok)failed=true;}
+};
 struct ScopedEyeReplay final {
     ScopedEyeReplay()noexcept {g_in_eye_replay=true;}
     ~ScopedEyeReplay(){g_in_eye_replay=false;}
@@ -92,6 +98,11 @@ public:
         Reset();
         last_bootstrap_reason_=0u;
         last_bootstrap_hr_=0u;
+    }
+    void AbortReplay()noexcept{
+        std::lock_guard lock(mu_);
+        Reset();
+        if(profile_requested_)source_original_failed_=true;
     }
     void MarkFailedOriginalScene(std::uint32_t transition,
                                  std::uint32_t original_hresult)noexcept{
@@ -270,18 +281,22 @@ public:
         bool& depth_ready=backbuffer?main_depth_ready_:aux_depth_ready_;
         // A prior color-only Clear may have initialized pixels but not Z.
         // Do not rasterize an uninitialized clone depth surface.
+        if(profile_requested_ && (!active_started || (depth_bound&&!depth_ready))){
+            Drop(original_depth);Drop(target);return;
+        }
         if(depth_bound && active_started && !depth_ready){
             Drop(original_depth);Drop(target);return;
         }
         // A camera candidate requires an exact independently observed
         // source callsite and complete original shader-up declaration.
         bool scene=false;
-        bool calibrated_world=false,change_camera=false;
+        bool calibrated_world=false,change_camera=false,clip_scene=false;
         D3DMATRIX saved_view{},saved_projection{};
         std::array<D3DMATRIX,2> eye_view{},eye_projection{};
         if(profile_requested_){
             using namespace m2vr::daytona;
-            const auto pass=calibrated_profile_.Find(family,caller);
+            const auto* rule=calibrated_profile_.Rule(family,caller);
+            const auto pass=rule?rule->pass:CalibratedPass::Unknown;
             bool valid=pass!=CalibratedPass::Unknown &&
                 (backbuffer ? pass!=CalibratedPass::Auxiliary :
                               pass==CalibratedPass::Auxiliary);
@@ -290,7 +305,66 @@ public:
                 valid=SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) && z==D3DZB_FALSE;
             }
             change_camera=pass==CalibratedPass::World || pass==CalibratedPass::Sky;
-            calibrated_world=pass==CalibratedPass::World;
+            calibrated_world=WorldPass(pass);
+            const bool clip=ClipPass(pass);
+            if(valid && calibrated_world){
+                DWORD z=0;
+                valid=depth_bound && SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) &&
+                      z==D3DZB_TRUE &&
+                      (!calibrated_world_kind_||calibrated_world_kind_==(clip?2u:1u));
+            }
+            if(valid && (change_camera||clip)){
+                DWORD planes=0;
+                valid=SUCCEEDED(d->GetRenderState(D3DRS_CLIPPLANEENABLE,&planes)) && !planes;
+                if(valid&&!calibrated_pose_ready_){
+                    valid=calibrated_origin_.Rebase(calibrated_source_pose_,calibrated_pose_);
+                    calibrated_pose_ready_=valid;
+                }
+            }
+            if(valid && clip){
+                const std::size_t clip_bytes=std::size_t(count)*96u;
+                IDirect3DVertexShader9* vs=nullptr;
+                IDirect3DVertexDeclaration9* decl=nullptr;
+                valid=family==3u && source && stride==32u &&
+                    primitive==D3DPT_TRIANGLELIST && count>=2u &&
+                    count<=m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles &&
+                    original_vp.X==0 && original_vp.Y==0 &&
+                    original_vp.Width==width_ && original_vp.Height==height_ &&
+                    original_vp.MinZ==0.f && original_vp.MaxZ==1.f &&
+                    SUCCEEDED(d->GetVertexShader(&vs)) && vs &&
+                    SUCCEEDED(d->GetVertexDeclaration(&decl)) && decl;
+                if(valid){
+                    std::array<D3DVERTEXELEMENT9,16> elements{};
+                    UINT n=static_cast<UINT>(elements.size());
+                    valid=SUCCEEDED(decl->GetDeclaration(elements.data(),&n)) &&
+                        m2vr::drawprobe::ExactDaytonaUPDeclaration(elements.data(),n,stride);
+                    // Shader digest computation can allocate; release COM
+                    // references even if the host allocator fails.
+                    try{valid=valid&&ShaderDigestMatches(vs,rule->vertex_shader_sha256);}
+                    catch(...){valid=false;}
+                }
+                Drop(vs);Drop(decl);
+                if(valid){
+                    try{
+                        scratch_[0].resize(clip_bytes);scratch_[1].resize(clip_bytes);
+                        valid=GuardedCopy(scratch_[0].data(),source,clip_bytes);
+                        if(valid){
+                            std::memcpy(scratch_[1].data(),scratch_[0].data(),clip_bytes);
+                            m2vr::drawprobe::PerspectiveCandidate fit{};
+                            valid=ReprojectOriginalClipUP(calibrated_profile_,*rule,
+                                calibrated_pose_,original_vp,count,scratch_[0].data(),
+                                scratch_[1].data(),clip_bytes,fit);
+                            if(valid&&calibrated_world){
+                                const auto result=calibrated_clip_epoch_.Admit(
+                                    calibrated_pose_.sequence,rule->projector,
+                                    {original_vp.X,original_vp.Y,original_vp.Width,original_vp.Height},fit);
+                                valid=m2vr::vrbridge::CameraPassAccepted(result);
+                            }
+                        }
+                    }catch(...){valid=false;}
+                }
+                clip_scene=valid;
+            }
             if(valid && change_camera){
                 DWORD fvf=0;
                 IDirect3DVertexShader9* vs=nullptr;
@@ -313,9 +387,18 @@ public:
                     valid=FiniteMatrix(projection) &&
                         std::abs(std::abs(projection[11])-1.f)<1.e-5f &&
                         std::abs(projection[15])<1.e-5f;
-                    if(valid && !calibrated_pose_ready_){
-                        valid=calibrated_origin_.Rebase(calibrated_source_pose_,calibrated_pose_);
-                        calibrated_pose_ready_=valid;
+                    // A single game camera must own the whole main world.
+                    if(valid&&calibrated_world){
+                        if(calibrated_fixed_view_ready_){
+                            for(unsigned i=0;i<16;++i)
+                                if(std::abs(original[i]-calibrated_fixed_view_[i])>1.e-4f||
+                                   std::abs(projection[i]-calibrated_fixed_projection_[i])>1.e-4f)
+                                    valid=false;
+                        }else{
+                            calibrated_fixed_view_=original;
+                            calibrated_fixed_projection_=projection;
+                            calibrated_fixed_view_ready_=true;
+                        }
                     }
                     for(unsigned eye=0;valid&&eye<2;++eye){
                         EyeMatrices matrices{};
@@ -329,6 +412,7 @@ public:
                 }
             }
             if(!valid){Drop(original_depth);Drop(target);return;}
+            if(calibrated_world)calibrated_world_kind_=clip?2u:1u;
         }
         const bool bounded_up=source && stride>=16u && stride<=256u && count<=512u;
         const std::size_t bytes=bounded_up?std::size_t{count}*3u*stride:0u;
@@ -404,7 +488,7 @@ public:
                 FAILED(d->SetTransform(D3DTS_PROJECTION,&eye_projection[eye])))){
                 both=false;break;
             }
-            const void* vertices=scene?scratch_[eye].data():source;
+            const void* vertices=(scene||clip_scene)?scratch_[eye].data():source;
             if(FAILED(replay(eye,vertices)))
                 both=false;
         }
@@ -475,6 +559,7 @@ public:
         if(!enabled_||!d||!src||!dst||!original||g_in_eye_replay)return;
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
+        StrictSourceWrite complete{profile_requested_,source_original_failed_};
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
@@ -501,6 +586,7 @@ public:
         if(!both){Reset();return;}
         active_started=true;
         ++mirrored_updates_;
+        complete.ok=true;
     }
     // Mirror original offscreen-to-backbuffer GPU copies in exact call order.
     // Only full writes may seed a fresh eye; never read the original
@@ -512,6 +598,7 @@ public:
         if(!enabled_||!d||!src||!dst||!original||g_in_eye_replay)return;
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
+        StrictSourceWrite complete{profile_requested_,source_original_failed_};
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
@@ -544,6 +631,7 @@ public:
         if(stereo_source)++mirrored_aux_blits_;
         active_started=true;
         ++mirrored_stretches_;
+        complete.ok=true;
     }
     void ColorFill(IDirect3DDevice9* d,IDirect3DSurface9* dst,
                    const RECT* rect,D3DCOLOR color,
@@ -551,6 +639,7 @@ public:
         if(!enabled_||!d||!dst||!original||g_in_eye_replay)return;
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
+        StrictSourceWrite complete{profile_requested_,source_original_failed_};
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
@@ -570,6 +659,7 @@ public:
         if(!both){Reset();return;}
         active_started=true;
         ++mirrored_fills_;
+        complete.ok=true;
     }
     void Clear(IDirect3DDevice9* d,DWORD count,const D3DRECT* rects,
                DWORD flags,D3DCOLOR color,float z,DWORD stencil,
@@ -578,6 +668,7 @@ public:
            (flags&~(D3DCLEAR_TARGET|D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)))return;
         std::lock_guard lock(mu_);
         ScopedEyeReplay recursion_guard;
+        StrictSourceWrite complete{profile_requested_,source_original_failed_};
         if(source_original_failed_)return;
         if(!LivePoseForGameFrame() || !Ensure(d) ||
            !LivePoseForGameFrame())return;
@@ -652,6 +743,7 @@ public:
         if(full_color_clear)active_started=true;
         if(full_depth_clear)depth_ready=true;
         ++mirrored_clears_;
+        complete.ok=true;
     }
     void PreparePresent(IDirect3DDevice9* d,std::uint64_t frame,
                         bool verified_cpu_world_pending){
@@ -663,7 +755,8 @@ public:
         ScopedEyeReplay recursion_guard;
         pending_present_frame_=frame;
         pending_present_reason_=0u;
-        if(source_original_failed_ || (profile_requested_&&!profile_valid_)){
+        if(profile_requested_&&!profile_valid_)source_original_failed_=true;
+        if(source_original_failed_){
             // Original game pixels remain valid as a flat/mono fallback;
             // never publish either speculative eye after scene/Draw failure.
             pending_present_reason_=SourceFailureReason();
@@ -933,6 +1026,8 @@ private:
         mirrored_family_.fill(0u);
         pose_checked_=false;pose_admitted_=false;pose_ticket_={};
         calibrated_pose_ready_=false;calibrated_source_pose_={};calibrated_pose_={};
+        calibrated_world_kind_=0u;calibrated_clip_epoch_.Reset();
+        calibrated_fixed_view_ready_=false;
     }
     static D3DVIEWPORT9 Clip(D3DVIEWPORT9 vp,UINT w,UINT h)noexcept {
         if(vp.X>=w||vp.Y>=h){vp.X=0;vp.Y=0;vp.Width=w;vp.Height=h;}
@@ -1324,6 +1419,10 @@ private:
     std::uint32_t last_bootstrap_reason_=0u,last_bootstrap_hr_=0u;
     bool profile_requested_=false,profile_valid_=false,calibrated_pose_ready_=false;
     m2vr::daytona::CameraProfile calibrated_profile_{};
+    unsigned calibrated_world_kind_=0u;
+    bool calibrated_fixed_view_ready_=false;
+    m2vr::daytona::CameraMatrix calibrated_fixed_view_{},calibrated_fixed_projection_{};
+    m2vr::vrbridge::OriginalProjectedCameraEpoch calibrated_clip_epoch_{};
     m2vr::vr::Model2HeadRecenter calibrated_origin_{};
     m2vr::pose::Frame calibrated_source_pose_{},calibrated_pose_{};
     float ipd_scale_=1.f;
@@ -1374,25 +1473,25 @@ void MirrorDraw(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT n,
                 const void* v,UINT stride,std::uint32_t caller,
                 OriginalDrawUP original)noexcept{
     try {g_eye.Draw(d,p,n,v,stride,caller,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorPrimitive(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT start,
                      UINT count,std::uint32_t caller,OriginalDrawPrimitive original)noexcept{
     try{g_eye.Primitive(d,p,start,count,caller,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorIndexed(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,INT base,
                    UINT min,UINT num,UINT start,UINT count,
                    std::uint32_t caller,OriginalDrawIndexed original)noexcept{
     try{g_eye.Indexed(d,p,base,min,num,start,count,caller,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorIndexedUP(IDirect3DDevice9* d,D3DPRIMITIVETYPE p,UINT min,
                      UINT num,UINT count,const void* indices,D3DFORMAT format,
                      const void* vertices,UINT stride,
                      std::uint32_t caller,OriginalDrawIndexedUP original)noexcept{
     try{g_eye.IndexedUP(d,p,min,num,count,indices,format,vertices,stride,caller,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MarkFailedOriginalSurface(std::uint32_t method,
                                std::uint32_t original_hresult)noexcept{
@@ -1424,45 +1523,45 @@ void MirrorClear(IDirect3DDevice9* d,DWORD count,const D3DRECT* rects,
                  DWORD flags,D3DCOLOR color,float z,DWORD stencil,
                  OriginalClear original)noexcept{
     try{g_eye.Clear(d,count,rects,flags,color,z,stencil,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorUpdateSurface(IDirect3DDevice9* d,IDirect3DSurface9* src,
                          const RECT* src_rect,IDirect3DSurface9* dst,
                          const POINT* dst_point,
                          OriginalUpdateSurface original)noexcept{
     try{g_eye.UpdateSurface(d,src,src_rect,dst,dst_point,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorStretchRect(IDirect3DDevice9* d,IDirect3DSurface9* src,
                        const RECT* src_rect,IDirect3DSurface9* dst,
                        const RECT* dst_rect,D3DTEXTUREFILTERTYPE filter,
                        OriginalStretchRect original)noexcept{
     try{g_eye.StretchRect(d,src,src_rect,dst,dst_rect,filter,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MirrorColorFill(IDirect3DDevice9* d,IDirect3DSurface9* dst,
                      const RECT* rect,D3DCOLOR color,
                      OriginalColorFill original)noexcept{
     try{g_eye.ColorFill(d,dst,rect,color,original);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void PrepareFrameBeforePresent(IDirect3DDevice9* d,std::uint64_t frame,
                                bool verified_cpu_world_pending)noexcept{
     try{g_eye.PreparePresent(d,frame,verified_cpu_world_pending);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void FinishFrameAfterPresent(std::uint64_t frame,HRESULT hr)noexcept{
     try{g_eye.FinishPresent(frame,hr);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void DiscardPreparedFrameAfterCpuWorld(std::uint64_t frame)noexcept{
     try{g_eye.DiscardPreparedForCpuWorld(frame);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void ReportVerifiedCpuWorldPresent(std::uint64_t frame,std::uint32_t reason,
                                    std::uint32_t draw_count)noexcept{
     try{g_eye.ReportVerifiedCpuWorld(frame,reason,draw_count);}
-    catch(...){g_eye.ResetExternal();}
+    catch(...){g_eye.AbortReplay();}
 }
 void MarkFailedOriginalScene(std::uint32_t transition,
                              std::uint32_t original_hresult) noexcept{

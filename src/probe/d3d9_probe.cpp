@@ -2,6 +2,7 @@
 #include "draw_up_witness.hpp"
 #include "daytona_native_stereo.hpp"
 #include "daytona_up_decl_witness.hpp"
+#include "daytona_clip_shader_runtime.hpp"
 #include "draw_origin_gate.hpp"
 #include "project_draw_correlator.hpp"
 #include "d3d9_source_pass_context.hpp"
@@ -1651,6 +1652,24 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     IDirect3DVertexShader9* vs=nullptr;
     if(SUCCEEDED(dev->GetVertexShader(&vs)))
         vs_status=vs?2u:1u;
+    // Explicit PRIVATE diagnostics only: report an actual shader digest
+    // and strict pass-through semantic result, never shader bytecode.
+    static const bool capture_shader_digest=[]{
+        char value[4]{};
+        return GetEnvironmentVariableA("MODEL2VR_CAPTURE_SHADER_DIGEST",value,
+            sizeof(value))==1u && value[0]=='1';
+    }();
+    if(vs&&capture_shader_digest){
+        try{
+            std::array<unsigned char,32> digest{};bool pass=false;
+            if(m2vr::daytona::ShaderDigest(vs,digest,pass)){
+                std::array<std::uint64_t,4> words{};
+                std::memcpy(words.data(),digest.data(),digest.size());
+                m2vr::LogEvent("model2_d3d9_private_vs_digest_lo",id,words[0],words[1],pass?1u:0u);
+                m2vr::LogEvent("model2_d3d9_private_vs_digest_hi",id,words[2],words[3],0u);
+            }
+        }catch(...){}
+    }
     if(vs)vs->Release();
     IDirect3DPixelShader9* ps=nullptr;
     if(SUCCEEDED(dev->GetPixelShader(&ps)))

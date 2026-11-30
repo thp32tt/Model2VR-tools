@@ -1766,7 +1766,10 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("thread_local bool g_in_eye_replay=false;",gpu)
         self.assertIn("struct ScopedEyeReplay final",gpu)
         self.assertIn("ScopedEyeReplay recursion_guard;",gpu)
-        self.assertIn("count>8192u||g_in_eye_replay",gpu)
+        draw=gpu.split("void DrawAny(")[1].split("void Draw(",1)[0]
+        self.assertLess(draw.index("if(!enabled_||g_in_eye_replay)return;"),
+                        draw.index("std::lock_guard lock(mu_);"))
+        self.assertIn("if(!d||count==0||count>8192u)return;",draw)
         self.assertIn("|| g_in_eye_replay ||",gpu)
         self.assertIn("FAILED(d->Clear(0,nullptr",gpu)
         self.assertIn("Hook(vtable[43],reinterpret_cast<void*>(&ClearHook),g_clear)",hooks)
@@ -1775,6 +1778,22 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("ScopedEyeReplay recursion_guard;",prepare)
         self.assertLess(prepare.index("ScopedEyeReplay recursion_guard;"),
                         prepare.index("d->StretchRect(eyes_[eye].color,nullptr"))
+
+    def test_calibrated_shader_and_fixed_passes_use_actual_draw_replay(self):
+        gpu=(ROOT/"src/probe/daytona_native_stereo.cpp").read_text("utf-8")
+        hooks=(ROOT/"src/probe/d3d9_probe.cpp").read_text("utf-8")
+        clip=(ROOT/"src/probe/daytona_clip_shader_runtime.hpp").read_text("utf-8")
+        self.assertIn("ReprojectOriginalClipUP(calibrated_profile_,*rule",gpu)
+        self.assertIn("ShaderDigestMatches(vs,rule->vertex_shader_sha256)",gpu)
+        self.assertIn("d->SetTransform(D3DTS_VIEW,&eye_view[eye])",gpu)
+        self.assertIn("d->SetTransform(D3DTS_VIEW,&saved_view)",gpu)
+        self.assertIn("const void* vertices=(scene||clip_scene)?",gpu)
+        self.assertIn("if(!profile_requested_ && bounded_up",gpu)
+        self.assertIn("joined.StableOriginalProjectionProvenance()",clip)
+        self.assertIn("joined.common_geometry_command!=rule.geometry_command",clip)
+        self.assertIn("ProjectCalibratedClip(camera",clip)
+        self.assertIn("MODEL2VR_CAPTURE_SHADER_DIGEST",hooks)
+        self.assertIn("StrictSourceWrite complete{profile_requested_",gpu)
 
     def test_one_run_writes_all_startup_and_wizard_logs_under_logs(self):
         cfg=(ROOT/"config/daytona_native_stereo.ini").read_text("utf-8")
