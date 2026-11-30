@@ -75,5 +75,37 @@ int main(){
        std::abs(fit.far_units-100.f)>.01f||std::abs(fit.w_scale-2.f)>.0001f)return 11;
     clip[3][2]*=.9f;
     if(FitOriginalClipDepth(points.data(),clip.data(),points.size()).valid)return 12;
+    // Actual per-vertex scalar branch; original GPU receives the same
+    // branch bytecode while CPU verifies only the executed position path.
+    const std::uint32_t branching[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02010029u,0x90000000u,0xa0000000u,
+        0x02000001u,0xe00f0000u,0x90e40000u,
+        0x0000002au,
+        0x03000005u,0xe00f0000u,0x90e40000u,0xa0e40001u,
+        0x0000002bu,0xffffu};
+    c[0]={1,0,0,0};c[1]={2,2,2,2};
+    if(!BuildShaderEpilogue(branching,std::size(branching),16,p)||!p.has_flow||
+       ShaderOutputAffine(p,c,affine)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position)return 13;
+    c[0][0]=3;
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{4,6,8,10})return 14;
+    auto broken=std::to_array(branching);broken[18]=0u;
+    if(BuildShaderEpilogue(broken.data(),broken.size(),16,p))return 15;
+    const std::uint32_t boolean_branch[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x01000028u,0xe0000800u,
+        0x02000001u,0xe00f0000u,0x90e40000u,
+        0x0000002au,
+        0x03000005u,0xe00f0000u,0x90e40000u,0xa0e40001u,
+        0x0000002bu,0xffffu};
+    ShaderBoolConstants bools{};
+    if(!BuildShaderEpilogue(boolean_branch,std::size(boolean_branch),16,p)||
+       !p.bool_used[0]||EvaluateShaderVertex(p,c,vertex.data(),v)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v,&bools)||v!=ShaderVec{4,6,8,10})return 16;
+    bools[0]=true;
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v,&bools)||v!=position)return 17;
     return 0;
 }

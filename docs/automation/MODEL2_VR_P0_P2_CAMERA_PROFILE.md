@@ -72,3 +72,7 @@ Same-witness source depth and homogeneous shader output now fit forward perspect
 ## Final shader texture composition (V3)
 
 Explicit local MODEL2VR_CAMERA_V3 supports reviewed pass 7 (Composite). All four original Draw families admit a verified two-triangle fullscreen XYZRHW/TEX1 quad only with an initialized per-eye world texture, no other MRT, exact unblended raster state, and either fixed-function identity stage or actual PS2/PS3 one-sampler TEXLD/MOV identity. Full source UV coverage and rectangle diagonal are checked. Original Draw, shader and bindings are retained; after both eyes and restoration succeed, the destination color is marked initialized and world-bearing. Unknown effects and arbitrary post-processing shader output still cannot confer world ownership. Legacy profiles are unchanged.
+
+## Bounded original shader conditional execution
+
+VS2/VS3 structured IF boolean and IFC scalar comparison, ELSE/ENDIF and DEFB are now parsed, with bounded nesting and validated forward branch destinations. The numeric source evaluator follows actual per-vertex condition values and original device boolean constants, while the GPU variant preserves the original control flow. Unsupported loops, calls, predicates, relative addressing and other unknown operations still reject rather than guess. No actual Daytona shader inventory or measured runtime parity is claimed.

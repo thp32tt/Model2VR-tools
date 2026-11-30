@@ -13,6 +13,7 @@
 namespace m2vr::daytona {
 using ShaderVec=std::array<float,4>;
 using ShaderConstants=std::array<ShaderVec,256>;
+using ShaderBoolConstants=std::array<bool,16>;
 inline unsigned ShType(std::uint32_t t)noexcept{return ((t>>28)&7u)|((t>>8)&24u);}
 inline unsigned ShReg(std::uint32_t t)noexcept{return t&2047u;}
 inline constexpr std::uint32_t ShRegMask=0x70001fffu;
@@ -66,9 +67,11 @@ inline ShaderAffine ShMul(const ShaderAffine& a,const ShaderAffine& b)noexcept{
 }
 using ShaderAffineVec=std::array<ShaderAffine,4>;
 struct ShaderEpilogue {
-    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{};unsigned arity=0;};
+    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{};unsigned arity=0,control=0;std::size_t target=0;};
     bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
     std::array<bool,256> defined{},used{};
+    ShaderBoolConstants bool_used{},bool_defined{},bool_immediate{};
+    bool has_flow=false;
     std::array<bool,16> inputs{};
     // Exact original declaration semantics: 1=position, 2/3=color0/1, 4=UV0.
     std::array<unsigned,16> input_kind{};
@@ -89,6 +92,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
     std::array<bool,32> temps{};std::array<bool,12> outputs{};
     std::vector<std::size_t> rewrite;
     bool executed=false,ended=false;unsigned position_mask=0;
+    std::array<std::size_t,16> branches{};unsigned nesting=0;
     const auto valid_reg=[&](std::uint32_t t,bool dst){
         const auto type=ShType(t),reg=ShReg(t);
         if(type==0&&reg<temp_count){temps[reg]=true;return true;}
@@ -99,14 +103,15 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
     };
     for(std::size_t i=1;i<n;){
         const auto instr=code[i++];
-        if(instr==0xffffu){ended=i==n;break;}
+        if(instr==0xffffu){ended=i==n&&!nesting;break;}
         if((instr&0xffffu)==0xfffeu){
             const auto size=(instr>>16)&0x7fffu;
             if((instr&0x80000000u)||size>n-i)return false;
             i+=size;continue;
         }
         const auto op=instr&0xffffu,len=(instr>>24)&15u;
-        if((instr&0xf0ff0000u)||len>n-i)return false;
+        const auto controls=op==41u?0x00070000u:0u;
+        if((instr&(0xf0ff0000u&~controls))||len>n-i)return false;
         if(!op&&!len)continue;
         if(op==31){
             if(executed||len!=2)return false;
@@ -132,6 +137,51 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             p.defined[reg]=p.used[reg]=true;
             for(auto& v:p.immediate[reg])v=std::bit_cast<float>(code[i++]);
             continue;
+        }
+        if(op==47u){ // DEFB, actual shader-local boolean constant.
+            if(executed||len!=2u)return false;
+            const auto dst=code[i++],value=code[i++],reg=ShReg(dst);
+            if(!ShDst(dst)||ShType(dst)!=14u||reg>=16u||p.bool_defined[reg]||value>1u)return false;
+            p.bool_defined[reg]=true;p.bool_immediate[reg]=value!=0u;continue;
+        }
+        if(op>=40u&&op<=43u){
+            if(p.position_input==16||p.position==2048)return false;
+            executed=true;p.has_flow=true;
+            ShaderEpilogue::Op item{};item.opcode=op;
+            if(op==40u||op==41u){ // IF bool or IFC scalar comparison
+                if(nesting>=branches.size()||len!=(op==40u?1u:2u))return false;
+                item.arity=len;
+                if(op==40u){
+                    const auto src=code[i++],reg=ShReg(src),modifier=(src>>24)&15u;
+                    if(!(src&0x80000000u)||ShType(src)!=14u||reg>=16u||
+                       (src&~(0x80000000u|ShRegMask|0x0fff0000u))||
+                       (modifier!=0u&&modifier!=13u))return false;
+                    item.src[0]=src;p.bool_used[reg]=true;
+                }else{
+                    item.control=(instr>>16)&7u;
+                    if(!item.control||item.control>6)return false;
+                    for(unsigned j=0;j<2;++j){
+                        const auto at=i;const auto src=code[i++];
+                        const auto sw=(src>>16)&255u;
+                        if(!ShSrc(src)||!valid_reg(src,false)||
+                           (sw!=0u&&sw!=0x55u&&sw!=0xaau&&sw!=0xffu))return false;
+                        if(p.Pos(src))rewrite.push_back(at);
+                        item.src[j]=src;
+                    }
+                }
+                branches[nesting++]=p.ops.size();
+            }else{
+                if(len||!nesting)return false;
+                const auto previous=branches[nesting-1];
+                if(op==42u){
+                    if(p.ops[previous].opcode!=40u&&p.ops[previous].opcode!=41u)return false;
+                    p.ops[previous].target=p.ops.size()+1u;
+                    branches[nesting-1]=p.ops.size();
+                }else{
+                    p.ops[previous].target=p.ops.size()+1u;--nesting;
+                }
+            }
+            p.ops.push_back(item);continue;
         }
         const auto arity=ShArity(op);
         if(!arity||len!=arity+1||p.position_input==16||p.position==2048)return false;
@@ -179,6 +229,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
 // the GPU variant preserves them, even if the CPU cannot model them.
 inline bool ShaderOutputAffine(const ShaderEpilogue& p,const ShaderConstants& constants,
     ShaderAffineVec& out)noexcept{
+    if(p.has_flow)return false; // numeric evaluator follows actual per-vertex branch
     std::array<ShaderAffineVec,32> temp{};std::array<ShaderAffineVec,16> output{};
     const auto slot=[&](unsigned type,unsigned reg){
         if(p.vs3)return type==6&&reg<12?reg:16u;

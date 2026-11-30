@@ -1666,6 +1666,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     bool affine_ready=false,numeric_ready=false;
     m2vr::daytona::ShaderEpilogue diagnostic_program{};
     m2vr::daytona::ShaderConstants diagnostic_constants{};
+    m2vr::daytona::ShaderBoolConstants diagnostic_booleans{};
     if(vs&&capture_shader_digest){
         try{
             std::array<unsigned char,32> digest{};bool pass=false;
@@ -1679,7 +1680,8 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                     numeric_ready=SUCCEEDED(dev->GetDeviceCaps(&caps))&&
                         m2vr::daytona::ReadAffineShaderCode(vs,code,sha)&&
                         m2vr::daytona::BuildShaderEpilogue(code.data(),code.size(),caps.MaxVertexShaderConst,diagnostic_program)&&
-                        m2vr::daytona::ReadOriginalShaderConstants(dev,diagnostic_program,diagnostic_constants);
+                        m2vr::daytona::ReadOriginalShaderConstants(dev,diagnostic_program,diagnostic_constants)&&
+                        m2vr::daytona::ReadOriginalShaderBooleans(dev,diagnostic_program,diagnostic_booleans);
                     affine_ready=numeric_ready&&m2vr::daytona::ShaderOutputAffine(
                         diagnostic_program,diagnostic_constants,diagnostic_affine);
                 }
@@ -1783,7 +1785,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                 if(!m2vr::daytona::EvaluateShaderAffine(diagnostic_affine,samples[corner].position,clip)){
                     valid=false;break;}
             }else if(numeric_ready&&!m2vr::daytona::EvaluateShaderVertex(
-                diagnostic_program,diagnostic_constants,bytes.data(),clip)){valid=false;break;}
+                diagnostic_program,diagnostic_constants,bytes.data(),clip,&diagnostic_booleans)){valid=false;break;}
             clip_outputs[corner]=clip;
             if(!valid_view||!CandidateClipToViewport(clip.data(),vp.X,vp.Y,vp.Width,vp.Height,
                 batch_vertices[corner])){valid=false;break;}

@@ -16,7 +16,7 @@ inline ShaderVec DaytonaShaderColor(const std::uint8_t* bytes)noexcept{
             float(argb&255u)/255.f,float(argb>>24)/255.f};
 }
 inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& constants,
-    const std::uint8_t* bytes,ShaderVec& out)noexcept{
+    const std::uint8_t* bytes,ShaderVec& out,const ShaderBoolConstants* bools=nullptr)noexcept{
     if(!bytes)return false;
     std::array<ShaderVec,32> temp{};
     std::array<ShaderVec,16> inputs{},outputs{};
@@ -57,7 +57,31 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         float sum=0;for(unsigned i=0;i<n;++i)sum+=a[i]*b[i];return sum;
     };
     const auto valid=[](float v){return std::isfinite(v);};
-    for(const auto& op:p.ops){
+    for(std::size_t pc=0;pc<p.ops.size();){
+        const auto& op=p.ops[pc];
+        if(op.opcode>=40u&&op.opcode<=43u){
+            if(op.opcode==43u){++pc;continue;}
+            if(op.target<=pc||op.target>p.ops.size())return false;
+            if(op.opcode==42u){pc=op.target;continue;}
+            bool condition=false;
+            if(op.opcode==40u){
+                const auto reg=ShReg(op.src[0]);
+                if(reg>=16u||(!p.bool_defined[reg]&&!bools))return false;
+                condition=p.bool_defined[reg]?p.bool_immediate[reg]:(*bools)[reg];
+                if(((op.src[0]>>24)&15u)==13u)condition=!condition;
+            }else{
+                const auto a=read(op.src[0])[0],b=read(op.src[1])[0];
+                if(!valid(a)||!valid(b))return false;
+                switch(op.control){
+                case 1:condition=a>b;break;case 2:condition=a==b;break;
+                case 3:condition=a>=b;break;case 4:condition=a<b;break;
+                case 5:condition=a!=b;break;case 6:condition=a<=b;break;
+                default:return false;
+                }
+            }
+            pc=condition?pc+1u:op.target;continue;
+        }
+        ++pc;
         std::array<ShaderVec,3> s{};
         for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j]);
         const auto& a=s[0];const auto& b=s[1];const auto& c=s[2];
