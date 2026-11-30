@@ -14,6 +14,7 @@ namespace m2vr::daytona {
 using ShaderVec=std::array<float,4>;
 using ShaderConstants=std::array<ShaderVec,256>;
 using ShaderBoolConstants=std::array<bool,16>;
+using ShaderIntConstants=std::array<std::array<std::int32_t,4>,16>;
 inline unsigned ShType(std::uint32_t t)noexcept{return ((t>>28)&7u)|((t>>8)&24u);}
 inline unsigned ShReg(std::uint32_t t)noexcept{return t&2047u;}
 inline constexpr std::uint32_t ShRegMask=0x70001fffu;
@@ -71,6 +72,8 @@ struct ShaderEpilogue {
     bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
     std::array<bool,256> defined{},used{};
     ShaderBoolConstants bool_used{},bool_defined{},bool_immediate{};
+    ShaderBoolConstants int_used{},int_defined{};
+    ShaderIntConstants int_immediate{};
     bool has_flow=false;
     std::array<bool,16> inputs{};
     // Exact original declaration semantics: 1=position, 2/3=color0/1, 4=UV0.
@@ -93,6 +96,8 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
     std::vector<std::size_t> rewrite;
     bool executed=false,ended=false;unsigned position_mask=0;
     std::array<std::size_t,16> branches{};unsigned nesting=0;
+    std::array<std::size_t,2048> labels{};labels.fill(std::size_t(-1));
+    std::size_t main_ret=n-1;bool main_ended=false,after_ret=false;
     const auto valid_reg=[&](std::uint32_t t,bool dst){
         const auto type=ShType(t),reg=ShReg(t);
         if(type==0&&reg<temp_count){temps[reg]=true;return true;}
@@ -103,15 +108,16 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
     };
     for(std::size_t i=1;i<n;){
         const auto instr=code[i++];
-        if(instr==0xffffu){ended=i==n&&!nesting;break;}
+        if(instr==0xffffu){ended=i==n&&!nesting&&(!main_ended||after_ret);break;}
         if((instr&0xffffu)==0xfffeu){
             const auto size=(instr>>16)&0x7fffu;
             if((instr&0x80000000u)||size>n-i)return false;
             i+=size;continue;
         }
         const auto op=instr&0xffffu,len=(instr>>24)&15u;
-        const auto controls=op==41u?0x00070000u:0u;
+        const auto controls=(op==41u||op==45u)?0x00070000u:0u;
         if((instr&(0xf0ff0000u&~controls))||len>n-i)return false;
+        if(after_ret&&op!=30u)return false;
         if(!op&&!len)continue;
         if(op==31){
             if(executed||len!=2)return false;
@@ -143,6 +149,88 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             const auto dst=code[i++],value=code[i++],reg=ShReg(dst);
             if(!ShDst(dst)||ShType(dst)!=14u||reg>=16u||p.bool_defined[reg]||value>1u)return false;
             p.bool_defined[reg]=true;p.bool_immediate[reg]=value!=0u;continue;
+        }
+        if(op==48u){ // DEFI
+            if(executed||len!=5u)return false;
+            const auto dst=code[i++],reg=ShReg(dst);
+            if(!ShDst(dst)||ShType(dst)!=7u||reg>=16u||p.int_defined[reg])return false;
+            p.int_defined[reg]=true;
+            for(auto& value:p.int_immediate[reg])value=std::bit_cast<std::int32_t>(code[i++]);
+            continue;
+        }
+        if(op==25u||op==26u||op==28u||op==30u){
+            if(p.position_input==16||p.position==2048)return false;
+            executed=true;p.has_flow=true;
+            ShaderEpilogue::Op item{};item.opcode=op;
+            if(op==28u){
+                if(len||nesting||after_ret)return false;
+                if(!main_ended){main_ret=i-1;main_ended=true;}
+                after_ret=true;
+            }else{
+                if(len!=(op==26u?2u:1u))return false;
+                const auto label=code[i++],reg=ShReg(label);
+                if(!ShSrc(label)||ShType(label)!=18u||((label>>24)&15u))return false;
+                item.src[0]=label;
+                if(op==30u){
+                    if(!after_ret||nesting||labels[reg]!=std::size_t(-1))return false;
+                    labels[reg]=p.ops.size();after_ret=false;
+                }else if(op==26u){
+                    const auto src=code[i++],b=ShReg(src),modifier=(src>>24)&15u;
+                    if(!(src&0x80000000u)||ShType(src)!=14u||b>=16u||
+                       (src&~(0x80000000u|ShRegMask|0x0fff0000u))||
+                       (modifier!=0u&&modifier!=13u))return false;
+                    item.src[1]=src;p.bool_used[b]=true;
+                }
+            }
+            p.ops.push_back(item);continue;
+        }
+        if(op==27u||op==29u||op==38u||op==39u||op==44u||op==45u){
+            if(p.position_input==16||p.position==2048)return false;
+            executed=true;p.has_flow=true;
+            ShaderEpilogue::Op item{};item.opcode=op;
+            if(op==27u||op==38u){
+                if(nesting>=branches.size()||len!=(op==27u?2u:1u))return false;
+                if(op==27u){
+                    const auto loop=code[i++];
+                    if(!ShSrc(loop)||ShType(loop)!=15u||ShReg(loop)!=0u||
+                       ((loop>>24)&15u))return false;
+                }
+                const auto src=code[i++],reg=ShReg(src);
+                if(!ShSrc(src)||ShType(src)!=7u||reg>=16u||((src>>24)&15u))return false;
+                item.src[0]=src;p.int_used[reg]=true;
+                branches[nesting++]=p.ops.size();
+            }else if(op==29u||op==39u){
+                if(len||!nesting)return false;
+                const auto begin=branches[nesting-1];
+                if(p.ops[begin].opcode!=(op==29u?27u:38u))return false;
+                p.ops[begin].target=p.ops.size()+1u;item.target=begin;
+                --nesting;
+                for(std::size_t k=begin+1;k<p.ops.size();++k)
+                    if((p.ops[k].opcode==44u||p.ops[k].opcode==45u)&&
+                       p.ops[k].target==begin)p.ops[k].target=p.ops.size()+1u;
+            }else{
+                if(len!=(op==45u?2u:0u))return false;
+                bool found_loop=false;
+                for(unsigned j=nesting;j>0;--j){
+                    const auto begin=branches[j-1];
+                    if(p.ops[begin].opcode==27u||p.ops[begin].opcode==38u){
+                        item.target=begin;found_loop=true;break;
+                    }
+                }
+                if(!found_loop)return false;
+                if(op==45u){
+                    item.control=(instr>>16)&7u;
+                    if(!item.control||item.control>6)return false;
+                    for(unsigned j=0;j<2;++j){
+                        const auto at=i;const auto src=code[i++],sw=(src>>16)&255u;
+                        if(!ShSrc(src)||!valid_reg(src,false)||
+                           (sw!=0u&&sw!=0x55u&&sw!=0xaau&&sw!=0xffu))return false;
+                        if(p.Pos(src))rewrite.push_back(at);
+                        item.src[j]=src;
+                    }
+                }
+            }
+            p.ops.push_back(item);continue;
         }
         if(op>=40u&&op<=43u){
             if(p.position_input==16||p.position==2048)return false;
@@ -178,6 +266,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                     p.ops[previous].target=p.ops.size()+1u;
                     branches[nesting-1]=p.ops.size();
                 }else{
+                    if(p.ops[previous].opcode!=40u&&p.ops[previous].opcode!=41u&&p.ops[previous].opcode!=42u)return false;
                     p.ops[previous].target=p.ops.size()+1u;--nesting;
                 }
             }
@@ -203,6 +292,14 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
         p.ops.push_back(item);
     }
     if(!ended||position_mask!=15||p.ops.empty())return false;
+    for(std::size_t k=0;k<p.ops.size();++k){
+        auto& op=p.ops[k];
+        if(op.opcode==25u||op.opcode==26u){
+            const auto label=labels[ShReg(op.src[0])];
+            if(label==std::size_t(-1)||label<=k||!main_ended)return false;
+            op.target=label+1u;
+        }
+    }
     bool found=false;
     for(unsigned i=temp_count;i>0;--i)if(!temps[i-1]){p.spare_temp=i-1;found=true;break;}
     if(!found)return false;
@@ -216,12 +313,15 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
     if(!found)return false;
     p.patched.assign(code,code+n-1);
     for(auto i:rewrite)p.patched[i]=(p.patched[i]&~ShRegMask)|p.spare_temp;
+    std::array<std::uint32_t,16> epilogue{};
     for(unsigned j=0;j<4;++j){
-        p.patched.push_back(0x03000009u); // DP4
-        p.patched.push_back((p.vs3?0xe0000000u:0xc0000000u)|p.position|(1u<<(16+j)));
-        p.patched.push_back(0x80e40000u|p.spare_temp);
-        p.patched.push_back(0xa0e40000u|(p.spare_constant+j));
+        epilogue[4*j]=0x03000009u; // DP4
+        epilogue[4*j+1]=(p.vs3?0xe0000000u:0xc0000000u)|p.position|(1u<<(16+j));
+        epilogue[4*j+2]=0x80e40000u|p.spare_temp;
+        epilogue[4*j+3]=0xa0e40000u|(p.spare_constant+j);
     }
+    // The actual main RET, not the last subroutine RET, owns eye output.
+    p.patched.insert(p.patched.begin()+main_ret,epilogue.begin(),epilogue.end());
     p.patched.push_back(0xffffu);out=std::move(p);return true;
 }
 // Execute symbolic affine POSITION flow using current original shader

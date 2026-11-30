@@ -80,3 +80,7 @@ VS2/VS3 structured IF boolean and IFC scalar comparison, ELSE/ENDIF and DEFB are
 ## Larger original projection batches
 
 The actual calibrated correspondence path now admits up to 128 original triangles / 384 corners and preserves 512 source projector calls per original Draw. A generation-stamped spatial hash narrows the existing pixel-tolerance search to adjacent cells, keeps every original CPU identity and refuses overflow instead of overwriting old evidence. Native UP index-copy bounds, VB expansion and optical fit use the same capacity; passive diagnostic sampling remains eight triangles. No FPS improvement is claimed without a real game measurement.
+
+## Original shader loops and subroutine control flow
+
+Structured LOOP/ENDLOOP, REP/ENDREP, BREAK/BREAKC, DEFI and device integer constants are supported in the numerical position evaluator. CALL/CALLNZ, LABEL, RET are validated as forward-only subroutines; the GPU position epilogue is inserted before main RET, not after subroutines. A bounded instruction budget, call/loop stack and actual evaluated position prevent unsupported control flow from granting stereo world ownership. Relative addressing and unsupported instructions still fail closed. Reference: Microsoft D3D9 instruction opcode reference and vs_3_0 instructions.

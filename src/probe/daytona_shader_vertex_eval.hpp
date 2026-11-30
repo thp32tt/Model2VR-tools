@@ -16,7 +16,8 @@ inline ShaderVec DaytonaShaderColor(const std::uint8_t* bytes)noexcept{
             float(argb&255u)/255.f,float(argb>>24)/255.f};
 }
 inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& constants,
-    const std::uint8_t* bytes,ShaderVec& out,const ShaderBoolConstants* bools=nullptr)noexcept{
+    const std::uint8_t* bytes,ShaderVec& out,const ShaderBoolConstants* bools=nullptr,
+    const ShaderIntConstants* integers=nullptr)noexcept{
     if(!bytes)return false;
     std::array<ShaderVec,32> temp{};
     std::array<ShaderVec,16> inputs{},outputs{};
@@ -57,8 +58,72 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         float sum=0;for(unsigned i=0;i<n;++i)sum+=a[i]*b[i];return sum;
     };
     const auto valid=[](float v){return std::isfinite(v);};
+    struct LoopFrame{std::size_t start,end;std::uint32_t remaining;};
+    struct CallFrame{std::size_t next;unsigned loop_depth;};
+    std::array<LoopFrame,16> loops{};unsigned loop_depth=0;
+    std::array<CallFrame,16> calls{};unsigned call_depth=0;
+    unsigned budget=16384u;
+    const auto boolean=[&](std::uint32_t token,bool& value){
+        const auto reg=ShReg(token);
+        if(reg>=16u||(!p.bool_defined[reg]&&!bools))return false;
+        value=p.bool_defined[reg]?p.bool_immediate[reg]:(*bools)[reg];
+        if(((token>>24)&15u)==13u)value=!value;
+        return true;
+    };
+    const auto comparison=[&](const ShaderEpilogue::Op& op,bool& value){
+        const auto a=read(op.src[0])[0],b=read(op.src[1])[0];
+        if(!valid(a)||!valid(b))return false;
+        switch(op.control){
+        case 1:value=a>b;break;case 2:value=a==b;break;
+        case 3:value=a>=b;break;case 4:value=a<b;break;
+        case 5:value=a!=b;break;case 6:value=a<=b;break;
+        default:return false;
+        }
+        return true;
+    };
     for(std::size_t pc=0;pc<p.ops.size();){
+        if(!budget--)return false;
         const auto& op=p.ops[pc];
+        if(op.opcode==25u||op.opcode==26u){
+            bool take=true;
+            if(op.opcode==26u&&!boolean(op.src[1],take))return false;
+            if(!take){++pc;continue;}
+            if(call_depth>=calls.size()||op.target<=pc||op.target>=p.ops.size())return false;
+            calls[call_depth++]={pc+1u,loop_depth};pc=op.target;continue;
+        }
+        if(op.opcode==28u){
+            if(!call_depth){if(loop_depth)return false;break;}
+            const auto frame=calls[--call_depth];
+            if(frame.loop_depth!=loop_depth)return false;
+            pc=frame.next;continue;
+        }
+        if(op.opcode==30u)return false; // never fall through into a label
+        if(op.opcode==27u||op.opcode==38u){
+            const auto reg=ShReg(op.src[0]);
+            if(reg>=16u||(!p.int_defined[reg]&&!integers)||op.target<=pc||
+               op.target>p.ops.size())return false;
+            const auto& iv=p.int_defined[reg]?p.int_immediate[reg]:(*integers)[reg];
+            const auto count=iv[(op.src[0]>>16)&3u];
+            if(count<0||count>255)return false;
+            if(!count){pc=op.target;continue;}
+            if(loop_depth>=loops.size())return false;
+            loops[loop_depth++]={pc,op.target,static_cast<std::uint32_t>(count)};
+            ++pc;continue;
+        }
+        if(op.opcode==29u||op.opcode==39u){
+            if(!loop_depth||loops[loop_depth-1].start!=op.target)return false;
+            auto& loop=loops[loop_depth-1];
+            if(--loop.remaining)pc=loop.start+1u;
+            else{--loop_depth;++pc;}
+            continue;
+        }
+        if(op.opcode==44u||op.opcode==45u){
+            bool take=true;
+            if(op.opcode==45u&&!comparison(op,take))return false;
+            if(!take){++pc;continue;}
+            if(!loop_depth||loops[loop_depth-1].end!=op.target)return false;
+            --loop_depth;pc=op.target;continue;
+        }
         if(op.opcode>=40u&&op.opcode<=43u){
             if(op.opcode==43u){++pc;continue;}
             if(op.target<=pc||op.target>p.ops.size())return false;
@@ -145,6 +210,7 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
             (*dest)[j]=v[j];
         }
     }
+    if(call_depth||loop_depth)return false;
     const auto v=outputs[p.vs3?p.position:0u];
     for(auto x:v)if(!valid(x))return false;
     out=v;return true;

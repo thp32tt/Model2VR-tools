@@ -45,6 +45,15 @@ inline bool ReadOriginalShaderBooleans(IDirect3DDevice9* d,const ShaderEpilogue&
     }
     return true;
 }
+inline bool ReadOriginalShaderIntegers(IDirect3DDevice9* d,const ShaderEpilogue& p,
+    ShaderIntConstants& out)noexcept{
+    for(unsigned i=0;i<16;++i)if(p.int_used[i]&&!p.int_defined[i]){
+        int values[4]{};
+        if(FAILED(d->GetVertexShaderConstantI(i,values,1)))return false;
+        for(unsigned j=0;j<4;++j)out[i][j]=values[j];
+    }
+    return true;
+}
 struct ShaderVariant {
     IDirect3DVertexShader9* original=nullptr;
     IDirect3DVertexShader9* generated=nullptr;
@@ -90,6 +99,7 @@ struct ShaderEyeReplay {
     ShaderAffineVec affine{};
     ShaderConstants constants{};
     ShaderBoolConstants booleans{};
+    ShaderIntConstants integers{};
     bool affine_ready=false;
     std::array<float,16> saved{};
     std::array<CameraMatrix,2> transform{};
@@ -97,6 +107,7 @@ struct ShaderEyeReplay {
         if(!entry)return false;
         if(!ReadOriginalShaderConstants(d,entry->program,constants)||
            !ReadOriginalShaderBooleans(d,entry->program,booleans)||
+           !ReadOriginalShaderIntegers(d,entry->program,integers)||
            FAILED(d->GetVertexShaderConstantF(entry->program.spare_constant,saved.data(),4)))return false;
         affine_ready=ShaderOutputAffine(entry->program,constants,affine);
         variant=entry;return true;
@@ -105,7 +116,7 @@ struct ShaderEyeReplay {
         if(!variant||!bytes)return false;
         if(affine_ready){ShaderVec input{};std::memcpy(input.data(),bytes,16);
             return EvaluateShaderAffine(affine,input,clip);}
-        return EvaluateShaderVertex(variant->program,constants,bytes,clip,&booleans);
+        return EvaluateShaderVertex(variant->program,constants,bytes,clip,&booleans,&integers);
     }
     bool Apply(IDirect3DDevice9* d,unsigned eye)const noexcept{
         if(!variant)return true;

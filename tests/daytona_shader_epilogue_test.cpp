@@ -107,5 +107,50 @@ int main(){
        !EvaluateShaderVertex(p,c,vertex.data(),v,&bools)||v!=ShaderVec{4,6,8,10})return 16;
     bools[0]=true;
     if(!EvaluateShaderVertex(p,c,vertex.data(),v,&bools)||v!=position)return 17;
+    // Original structured repeat and integer constant bank.
+    const std::uint32_t repeat[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x05000030u,0xf00f0000u,3u,0u,1u,0u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x01000026u,0xf0000000u,
+        0x03000002u,0x800f0000u,0x80e40000u,0xa0e40000u,
+        0x00000027u,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    c[0]={1,1,1,1};
+    if(!BuildShaderEpilogue(repeat,std::size(repeat),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{5,6,7,8})return 18;
+    auto runaway=std::to_array(repeat);runaway[9]=256u;
+    if(!BuildShaderEpilogue(runaway.data(),runaway.size(),16,p)||
+       EvaluateShaderVertex(p,c,vertex.data(),v))return 19;
+    const std::uint32_t subroutine[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x01000019u,0xa0e41000u,
+        0x02000001u,0xe00f0000u,0x80e40000u,
+        0x0000001cu,
+        0x0100001eu,0xa0e41000u,
+        0x03000002u,0x800f0000u,0x80e40000u,0xa0e40000u,
+        0x0000001cu,0xffffu};
+    if(!BuildShaderEpilogue(subroutine,std::size(subroutine),16,p)||
+       p.patched[15]!=0x03000009u||p.patched[31]!=0x0000001cu||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{3,4,5,6})return 20;
+    auto no_label=std::to_array(subroutine);no_label[11]=0xa0e41001u;
+    if(BuildShaderEpilogue(no_label.data(),no_label.size(),16,p))return 21;
+    const std::uint32_t loop_break[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x0200001bu,0xf0e40800u,0xf0e40000u,
+        0x03000002u,0x800f0000u,0x80e40000u,0xa0e40000u,
+        0x0203002du,0x80000000u,0xa0000001u,
+        0x0000001du,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    ShaderIntConstants ints{};ints[0]={5,0,1,0};c[1]={4,0,0,0};
+    if(!BuildShaderEpilogue(loop_break,std::size(loop_break),16,p)||
+       EvaluateShaderVertex(p,c,vertex.data(),v)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints)||
+       v!=ShaderVec{4,5,6,7})return 22;
     return 0;
 }
