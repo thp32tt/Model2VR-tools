@@ -119,13 +119,14 @@ struct ProjectedSourceJoin {
 };
 class ProjectDrawCorrelator final {
 public:
-    static constexpr std::size_t kCapacity=256u;
+    static constexpr std::size_t kCapacity=512u;
+    static constexpr std::size_t kBuckets=1024u;
     static constexpr float kMaxDeltaPixels=0.25f;
     // Source projected by one original D3D9 Draw cannot be recycled by a
     // later Draw in the SAME Present merely because its XY matches again.
     void RetireOriginalDraw(std::uint64_t epoch) noexcept {
         if(!epoch || epoch<epoch_)return;
-        epoch_=epoch; size_=0u; cursor_=0u;
+        epoch_=epoch; ResetSamples();
     }
     void Capture(std::uint64_t epoch,std::uint32_t caller_rva,
                  const float source_xyz[3],
@@ -145,10 +146,12 @@ public:
         // being reinterpreted as current CPU-world points.
         if(epoch_!=epoch){
             epoch_=epoch;
-            size_=0u;
-            cursor_=0u;
+            ResetSamples();
         }
-        Entry& entry=entries_[cursor_];
+        // Losing an earlier source sample would hide an ambiguity. Poison
+        // the original Draw on capacity overflow instead of overwriting it.
+        if(size_==kCapacity){overflow_=true;return;}
+        Entry& entry=entries_[size_];
         for(std::size_t i=0;i<3;++i)entry.source[i]=source_xyz[i];
         entry.x=projected_xyz[0];
         entry.y=projected_xyz[1];
@@ -156,14 +159,16 @@ public:
         entry.matrix_identity=matrix_identity;
         entry.matrix_fingerprint=matrix_fingerprint;
         entry.geometry_command=geometry_command;
-        cursor_=(cursor_+1u)%kCapacity;
-        if(size_<kCapacity)++size_;
+        entry.cell_x=Cell(entry.x);entry.cell_y=Cell(entry.y);
+        auto& bucket=buckets_[Hash(entry.cell_x,entry.cell_y)];
+        entry.next=bucket.generation==generation_?bucket.head:kCapacity;
+        bucket={generation_,size_++};
     }
     ProjectedSourceJoin Match(std::uint64_t epoch,
                               const ProjectedDrawVertex* vertices,
                               std::size_t count) const noexcept {
         ProjectedSourceJoin result{};
-        if(!epoch || epoch!=epoch_ || !vertices || count!=3u)return result;
+        if(!epoch || epoch!=epoch_ || !vertices || count!=3u||overflow_)return result;
         std::array<std::size_t,3> chosen{
             kCapacity,kCapacity,kCapacity};
         std::uint32_t common_caller=0u;
@@ -172,18 +177,25 @@ public:
         std::uint32_t common_geometry=0u;
         for(std::size_t v=0;v<count;++v){
             const auto& pos=vertices[v];
-            if(!std::isfinite(pos.x)||!std::isfinite(pos.y))return {};
+            if(!std::isfinite(pos.x)||!std::isfinite(pos.y)||
+               std::abs(pos.x)>10000000.f||std::abs(pos.y)>10000000.f)return {};
             std::size_t match_index=kCapacity;
             unsigned hits=0u;
-            // The ring is bounded, contains no pointers, and is only ever
-            // accessed from the current original game render thread.
-            for(std::size_t i=0;i<size_;++i){
-                const auto& sample=entries_[i];
-                if(std::abs(sample.x-pos.x)<=kMaxDeltaPixels &&
-                   std::abs(sample.y-pos.y)<=kMaxDeltaPixels){
-                    ++hits;
-                    match_index=i;
-                    if(hits>1u)break;
+            // Exact same 0.25-pixel test, but only inspect the 3x3 adjacent
+            // quantized cells. Hash collisions never change membership.
+            const auto cx=Cell(pos.x),cy=Cell(pos.y);
+            for(int dy=-1;dy<=1&&hits<2u;++dy)for(int dx=-1;dx<=1&&hits<2u;++dx){
+                const auto x=cx+dx,y=cy+dy;
+                const auto& bucket=buckets_[Hash(x,y)];
+                if(bucket.generation!=generation_)continue;
+                for(auto i=bucket.head;i<kCapacity;i=entries_[i].next){
+                    const auto& sample=entries_[i];
+                    if(sample.cell_x==x&&sample.cell_y==y&&
+                       std::abs(sample.x-pos.x)<=kMaxDeltaPixels&&
+                       std::abs(sample.y-pos.y)<=kMaxDeltaPixels){
+                        ++hits;match_index=i;
+                        if(hits>1u)break;
+                    }
                 }
             }
             if(hits>1u){++result.ambiguous;continue;}
@@ -225,12 +237,12 @@ public:
             result.mixed_geometry_command?0u:common_geometry;
         return result;
     }
-    // One bounded authentic Draw up to 64 triangles, not a sequence of
-    // fabricated replays. The CPU source ring can hold all 192 points.
+    // One bounded authentic Draw up to 128 triangles, not a sequence of
+    // fabricated replays. The CPU source store can hold all 384 points.
     static constexpr std::size_t kMaxJoinTriangles=
         kMaxOriginalProjectionSamples/3u;
     // Passive diagnostics stay at eight triangles; only a separately
-    // authenticated world-source adapter may join all 64.
+    // authenticated world-source adapter may join all 128.
     static constexpr std::size_t kMaxDiagnosticJoinTriangles=8u;
     static_assert(kMaxOriginalProjectionSamples<=kCapacity);
     ProjectedTriangleBatchJoin MatchTriangleList(
@@ -303,7 +315,7 @@ public:
                             ?original_vertex_ids[i+v]
                             :static_cast<std::uint32_t>(i+v);
                         // Bounded by kMaxOriginalProjectionSamples: the
-                        // batch never contains more than 192 vertices.
+                        // batch never contains more than 384 vertices.
                         observed_ids[observed_count]=source_vertex_ids[slot];
                         observed_slots[observed_count]=slot;
                         ++observed_count;
@@ -352,6 +364,15 @@ public:
         return batch;
     }
 private:
+    static std::int32_t Cell(float x)noexcept{return static_cast<std::int32_t>(std::floor(double(x)*4.0));}
+    static std::size_t Hash(std::int32_t x,std::int32_t y)noexcept{
+        return ((std::uint32_t(x)*0x9e3779b1u)^(std::uint32_t(y)*0x85ebca6bu))&(kBuckets-1u);
+    }
+    struct Bucket{std::uint32_t generation=0;std::size_t head=kCapacity;};
+    void ResetSamples()noexcept{
+        size_=0;overflow_=false;
+        if(++generation_==0u){for(auto& b:buckets_)b={};generation_=1u;}
+    }
     struct Entry {
         std::array<float,3> source{};
         float x=0.f,y=0.f;
@@ -359,10 +380,15 @@ private:
         std::uint32_t matrix_identity=0u;
         std::uint32_t matrix_fingerprint=0u;
         std::uint32_t geometry_command=0u;
+        std::int32_t cell_x=0,cell_y=0;
+        std::size_t next=kCapacity;
     };
     std::array<Entry,kCapacity> entries_{};
+    std::array<Bucket,kBuckets> buckets_{};
     std::uint64_t epoch_=0u;
-    std::size_t size_=0u,cursor_=0u;
+    std::size_t size_=0u;
+    std::uint32_t generation_=1u;
+    bool overflow_=false;
 };
 // ProjectVertexToScreen and IDirect3DDevice9::Draw callbacks on the
 // same thread share one bounded witness; unrelated threads cannot join.

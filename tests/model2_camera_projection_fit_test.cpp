@@ -48,19 +48,19 @@ int main(){
     for(auto& p:source){p.source_xyz[0]=0.f;p.source_xyz[1]=0.f;}
     CHECK(!FitSourcePerspective(source.data(),6,0,0,640,480).plausible);
     // Large real original Draws must reject one unrelated HUD/preview
-    // projector point even when the 192-point average RMS is small.
+    // projector point even when the 384-point average RMS is small.
     std::array<SourceProjectionSample,kMaxOriginalProjectionSamples> large{};
     for(std::size_t i=0;i<large.size();++i){
         const float z=5.f+float(i%7u);
-        const float px=20.f+float(i)*3.f;
-        const float py=30.f+float(i%48u)*4.f;
+        const float px=20.f+float(i%128u)*4.f;
+        const float py=30.f+float(i/128u)*80.f+float(i%7u)*4.f;
         large[i].source_xyz={(px-320.f)*z/400.f,
                              (240.f-py)*z/380.f,z};
         large[i].screen_xy={px,py};
     }
     const auto complete_large=FitSourcePerspective(
         large.data(),large.size(),0u,0u,640u,480u);
-    CHECK(complete_large.plausible && complete_large.accepted_samples==192u);
+    CHECK(complete_large.plausible && complete_large.accepted_samples==384u);
     large.back().screen_xy[0]+=10.f;
     CHECK(!FitSourcePerspective(
         large.data(),large.size(),0u,0u,640u,480u).plausible);

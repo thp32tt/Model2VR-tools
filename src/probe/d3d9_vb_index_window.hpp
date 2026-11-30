@@ -4,6 +4,7 @@
 #include <d3d9.h>
 #include "projected_up_world_source.hpp"
 #include "d3d9_primitive_topology.hpp"
+#include "model2_camera_projection_fit.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -136,13 +137,13 @@ inline bool RemapSequentialTopology(
 // This is only a bounded read-only source extraction, NOT world admission.
 // Passive original hardware Draw sampling is intentionally capped at 8
 // triangles. A separately proof-owned original game world transaction is
-// allowed the bounded 64-triangle/192-corner *same-Draw* stereo source.
+// allowed the bounded 128-triangle/384-corner *same-Draw* stereo source.
 enum class ProjectedExpansionUse : std::uint8_t {
     PassiveDiagnostic=0u,
     AuthenticatedWorld=1u
 };
 inline constexpr std::size_t kMaxPassiveProjectedCorners=24u;
-inline constexpr std::size_t kMaxAuthenticatedProjectedCorners=192u;
+inline constexpr std::size_t kMaxAuthenticatedProjectedCorners=kMaxOriginalProjectionSamples;
 inline bool ExpandProjectedVBWindow(
     const std::uint8_t* bytes,std::size_t available,
     std::uint32_t fvf,std::uint32_t stride,

@@ -447,7 +447,7 @@ public:
                                 scratch_[0],expanded);
                             clip_bytes=scratch_[0].size();source_count=clip_bytes/32u;
                         }else if(family==4u){
-                            std::array<std::uint8_t,768> index_copy{};
+                            std::array<std::uint8_t,m2vr::drawprobe::kMaxOriginalProjectionSamples*4u> index_copy{};
                             const auto index_bytes=std::size_t(elements_count)*
                                 (index_format==D3DFMT_INDEX16?2u:4u);
                             valid=indices && index_bytes<=index_copy.size() &&

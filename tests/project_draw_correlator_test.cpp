@@ -425,12 +425,12 @@ int main(){
     // Previously 9+ original triangles were rejected even for complete
     // same-thread source projector data. A single larger actual D3D9 Draw
     // must remain one atomic two-eye/material/camera source transaction.
-    CHECK(ProjectDrawCorrelator::kMaxJoinTriangles==64u);
+    CHECK(ProjectDrawCorrelator::kMaxJoinTriangles==128u);
     ProjectDrawCorrelator larger{};
     std::array<ProjectedDrawVertex,kMaxOriginalProjectionSamples> screen64{};
     for(std::size_t i=0;i<screen64.size();++i){
-        const float x=20.f+float(i)*3.f;
-        const float y=30.f+float(i%48u)*4.f;
+        const float x=20.f+float(i%128u)*4.f;
+        const float y=30.f+float(i/128u)*80.f+float(i%7u)*4.f;
         screen64[i]={x,y};
         const float z=5.f+float(i%7u);
         Capture(larger,123u,0xA551u,x,y,
@@ -439,13 +439,13 @@ int main(){
     }
     const auto joined64=larger.MatchTriangleList(
         123u,screen64.data(),screen64.size());
-    CHECK(joined64.inspected==64u && joined64.complete==64u);
+    CHECK(joined64.inspected==128u && joined64.complete==128u);
     CHECK(joined64.StableOriginalProjectionProvenance());
     CHECK(joined64.camera_sample_count==kMaxOriginalProjectionSamples);
     const auto fitted64=FitSourcePerspective(
         joined64.camera_samples.data(),joined64.camera_sample_count,
         0u,0u,640u,480u);
-    CHECK(fitted64.plausible && fitted64.accepted_samples==192u);
+    CHECK(fitted64.plausible && fitted64.accepted_samples==384u);
     CHECK(fitted64.rms_pixels<0.01f);
     CHECK(larger.MatchTriangleList(123u,screen64.data(),
           kMaxOriginalProjectionSamples+3u).inspected==0u);
@@ -469,6 +469,25 @@ int main(){
     larger.RetireOriginalDraw(123u);
     CHECK(!larger.MatchTriangleList(123u,screen64.data(),6u)
         .StableOriginalProjectionProvenance());
+    // Adjacent hash cells must retain the exact original pixel tolerance,
+    // including negative projected coordinates and ambiguity across cells.
+    larger.RetireOriginalDraw(123u);
+    const ProjectedDrawVertex edge[3]{{-.125f,.125f},{10.f,10.f},{20.f,20.f}};
+    Capture(larger,123u,0xA551u,.125f,.125f,1.f,2.f,5.f);
+    Capture(larger,123u,0xA551u,10.f,10.f,2.f,3.f,5.f);
+    Capture(larger,123u,0xA551u,20.f,20.f,3.f,4.f,5.f);
+    CHECK(larger.Match(123u,edge,3u).Complete());
+    Capture(larger,123u,0xA551u,-.25f,.125f,7.f,8.f,5.f);
+    CHECK(larger.Match(123u,edge,3u).ambiguous==1u);
+    // Overflow cannot discard the earlier ambiguous capture and grant a
+    // false match from the remaining tail. New original Draw resets it.
+    for(std::size_t i=0;i<ProjectDrawCorrelator::kCapacity;++i)
+        Capture(larger,123u,0xA551u,100.f+float(i),100.f,1.f,2.f,5.f);
+    CHECK(!larger.Match(123u,edge,3u).Complete());
+    larger.RetireOriginalDraw(123u);
+    for(unsigned i=0;i<3u;++i)
+        Capture(larger,123u,0xA551u,edge[i].x,edge[i].y,1.f+float(i),2.f,5.f);
+    CHECK(larger.Match(123u,edge,3u).Complete());
     // Four hooked physical Draw methods use this RAII boundary.
     for(unsigned i=0;i<3u;++i)
         Capture(ThreadProjectDrawCorrelator(),CurrentProjectDrawEpoch(),

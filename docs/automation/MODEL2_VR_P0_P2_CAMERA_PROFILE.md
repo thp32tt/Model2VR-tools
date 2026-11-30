@@ -76,3 +76,7 @@ Explicit local MODEL2VR_CAMERA_V3 supports reviewed pass 7 (Composite). All four
 ## Bounded original shader conditional execution
 
 VS2/VS3 structured IF boolean and IFC scalar comparison, ELSE/ENDIF and DEFB are now parsed, with bounded nesting and validated forward branch destinations. The numeric source evaluator follows actual per-vertex condition values and original device boolean constants, while the GPU variant preserves the original control flow. Unsupported loops, calls, predicates, relative addressing and other unknown operations still reject rather than guess. No actual Daytona shader inventory or measured runtime parity is claimed.
+
+## Larger original projection batches
+
+The actual calibrated correspondence path now admits up to 128 original triangles / 384 corners and preserves 512 source projector calls per original Draw. A generation-stamped spatial hash narrows the existing pixel-tolerance search to adjacent cells, keeps every original CPU identity and refuses overflow instead of overwriting old evidence. Native UP index-copy bounds, VB expansion and optical fit use the same capacity; passive diagnostic sampling remains eight triangles. No FPS improvement is claimed without a real game measurement.
