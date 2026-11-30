@@ -1,0 +1,41 @@
+#include "../src/probe/daytona_shader_epilogue.hpp"
+using namespace m2vr::daytona;
+int main(){
+    // Original shader computes position and another position-dependent
+    // varying; all original operations except the position destination stay.
+    const std::uint32_t shader[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x03000005u,0x800f0000u,0x90e40000u,0xa0e40000u,
+        0x03000002u,0xc00f0000u,0x80e40000u,0xa0e40001u,
+        0x02000001u,0xe00f0000u,0x80e40000u,0x0000ffffu};
+    ShaderEpilogue p{};
+    if(!BuildShaderEpilogue(shader,std::size(shader),256,p)||p.patched.size()!=std::size(shader)+16||
+       p.spare_temp==0||p.spare_constant<2||p.patched[9]==shader[9]||
+       p.patched[13]!=shader[13])return 1;
+    ShaderConstants c{};c[0]={2,3,4,5};c[1]={1,2,3,4};
+    ShaderAffineVec affine{};ShaderVec v{};
+    if(!ShaderOutputAffine(p,c,affine)||!EvaluateShaderAffine(affine,{1,2,3,4},v)||
+       v!=ShaderVec{3,8,15,24})return 2;
+    const std::uint32_t matrix[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x03000014u,0xc00f0000u,0x90e40000u,0xa0e40000u,0x0000ffffu};
+    if(!BuildShaderEpilogue(matrix,std::size(matrix),16,p)||p.spare_constant<4)return 3;
+    c[0]={1,0,0,0};c[1]={0,1,0,0};c[2]={0,0,1,0};c[3]={0,0,0,1};
+    if(!ShaderOutputAffine(p,c,affine)||!EvaluateShaderAffine(affine,{1,2,3,4},v)||
+       v!=ShaderVec{1,2,3,4})return 4;
+    auto bad=std::to_array(matrix);bad[7]|=0x2000u;
+    if(BuildShaderEpilogue(bad.data(),bad.size(),16,p)||
+       BuildShaderEpilogue(matrix,std::size(matrix),7,p))return 5;
+    const std::uint32_t nonlinear[]{0xfffe0200u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x03000005u,0xc00f0000u,0x90e40000u,0x90e40000u,0x0000ffffu};
+    if(!BuildShaderEpilogue(nonlinear,std::size(nonlinear),16,p)||ShaderOutputAffine(p,c,affine))return 6;
+    const std::uint32_t vs3[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0002u,
+        0x02000001u,0xe00f0002u,0x90e40000u,0x0000ffffu};
+    if(!BuildShaderEpilogue(vs3,std::size(vs3),256,p)||p.position!=2||
+       !ShaderOutputAffine(p,c,affine)||!EvaluateShaderAffine(affine,{1,2,3,4},v)||
+       v!=ShaderVec{1,2,3,4})return 7;
+    return 0;
+}

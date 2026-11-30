@@ -325,6 +325,7 @@ public:
         // source callsite and complete original shader-up declaration.
         bool scene=false;
         bool calibrated_world=false,change_camera=false,clip_scene=false;
+        m2vr::daytona::ShaderEyeReplay shader_replay;
         D3DMATRIX saved_view{},saved_projection{};
         std::array<D3DMATRIX,2> eye_view{},eye_projection{};
         if(profile_requested_){
@@ -375,8 +376,12 @@ public:
                         m2vr::drawprobe::ExactDaytonaUPDeclaration(elements.data(),n,stride);
                     // Shader digest computation can allocate; release COM
                     // references even if the host allocator fails.
-                    try{valid=valid&&ShaderDigestMatches(vs,rule->vertex_shader_sha256);}
-                    catch(...){valid=false;}
+                    try{
+                        if(valid&&!ShaderDigestMatches(vs,rule->vertex_shader_sha256)){
+                            auto* variant=calibrated_shaders_.Acquire(d,vs,rule->vertex_shader_sha256,max_vs_constants_);
+                            valid=shader_replay.Prepare(d,variant);
+                        }
+                    }catch(...){valid=false;}
                 }
                 Drop(vs);Drop(decl);
                 if(valid){
@@ -402,7 +407,9 @@ public:
                             m2vr::drawprobe::PerspectiveCandidate fit{};
                             valid=ReprojectOriginalClipUP(calibrated_profile_,*rule,
                                 calibrated_pose_,original_vp,count,scratch_[0].data(),
-                                scratch_[1].data(),clip_bytes,fit,expanded.data(),source_count);
+                                scratch_[1].data(),clip_bytes,fit,expanded.data(),source_count,
+                                shader_replay.variant?&shader_replay.affine:nullptr,
+                                shader_replay.variant?&shader_replay.transform:nullptr);
                             if(valid&&calibrated_world){
                                 const auto result=calibrated_clip_epoch_.Admit(
                                     calibrated_pose_.sequence,rule->projector,
@@ -539,6 +546,7 @@ public:
                 FAILED(d->SetTransform(D3DTS_PROJECTION,&eye_projection[eye])))){
                 both=false;break;
             }
+            if(!shader_replay.Apply(d,eye)){both=false;break;}
             const void* vertices=(scene||clip_scene)?scratch_[eye].data():source;
             if(FAILED(replay(eye,vertices)))
                 both=false;
@@ -550,13 +558,14 @@ public:
         const HRESULT depth_restore=profile_requested_?S_OK:d->SetDepthStencilSurface(original_depth);
         const HRESULT viewport_restore=profile_requested_?S_OK:d->SetViewport(&original_vp);
         const bool strict_restored=!profile_requested_||strict_bindings.Restore();
+        const bool shader_restored=shader_replay.Restore(d);
         const HRESULT view_restore=change_camera?
             d->SetTransform(D3DTS_VIEW,&saved_view):S_OK;
         const HRESULT projection_restore=change_camera?
             d->SetTransform(D3DTS_PROJECTION,&saved_projection):S_OK;
         const bool restored=SUCCEEDED(detach)&&SUCCEEDED(target_restore)&&
             SUCCEEDED(depth_restore)&&SUCCEEDED(viewport_restore)&&
-            SUCCEEDED(view_restore)&&SUCCEEDED(projection_restore)&&strict_restored;
+            SUCCEEDED(view_restore)&&SUCCEEDED(projection_restore)&&strict_restored&&shader_restored;
         Drop(original_depth);Drop(target);
         if(!restored&&profile_requested_)restore_failed_=true;
         if(!both || !restored){Reset();return;}
@@ -1314,6 +1323,7 @@ private:
         }
         mrt_slots_=caps.NumSimultaneousRTs;
         vertex_textures_=caps.VertexShaderVersion>=D3DVS_VERSION(3,0);
+        max_vs_constants_=caps.MaxVertexShaderConst;
         // If bootstrap began on auxiliary, postpone main DS ownership.
         // Both provisional eye depths are shared with that auxiliary.
         if(source_is_main){main_depth_=depth;main_depth_->AddRef();}
@@ -1541,6 +1551,7 @@ private:
         last_mono_failure_stage_=last_mono_failure_hr_=0u;
         mono_scale_=m2vr::daytona::ReadbackScalePlan{};
         mono_evidence_={};
+        calibrated_shaders_.Reset();
         calibrated_targets_.Reset();
         for(auto& eye:aux_eyes_)eye.Clear();
         Drop(aux_original_);Drop(aux_original_depth_);
@@ -1569,6 +1580,8 @@ private:
     unsigned surface_pending_method_=0;
     DWORD surface_pending_owner_=0;
     m2vr::daytona::CalibratedTargetPool calibrated_targets_{};
+    m2vr::daytona::ShaderVariantCache calibrated_shaders_{};
+    unsigned max_vs_constants_=0;
     m2vr::daytona::CameraProfile calibrated_profile_{};
     unsigned calibrated_world_kind_=0u;
     bool calibrated_fixed_view_ready_=false;

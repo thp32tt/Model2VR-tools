@@ -1,0 +1,249 @@
+#pragma once
+// Original GPU instructions are preserved, with an appended clip transform.
+// CPU affine provenance is evaluated from actual float constants; unknown
+// POSITION dependencies reject the draw rather than guessing shader output.
+#include <array>
+#include <vector>
+#include <cstdint>
+#include <cstddef>
+#include <cmath>
+#include <bit>
+#include <algorithm>
+#include <utility>
+namespace m2vr::daytona {
+using ShaderVec=std::array<float,4>;
+using ShaderConstants=std::array<ShaderVec,256>;
+inline unsigned ShType(std::uint32_t t)noexcept{return ((t>>28)&7u)|((t>>8)&24u);}
+inline unsigned ShReg(std::uint32_t t)noexcept{return t&2047u;}
+inline constexpr std::uint32_t ShRegMask=0x70001fffu;
+inline bool ShDst(std::uint32_t t)noexcept{
+    return (t&0x80000000u)&&(t&0x000f0000u)&&
+        !(t&~(0x80000000u|ShRegMask|0x001f0000u));
+}
+inline bool ShSrc(std::uint32_t t)noexcept{
+    const auto m=(t>>24)&15u;
+    return (t&0x80000000u)&&!(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&
+        (m==0u||m==1u||m==11u||m==12u);
+}
+inline unsigned ShArity(unsigned o)noexcept{
+    switch(o){
+    case 1:case 6:case 7:case 14:case 15:case 16:case 19:case 35:case 36:return 1;
+    case 2:case 3:case 5:case 8:case 9:case 10:case 11:case 12:case 13:
+    case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:return 2;
+    case 4:case 18:return 3;
+    default:return 0;
+    }
+}
+inline unsigned ShRows(unsigned o)noexcept{
+    switch(o){case 20:case 22:return 4;case 21:case 23:return 3;case 24:return 2;default:return 0;}
+}
+struct ShaderAffine {
+    std::array<float,5> coeff{};bool valid=false;
+    static ShaderAffine Constant(float x)noexcept{
+        ShaderAffine a{};a.valid=std::isfinite(x);a.coeff[4]=x;return a;
+    }
+    static ShaderAffine Input(unsigned i)noexcept{
+        ShaderAffine a{};a.valid=true;a.coeff[i]=1.f;return a;
+    }
+    bool Uniform()const noexcept{
+        return valid&&coeff[0]==0&&coeff[1]==0&&coeff[2]==0&&coeff[3]==0;
+    }
+};
+inline ShaderAffine ShScale(ShaderAffine a,float b)noexcept{
+    if(!a.valid||!std::isfinite(b))return {};
+    for(auto& x:a.coeff){x*=b;if(!std::isfinite(x))return {};}
+    return a;
+}
+inline ShaderAffine ShAdd(ShaderAffine a,const ShaderAffine& b)noexcept{
+    if(!a.valid||!b.valid)return {};
+    for(unsigned i=0;i<5;++i){a.coeff[i]+=b.coeff[i];if(!std::isfinite(a.coeff[i]))return {};}
+    return a;
+}
+inline ShaderAffine ShMul(const ShaderAffine& a,const ShaderAffine& b)noexcept{
+    if(a.Uniform())return ShScale(b,a.coeff[4]);
+    if(b.Uniform())return ShScale(a,b.coeff[4]);
+    return {};
+}
+using ShaderAffineVec=std::array<ShaderAffine,4>;
+struct ShaderEpilogue {
+    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{};unsigned arity=0;};
+    bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
+    std::array<bool,256> defined{},used{};
+    std::array<bool,16> inputs{};
+    ShaderConstants immediate{};
+    std::vector<Op> ops;
+    std::vector<std::uint32_t> patched;
+    bool Pos(std::uint32_t t)const noexcept{
+        return vs3?(ShType(t)==6u&&ShReg(t)==position):(ShType(t)==4u&&ShReg(t)==0);
+    }
+};
+inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
+    unsigned max_constants,ShaderEpilogue& out){
+    if(!code||n<6||n>16384||(code[0]!=0xfffe0200u&&code[0]!=0xfffe0300u))return false;
+    ShaderEpilogue p{};p.vs3=code[0]==0xfffe0300u;p.position=p.vs3?2048u:0u;
+    p.constant_count=(std::min)(max_constants,256u);
+    if(p.constant_count<4)return false;
+    const unsigned temp_count=p.vs3?32u:12u;
+    std::array<bool,32> temps{};std::array<bool,12> outputs{};
+    std::vector<std::size_t> rewrite;
+    bool executed=false,ended=false;unsigned position_mask=0;
+    const auto valid_reg=[&](std::uint32_t t,bool dst){
+        const auto type=ShType(t),reg=ShReg(t);
+        if(type==0&&reg<temp_count){temps[reg]=true;return true;}
+        if(type==1&&!dst&&reg<p.inputs.size()&&p.inputs[reg])return true;
+        if(type==2&&!dst&&reg<p.constant_count){p.used[reg]=true;return true;}
+        if(p.vs3&&type==6&&reg<outputs.size()&&outputs[reg])return true;
+        return !p.vs3&&((type==4&&reg<3)||(type==5&&reg<2)||(type==6&&reg<8));
+    };
+    for(std::size_t i=1;i<n;){
+        const auto instr=code[i++];
+        if(instr==0xffffu){ended=i==n;break;}
+        if((instr&0xffffu)==0xfffeu){
+            const auto size=(instr>>16)&0x7fffu;
+            if((instr&0x80000000u)||size>n-i)return false;
+            i+=size;continue;
+        }
+        const auto op=instr&0xffffu,len=(instr>>24)&15u;
+        if((instr&0xf0ff0000u)||len>n-i)return false;
+        if(!op&&!len)continue;
+        if(op==31){
+            if(executed||len!=2)return false;
+            const auto semantic=code[i++],dst=code[i++];
+            if(!(semantic&0x80000000u)||(semantic&~0x800f001fu)||!ShDst(dst))return false;
+            const auto reg=ShReg(dst);const bool pos=(semantic&0x000f001fu)==0;
+            if(ShType(dst)==1&&reg<p.inputs.size()){
+                if(p.inputs[reg])return false;p.inputs[reg]=true;
+                if(pos){if(p.position_input!=16)return false;p.position_input=reg;}
+            }else if(p.vs3&&ShType(dst)==6&&reg<outputs.size()){
+                if(outputs[reg])return false;outputs[reg]=true;
+                if(pos){if(p.position!=2048)return false;p.position=reg;}
+            }else return false;
+            continue;
+        }
+        if(op==81){
+            if(executed||len!=5)return false;
+            const auto dst=code[i++],reg=ShReg(dst);
+            if(!ShDst(dst)||ShType(dst)!=2||reg>=p.constant_count||p.defined[reg])return false;
+            p.defined[reg]=p.used[reg]=true;
+            for(auto& v:p.immediate[reg])v=std::bit_cast<float>(code[i++]);
+            continue;
+        }
+        const auto arity=ShArity(op);
+        if(!arity||len!=arity+1||p.position_input==16||p.position==2048)return false;
+        executed=true;ShaderEpilogue::Op item{};item.opcode=op;item.arity=arity;
+        const auto offset=i;item.dst=code[i++];
+        if(!ShDst(item.dst)||!valid_reg(item.dst,true))return false;
+        if(p.Pos(item.dst)){position_mask|=(item.dst>>16)&15u;rewrite.push_back(offset);}
+        for(unsigned j=0;j<arity;++j){
+            const auto at=i;const auto t=code[i++];
+            if(!ShSrc(t)||!valid_reg(t,false))return false;
+            if(p.Pos(t))rewrite.push_back(at);
+            item.src[j]=t;
+        }
+        if(const auto rows=ShRows(op)){
+            const auto t=item.src[1],reg=ShReg(t);
+            if(ShType(t)!=2||reg+rows>p.constant_count||(t&0x0fff0000u)!=0x00e40000u)return false;
+            for(unsigned j=0;j<rows;++j)p.used[reg+j]=true;
+        }
+        p.ops.push_back(item);
+    }
+    if(!ended||position_mask!=15||p.ops.empty())return false;
+    bool found=false;
+    for(unsigned i=temp_count;i>0;--i)if(!temps[i-1]){p.spare_temp=i-1;found=true;break;}
+    if(!found)return false;
+    found=false;
+    for(unsigned i=p.constant_count;i>=4;--i){
+        const auto j=i-4;
+        if(!p.used[j]&&!p.used[j+1]&&!p.used[j+2]&&!p.used[j+3]){
+            p.spare_constant=j;found=true;break;
+        }
+    }
+    if(!found)return false;
+    p.patched.assign(code,code+n-1);
+    for(auto i:rewrite)p.patched[i]=(p.patched[i]&~ShRegMask)|p.spare_temp;
+    for(unsigned j=0;j<4;++j){
+        p.patched.push_back(0x03000009u); // DP4
+        p.patched.push_back((p.vs3?0xe0000000u:0xc0000000u)|p.position|(1u<<(16+j)));
+        p.patched.push_back(0x80e40000u|p.spare_temp);
+        p.patched.push_back(0xa0e40000u|(p.spare_constant+j));
+    }
+    p.patched.push_back(0xffffu);out=std::move(p);return true;
+}
+// Execute symbolic affine POSITION flow using current original shader
+// constants. Other outputs may depend on arbitrary original arithmetic;
+// the GPU variant preserves them, even if the CPU cannot model them.
+inline bool ShaderOutputAffine(const ShaderEpilogue& p,const ShaderConstants& constants,
+    ShaderAffineVec& out)noexcept{
+    std::array<ShaderAffineVec,32> temp{};std::array<ShaderAffineVec,16> output{};
+    const auto slot=[&](unsigned type,unsigned reg){
+        if(p.vs3)return type==6&&reg<12?reg:16u;
+        if(type==4&&reg<3)return reg;
+        if(type==5&&reg<2)return reg+3;
+        if(type==6&&reg<8)return reg+5;
+        return 16u;
+    };
+    const auto read=[&](std::uint32_t t){
+        ShaderAffineVec raw{},v{};const auto type=ShType(t),reg=ShReg(t),mod=(t>>24)&15u;
+        if(type==0&&reg<temp.size())raw=temp[reg];
+        else if(type==1&&reg==p.position_input)for(unsigned i=0;i<4;++i)raw[i]=ShaderAffine::Input(i);
+        else if(type==2&&reg<p.constant_count)
+            for(unsigned i=0;i<4;++i)raw[i]=ShaderAffine::Constant((p.defined[reg]?p.immediate[reg]:constants[reg])[i]);
+        else if(auto index=slot(type,reg);index<output.size())raw=output[index];
+        for(unsigned i=0;i<4;++i){
+            v[i]=raw[(t>>(16+2*i))&3u];
+            if(mod==11||mod==12)v[i]=v[i].Uniform()?ShaderAffine::Constant(std::abs(v[i].coeff[4])):ShaderAffine{};
+            if(mod==1||mod==12)v[i]=ShScale(v[i],-1);
+        }
+        return v;
+    };
+    const auto dot=[](const ShaderAffineVec& a,const ShaderAffineVec& b,unsigned n){
+        auto sum=ShaderAffine::Constant(0);
+        for(unsigned j=0;j<n;++j)sum=ShAdd(sum,ShMul(a[j],b[j]));return sum;
+    };
+    for(const auto& op:p.ops){
+        std::array<ShaderAffineVec,3> s{};for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j]);
+        ShaderAffineVec v{};
+        if(auto rows=ShRows(op.opcode)){
+            for(unsigned j=0;j<rows;++j)v[j]=dot(s[0],read(op.src[1]+j),op.opcode<=21?4u:3u);
+        }else if(op.opcode==8||op.opcode==9)v.fill(dot(s[0],s[1],op.opcode==8?3u:4u));
+        else for(unsigned j=0;j<4;++j){
+            const auto& a=s[0][j];const auto& b=s[1][j];const auto& c=s[2][j];
+            switch(op.opcode){
+            case 1:v[j]=a;break;
+            case 2:v[j]=ShAdd(a,b);break;
+            case 3:v[j]=ShAdd(a,ShScale(b,-1));break;
+            case 4:v[j]=ShAdd(ShMul(a,b),c);break;
+            case 5:v[j]=ShMul(a,b);break;
+            case 6:if(s[0][0].Uniform()&&s[0][0].coeff[4]!=0)
+                v[j]=ShaderAffine::Constant(1.f/s[0][0].coeff[4]);break;
+            case 10:case 11:if(a.Uniform()&&b.Uniform())v[j]=ShaderAffine::Constant(
+                op.opcode==10?(std::min)(a.coeff[4],b.coeff[4]):(std::max)(a.coeff[4],b.coeff[4]));break;
+            case 18:v[j]=ShAdd(ShMul(a,b),ShMul(ShAdd(ShaderAffine::Constant(1),ShScale(a,-1)),c));break;
+            case 35:if(a.Uniform())v[j]=ShaderAffine::Constant(std::abs(a.coeff[4]));break;
+            default:break; // unknown position dependency cannot pass
+            }
+        }
+        ShaderAffineVec* dest=nullptr;
+        if(ShType(op.dst)==0&&ShReg(op.dst)<temp.size())dest=&temp[ShReg(op.dst)];
+        else if(auto index=slot(ShType(op.dst),ShReg(op.dst));index<output.size())dest=&output[index];
+        if(!dest)return false;
+        for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
+            if(op.dst&0x00100000u)v[j]=v[j].Uniform()?ShaderAffine::Constant(std::clamp(v[j].coeff[4],0.f,1.f)):ShaderAffine{};
+            (*dest)[j]=v[j];
+        }
+    }
+    auto v=output[p.vs3?p.position:0u];
+    for(const auto& a:v)if(!a.valid)return false;
+    out=v;return true;
+}
+inline bool EvaluateShaderAffine(const ShaderAffineVec& map,const ShaderVec& input,ShaderVec& out)noexcept{
+    ShaderVec v{};
+    for(unsigned i=0;i<4;++i){
+        if(!map[i].valid)return false;
+        v[i]=map[i].coeff[4];
+        for(unsigned j=0;j<4;++j)v[i]+=map[i].coeff[j]*input[j];
+        if(!std::isfinite(v[i]))return false;
+    }
+    out=v;return true;
+}
+}

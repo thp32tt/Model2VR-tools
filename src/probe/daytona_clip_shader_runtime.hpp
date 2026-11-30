@@ -1,5 +1,6 @@
 #pragma once
 #include "daytona_calibrated_camera.hpp"
+#include "daytona_shader_epilogue_runtime.hpp"
 #include "daytona_clip_shader_profile.hpp"
 #include "daytona_up_decl_witness.hpp"
 #include "project_draw_correlator.hpp"
@@ -52,11 +53,12 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     const pose::Frame& pose,const D3DVIEWPORT9& vp,unsigned triangles,
     std::uint8_t* left,std::uint8_t* right,std::size_t bytes,
     drawprobe::PerspectiveCandidate& fit_out,
-    const std::uint32_t* source_ids=nullptr,std::size_t source_count=0u) noexcept {
+    const std::uint32_t* source_ids=nullptr,std::size_t source_count=0u,
+    const ShaderAffineVec* affine=nullptr,std::array<CameraMatrix,2>* adjustment=nullptr) noexcept {
     using namespace m2vr::drawprobe;
     if(!left||!right||left==right||triangles<2u||
        triangles>ProjectDrawCorrelator::kMaxJoinTriangles||
-       !ClipPass(rule.pass))return false;
+       !ClipPass(rule.pass)||(bool(affine)!=bool(adjustment)))return false;
     const auto corners=std::size_t(triangles)*3u;
     if(!source_ids)source_count=corners;
     if(!source_count||source_count>2048u||bytes!=source_count*32u)return false;
@@ -65,7 +67,10 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     for(std::size_t i=0;i<corners;++i){
         const auto source_id=source_ids?source_ids[i]:i;
         if(source_id>=source_count)return false;
-        std::memcpy(original[i].data(),left+source_id*32u,16u);
+        ShaderVec input{};
+        std::memcpy(input.data(),left+source_id*32u,16u);
+        if(affine){if(!EvaluateShaderAffine(*affine,input,original[i]))return false;}
+        else original[i]=input;
         if(!CandidateClipToViewport(original[i].data(),vp.X,vp.Y,vp.Width,vp.Height,screen[i]))
             return false;
         if(original[i][2]<0.f||original[i][2]>original[i][3])return false;
@@ -104,6 +109,42 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
         for(std::size_t i=0;i<corners;++i)
             if(!ProjectCalibratedClip(camera,joined.camera_samples[i].source_xyz,
                 w_scale,staged[eye][i]))return false;
+    }
+    if(adjustment){
+        // Invert the measured original camera projection analytically.
+        // Original homogeneous output -> source camera -> eye camera.
+        const float sx=2.f*fit.scale_x/float(vp.Width);
+        const float sy=-2.f*fit.scale_y/float(vp.Height);
+        const float cx=2.f*(fit.center_x-float(vp.X))/float(vp.Width)-1.f;
+        const float cy=1.f-2.f*(fit.center_y-float(vp.Y))/float(vp.Height);
+        const float a=far_z/(far_z-near_z),b=-near_z*a;
+        const float sign=fit.depth_positive?1.f:-1.f;
+        if(std::abs(sx)<1.e-6f||std::abs(sy)<1.e-6f||std::abs(b)<1.e-6f)return false;
+        CameraMatrix inverse{};
+        inverse[0]=1.f/(w_scale*sx);inverse[5]=1.f/(w_scale*sy);
+        inverse[11]=1.f/(w_scale*b);
+        inverse[12]=-cx/(w_scale*sx);inverse[13]=-cy/(w_scale*sy);
+        inverse[14]=sign/w_scale;inverse[15]=-a/(w_scale*b);
+        std::array<CameraMatrix,2> next{};
+        for(unsigned eye=0;eye<2;++eye){
+            EyeMatrices camera{};
+            if(!BuildCalibratedEye(identity,profile,pose.eyes[eye],
+                rule.pass==CalibratedPass::ClipSky?CalibratedPass::Sky:CalibratedPass::World,camera))return false;
+            next[eye]=MultiplyCamera(MultiplyCamera(inverse,camera.view),camera.projection);
+            for(auto& x:next[eye])x*=w_scale;
+            if(!FiniteMatrix(next[eye]))return false;
+            // Check every original output against independent CPU-source
+            // eye projection. Reject nonstandard or ill-conditioned depth.
+            for(std::size_t i=0;i<corners;++i){
+                const float tolerance=.005f*(std::max)(1.f,std::abs(staged[eye][i][3]));
+                for(unsigned j=0;j<4;++j){
+                    float v=0;
+                    for(unsigned k=0;k<4;++k)v+=original[i][k]*next[eye][k*4+j];
+                    if(!std::isfinite(v)||std::abs(v-staged[eye][i][j])>tolerance)return false;
+                }
+            }
+        }
+        *adjustment=next;fit_out=fit;return true; // original UP bytes untouched
     }
     // Preserve original color/specular/UV and material. Only clip POSITION
     // changes, and BOTH eyes are committed after the entire batch succeeds.
