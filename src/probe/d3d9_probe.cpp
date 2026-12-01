@@ -1680,6 +1680,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     m2vr::daytona::ShaderConstants diagnostic_constants{};
     m2vr::daytona::ShaderBoolConstants diagnostic_booleans{};
     m2vr::daytona::ShaderIntConstants diagnostic_integers{};
+    m2vr::daytona::ShaderTextures diagnostic_textures{};
     if(vs&&capture_shader_digest){
         try{
             std::array<unsigned char,32> digest{};bool pass=false;
@@ -1696,6 +1697,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                         m2vr::daytona::ReadOriginalShaderConstants(dev,diagnostic_program,diagnostic_constants)&&
                         m2vr::daytona::ReadOriginalShaderBooleans(dev,diagnostic_program,diagnostic_booleans)&&
                         m2vr::daytona::ReadOriginalShaderIntegers(dev,diagnostic_program,diagnostic_integers);
+                    if(numeric_ready)m2vr::daytona::ReadOriginalVertexTextures(dev,diagnostic_program,diagnostic_textures);
                     affine_ready=numeric_ready&&m2vr::daytona::ShaderOutputAffine(
                         diagnostic_program,diagnostic_constants,diagnostic_affine);
                 }
@@ -1802,7 +1804,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                 if(!m2vr::daytona::EvaluateShaderAffine(diagnostic_affine,samples[corner].position,clip)){
                     valid=false;break;}
             }else if(numeric_ready&&!m2vr::daytona::EvaluateShaderVertex(
-                diagnostic_program,diagnostic_constants,bytes.data(),clip,&diagnostic_booleans,&diagnostic_integers)){valid=false;break;}
+                diagnostic_program,diagnostic_constants,bytes.data(),clip,&diagnostic_booleans,&diagnostic_integers,&diagnostic_textures)){valid=false;break;}
             clip_outputs[corner]=clip;
             if(!valid_view||!CandidateClipToViewport(clip.data(),vp.X,vp.Y,vp.Width,vp.Height,
                 batch_vertices[corner])){valid=false;break;}

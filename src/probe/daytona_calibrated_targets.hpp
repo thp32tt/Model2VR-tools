@@ -21,15 +21,45 @@ struct CalibratedColorTarget {
         ReleaseTarget(texture);ReleaseTarget(source);ready=false;world=false;desc={};touched=0;
     }
 };
+// A D3D9 depth surface may be larger than its color target. Track
+// only rectangles actually initialized in both eyes, never the bounding
+// box of two incomparable clears. At most eight nondominated extents.
+struct EyeDepthCoverage {
+    std::array<std::array<UINT,2>,8> extents{};
+    bool Covers(const D3DVIEWPORT9& v)const noexcept{
+        if(!v.Width||!v.Height)return false;
+        for(const auto& e:extents)
+            if(std::uint64_t(v.X)+v.Width<=e[0]&&
+               std::uint64_t(v.Y)+v.Height<=e[1])return true;
+        return false;
+    }
+    void Record(UINT w,UINT h)noexcept{
+        if(!w||!h)return;
+        if(Covers(D3DVIEWPORT9{0,0,w,h,0.f,1.f}))return;
+        for(auto& e:extents)if(e[0]<=w&&e[1]<=h)e={};
+        for(auto& e:extents)if(!e[0]){e={w,h};return;}
+    }
+};
+inline bool EyeDepthCompatible(const D3DSURFACE_DESC& color,
+                              const D3DSURFACE_DESC& depth)noexcept{
+    return depth.Width>=color.Width&&depth.Height>=color.Height&&
+        depth.MultiSampleType==color.MultiSampleType&&
+        depth.MultiSampleQuality==color.MultiSampleQuality;
+}
+inline bool EyeFullClearScissor(DWORD enabled,const RECT& r,
+                                UINT w,UINT h)noexcept{
+    return enabled==FALSE||(enabled==TRUE&&r.left<=0&&r.top<=0&&
+        std::int64_t(r.right)>=w&&std::int64_t(r.bottom)>=h);
+}
 struct CalibratedDepthTarget {
     IDirect3DSurface9* source=nullptr;
     std::array<IDirect3DSurface9*,2> eye{};
     D3DSURFACE_DESC desc{};
-    bool ready=false,stencil=false;
+    EyeDepthCoverage ready{},stencil{};
     std::uint64_t touched=0;
     void Reset()noexcept{
         for(auto& p:eye)ReleaseTarget(p);
-        ReleaseTarget(source);ready=false;stencil=false;desc={};touched=0;
+        ReleaseTarget(source);ready={};stencil={};desc={};touched=0;
     }
 };
 inline bool EyeTargetLayout(const D3DSURFACE_DESC& x)noexcept{
@@ -66,7 +96,7 @@ public:
     void NextFrame()noexcept{
         if(++frame_==0u){Reset();return;}
         for(auto& t:colors_){t.ready=false;t.world=false;}
-        for(auto& t:depths_){t.ready=false;t.stencil=false;}
+        for(auto& t:depths_){t.ready={};t.stencil={};}
     }
     CalibratedColorTarget* Color(IDirect3DDevice9* d,IDirect3DSurface9* source,
                                  bool create)noexcept{
@@ -181,7 +211,7 @@ public:
         if(FAILED(dh)&&dh!=D3DERR_NOTFOUND)return false;
         if(original_depth_){
             depth_=pool.Depth(d,original_depth_,create);
-            if(!depth_||!EyeTargetSameExtent(extent_,depth_->desc))return false;
+            if(!depth_||!EyeDepthCompatible(extent_,depth_->desc))return false;
         }
         return viewport_.Width&&viewport_.Height&&
             std::uint64_t(viewport_.X)+viewport_.Width<=extent_.Width&&
@@ -193,20 +223,25 @@ public:
         DWORD z=0,stencil=0;
         if(FAILED(d_->GetRenderState(D3DRS_ZENABLE,&z))||
            FAILED(d_->GetRenderState(D3DRS_STENCILENABLE,&stencil)))return false;
-        return (!z||(depth_&&depth_->ready))&&
-            (!stencil||(depth_&&depth_->stencil));
+        return (!z||(depth_&&depth_->ready.Covers(viewport_)))&&
+            (!stencil||(depth_&&depth_->stencil.Covers(viewport_)));
     }
     bool FullViewport()const noexcept{
         return viewport_.X==0&&viewport_.Y==0&&viewport_.Width==extent_.Width&&
             viewport_.Height==extent_.Height;
+    }
+    bool FullClearViewport()const noexcept{
+        DWORD enabled=0;
+        return FullViewport()&&SUCCEEDED(d_->GetRenderState(D3DRS_SCISSORTESTENABLE,&enabled))&&
+            EyeFullClearScissor(enabled,scissor_,extent_.Width,extent_.Height);
     }
     bool AdmitClear(DWORD flags,bool full)const noexcept{
         if(flags&D3DCLEAR_TARGET)
             for(auto* ready:ready_)if(ready&&!*ready&&!full)return false;
         if(flags&(D3DCLEAR_ZBUFFER|D3DCLEAR_STENCIL)){
             if(!depth_)return false;
-            if(!full&&((flags&D3DCLEAR_ZBUFFER&&!depth_->ready)||
-                        (flags&D3DCLEAR_STENCIL&&!depth_->stencil)))return false;
+            if(!full&&((flags&D3DCLEAR_ZBUFFER&&!depth_->ready.Covers(viewport_))||
+                        (flags&D3DCLEAR_STENCIL&&!depth_->stencil.Covers(viewport_))))return false;
         }
         return true;
     }
@@ -217,8 +252,8 @@ public:
             if(world_[i])*world_[i]=false;
         }
         if(depth_){
-            if(flags&D3DCLEAR_ZBUFFER)depth_->ready=true;
-            if(flags&D3DCLEAR_STENCIL)depth_->stencil=true;
+            if(flags&D3DCLEAR_ZBUFFER)depth_->ready.Record(extent_.Width,extent_.Height);
+            if(flags&D3DCLEAR_STENCIL)depth_->stencil.Record(extent_.Width,extent_.Height);
         }
     }
     bool CaptureTextures(CalibratedTargetPool& pool,bool vertex_textures)noexcept{

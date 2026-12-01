@@ -860,7 +860,7 @@ public:
             const auto& extent=bindings.Extent();
             // Full original Clear is the only initialization of a fresh
             // color/depth/stencil allocation; no synthetic guessed pixels.
-            const bool full=bindings.FullViewport()&&
+            const bool full=bindings.FullClearViewport()&&
                 FullInitialColorClear(count,rects,D3DCLEAR_TARGET,extent.Width,extent.Height);
             if(!bindings.AdmitClear(flags,full))return;
             bool ok=true;

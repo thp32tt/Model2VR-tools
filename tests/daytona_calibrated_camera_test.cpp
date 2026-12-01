@@ -223,5 +223,25 @@ int main(){
     if(ReusableEyeTarget(slots,8)!=nullptr)return 45;
     slots[2].source=0;
     if(ReusableEyeTarget(slots,8)!=&slots[2])return 46;
+    D3DSURFACE_DESC color{},depth{};
+    color.Width=640;color.Height=480;depth.Width=1024;depth.Height=1024;
+    if(!EyeDepthCompatible(color,depth)||EyeDepthCompatible(depth,color))return 47;
+    depth.MultiSampleType=D3DMULTISAMPLE_2_SAMPLES;
+    if(EyeDepthCompatible(color,depth))return 48;
+    EyeDepthCoverage coverage{};
+    const D3DVIEWPORT9 small{0,0,640,480,0.f,1.f},large{0,0,1024,1024,0.f,1.f};
+    if(coverage.Covers(small))return 49;
+    coverage.Record(640,480);
+    if(!coverage.Covers(small)||coverage.Covers(large))return 50;
+    coverage.Record(480,640);
+    if(coverage.Covers(D3DVIEWPORT9{0,0,640,640,0.f,1.f}))return 51;
+    coverage.Record(1024,1024);
+    if(!coverage.Covers(large)||!coverage.Covers(D3DVIEWPORT9{640,640,384,384,0.f,1.f}))return 52;
+    coverage={};
+    if(coverage.Covers(small))return 53;
+    if(!EyeFullClearScissor(FALSE,RECT{0,0,1,1},640,480)||
+       EyeFullClearScissor(TRUE,RECT{0,0,639,480},640,480)||
+       EyeFullClearScissor(TRUE,RECT{1,0,640,480},640,480)||
+       !EyeFullClearScissor(TRUE,RECT{0,0,640,480},640,480))return 54;
     return 0;
 }
