@@ -1,0 +1,16 @@
+# MAME PCVR research (separate experimental branch)
+
+This is independent GPL-2.0-or-later diagnostic code for the MAME 0.289 Model 2 driver, not a Port0r binary transplant. Full MAME distribution is GPL-2.0-or-later; source file notices identify model2.cpp, model2.h, model2_m.cpp and model2_v.cpp as BSD-3-Clause. Preserve notices and provide corresponding source when distributing modified MAME. No ROM, APK, proprietary shader, cockpit asset or decompiled vendor source is included.
+
+## Exact first integration
+Obtain the official MAME tag mame0289 separately. Run python research/mame-pcvr/apply_scene_tap.py /path/to/mame first (check only), then with --apply. The patch checks the precise upstream Git blob and places the new header beside the driver. Build MAME with its documented toolchain; use a local dedicated output filename in MODEL2VR_MAME_SCENE_TRACE. At most four newly rendered frames per thread are recorded. Unset the variable for normal execution. Never publish captured game data by default.
+
+The scene tap executes just before the original project/render calls, after the original window and z-bucket selection. It retains focus-scaled x/y, unmodified z/UV, texture header, luma, LOD, viewport, center and original draw ordering, plus CRTC and clip rect. It does not change original renderer inputs. This is a post-clipping snapshot, not a complete 3D world, and x/y are NOT metric coordinates. No claim of stereo output. The parser rejects incomplete frames and wrong traversal order. Synthetic C++ fixture tests the producer/parser.
+
+## Remaining development
+1. Attribute focus and view ownership at upstream geometry-command emission, before clipping/culling; do not infer a global focus for mixed views. Capture camera and calibrate physical scale.
+2. Independently snapshot texture RAM, color translation, lighting, palette and tile layers; maintain atomic frame identity. Preserve board painter order and transparent/checker rules.
+3. Build original GPU renderer with eye-specific transforms and separate HUD/secondary view composition. Integrate OpenXR/PCVR and existing wheel logic independently; test against real original MAME captures.
+4. Maintain ElSemi main branch unchanged. Full MAME build and real ROM/Quest testing still required.
+
+Sources: https://github.com/mamedev/mame/tree/mame0289 ; https://github.com/mamedev/mame/blob/mame0289/src/mame/sega/model2_v.cpp ; https://www.mamedev.org/legal.html .
