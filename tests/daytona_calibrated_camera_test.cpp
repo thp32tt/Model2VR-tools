@@ -229,16 +229,16 @@ int main(){
     depth.MultiSampleType=D3DMULTISAMPLE_2_SAMPLES;
     if(EyeDepthCompatible(color,depth))return 48;
     EyeDepthCoverage coverage{};
-    const D3DVIEWPORT9 small{0,0,640,480,0.f,1.f},large{0,0,1024,1024,0.f,1.f};
-    if(coverage.Covers(small))return 49;
+    const D3DVIEWPORT9 small_viewport{0,0,640,480,0.f,1.f},large_viewport{0,0,1024,1024,0.f,1.f};
+    if(coverage.Covers(small_viewport))return 49;
     coverage.Record(640,480);
-    if(!coverage.Covers(small)||coverage.Covers(large))return 50;
+    if(!coverage.Covers(small_viewport)||coverage.Covers(large_viewport))return 50;
     coverage.Record(480,640);
     if(coverage.Covers(D3DVIEWPORT9{0,0,640,640,0.f,1.f}))return 51;
     coverage.Record(1024,1024);
-    if(!coverage.Covers(large)||!coverage.Covers(D3DVIEWPORT9{640,640,384,384,0.f,1.f}))return 52;
+    if(!coverage.Covers(large_viewport)||!coverage.Covers(D3DVIEWPORT9{640,640,384,384,0.f,1.f}))return 52;
     coverage={};
-    if(coverage.Covers(small))return 53;
+    if(coverage.Covers(small_viewport))return 53;
     if(!EyeFullClearScissor(FALSE,RECT{0,0,1,1},640,480)||
        EyeFullClearScissor(TRUE,RECT{0,0,639,480},640,480)||
        EyeFullClearScissor(TRUE,RECT{1,0,640,480},640,480)||
