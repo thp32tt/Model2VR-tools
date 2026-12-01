@@ -84,14 +84,22 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     if(!source_count||source_count>2048u||bytes!=source_count*32u)return false;
     std::array<ProjectedDrawVertex,kMaxOriginalProjectionSamples> screen{};
     std::array<std::array<float,4>,kMaxOriginalProjectionSamples> original{};
+    // Indexed triangles often reuse the same source vertex. Evaluate the
+    // original shader once per actual vertex identity, not once per corner.
+    std::array<std::uint16_t,2048> evaluated{};
     for(std::size_t i=0;i<corners;++i){
         const auto source_id=source_ids?source_ids[i]:i;
         if(source_id>=source_count)return false;
         ShaderVec input{};
         std::memcpy(input.data(),left+source_id*32u,16u);
-        if(evaluator){if(!evaluator->Evaluate(left+source_id*32u,original[i]))return false;}
-        else if(affine){if(!EvaluateShaderAffine(*affine,input,original[i]))return false;}
-        else original[i]=input;
+        if(evaluated[source_id]){
+            original[i]=original[evaluated[source_id]-1u];
+        }else{
+            if(evaluator){if(!evaluator->Evaluate(left+source_id*32u,original[i]))return false;}
+            else if(affine){if(!EvaluateShaderAffine(*affine,input,original[i]))return false;}
+            else original[i]=input;
+            evaluated[source_id]=static_cast<std::uint16_t>(i+1u);
+        }
         if(!CandidateClipToViewport(original[i].data(),vp.X,vp.Y,vp.Width,vp.Height,screen[i]))
             return false;
         if(original[i][2]<0.f||original[i][2]>original[i][3])return false;

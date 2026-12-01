@@ -15,9 +15,37 @@ inline ShaderVec DaytonaShaderColor(const std::uint8_t* bytes)noexcept{
     return {float((argb>>16)&255u)/255.f,float((argb>>8)&255u)/255.f,
             float(argb&255u)/255.f,float(argb>>24)/255.f};
 }
+// Immutable, per-Draw CPU snapshots of the exact bound vertex texture.
+// Empty/missing data stays unknown: it cannot establish camera position.
+struct ShaderTexture {
+    unsigned width=0,height=0;
+    bool unbound=false;
+    std::vector<ShaderVec> texels;
+    bool Sample(const ShaderVec& uv,ShaderVec& out)const noexcept{
+        if(!std::isfinite(uv[0])||!std::isfinite(uv[1])||
+           !std::isfinite(uv[3]))return false;
+        if(unbound){out={0,0,0,1};return true;}
+        if(!width||!height||texels.size()!=std::size_t(width)*height||uv[3]!=0.f)return false;
+        const auto index=[](float u,unsigned size,unsigned& i){
+            if(u<=0.f){i=0;return true;}
+            if(u>=1.f){i=size-1u;return true;}
+            const double scaled=double(u)*size;
+            // Exact point filtering, excluding interior texel boundaries
+            // where hardware coordinate rounding could select either texel.
+            if(std::abs(scaled-std::round(scaled))<1.e-5)return false;
+            i=static_cast<unsigned>(scaled);return i<size;
+        };
+        unsigned x=0,y=0;
+        if(!index(uv[0],width,x)||!index(uv[1],height,y))return false;
+        const auto value=texels[std::size_t(y)*width+x];
+        for(float x:value)if(!std::isfinite(x))return false;
+        out=value;return true;
+    }
+};
+using ShaderTextures=std::array<ShaderTexture,4>;
 inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& constants,
     const std::uint8_t* bytes,ShaderVec& out,const ShaderBoolConstants* bools=nullptr,
-    const ShaderIntConstants* integers=nullptr)noexcept{
+    const ShaderIntConstants* integers=nullptr,const ShaderTextures* textures=nullptr)noexcept{
     if(!bytes)return false;
     std::array<ShaderVec,32> temp{};
     std::array<ShaderVec,16> inputs{},outputs{};
@@ -172,8 +200,19 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
             pc=condition?pc+1u:op.target;continue;
         }
         ++pc;
+        unsigned mask=(op.dst>>16)&15u;
+        if(op.predicate){
+            for(unsigned j=0;j<4;++j)if(mask&(1u<<j)){
+                const auto lane=(op.predicate>>(16+2*j))&3u;
+                if(!predicate_valid[lane])return false;
+                const bool take=predicate[lane]!=(((op.predicate>>24)&15u)==13u);
+                if(!take)mask&=~(1u<<j);
+            }
+            if(!mask)continue; // no writes, no indirect or texture reads
+        }
         std::array<ShaderVec,3> s{};
-        for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j],op.relative[j]);
+        for(unsigned j=0;j<op.arity;++j)
+            if(op.opcode!=95u||j!=1u)s[j]=read(op.src[j],op.relative[j]);
         if(relative_error)return false;
         const auto& a=s[0];const auto& b=s[1];const auto& c=s[2];
         if(op.opcode==94u){
@@ -196,6 +235,17 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         if(auto rows=ShRows(op.opcode)){
             for(unsigned j=0;j<rows;++j)v[j]=dot(a,read(op.src[1]+j,op.relative[1]),op.opcode<=21?4u:3u);
         }else switch(op.opcode){
+        case 95:{
+            ShaderVec sample{};
+            if(textures&&(*textures)[ShReg(op.src[1])].Sample(a,sample))
+                for(unsigned j=0;j<4;++j)v[j]=sample[(op.src[1]>>(16+2*j))&3u];
+            break;
+        }
+        case 37:
+            if(valid(a[0])&&std::abs(a[0])<=3.141592654f){
+                v[0]=std::cos(a[0]);v[1]=std::sin(a[0]);
+            }
+            break;
         case 6:if(valid(a[0])&&a[0]!=0)v.fill(1.f/a[0]);break;
         case 7:if(valid(a[0])&&a[0]!=0)v.fill(1.f/std::sqrt(std::abs(a[0])));break;
         case 8:case 9:v.fill(dot(a,b,op.opcode==8?3u:4u));break;
@@ -247,7 +297,7 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         if(ShType(op.dst)==0&&ShReg(op.dst)<temp.size())dest=&temp[ShReg(op.dst)];
         else if(auto index=slot(ShType(op.dst),ShReg(op.dst));index<outputs.size())dest=&outputs[index];
         if(!dest)return false;
-        for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
+        for(unsigned j=0;j<4;++j)if(mask&(1u<<j)){
             if(!valid(v[j]))v[j]=ShaderUnknown();
             else if(op.dst&0x00100000u)v[j]=std::clamp(v[j],0.f,1.f);
             (*dest)[j]=v[j];

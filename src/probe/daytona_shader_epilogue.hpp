@@ -29,11 +29,17 @@ inline bool ShSrc(std::uint32_t t)noexcept{
 }
 // D3D9 p0 is a four-component predicate register (type 19).
 // Branch instructions require a replicated scalar swizzle; NOT is legal.
-inline bool ShPredicateScalar(std::uint32_t t)noexcept{
-    const auto sw=(t>>16)&255u,mod=(t>>24)&15u;
+inline bool ShPredicate(std::uint32_t t)noexcept{
+    const auto mod=(t>>24)&15u;
     return (t&0x80000000u)&&ShType(t)==19u&&ShReg(t)==0u&&
-        !(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&
-        (mod==0u||mod==13u)&&(sw==0u||sw==0x55u||sw==0xaau||sw==0xffu);
+        !(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&(mod==0u||mod==13u);
+}
+inline bool ShReplicate(std::uint32_t t)noexcept{
+    const auto sw=(t>>16)&255u;
+    return sw==0u||sw==0x55u||sw==0xaau||sw==0xffu;
+}
+inline bool ShPredicateScalar(std::uint32_t t)noexcept{
+    return ShPredicate(t)&&ShReplicate(t);
 }
 inline bool ShBoolCondition(std::uint32_t t)noexcept{
     const auto mod=(t>>24)&15u;
@@ -44,7 +50,7 @@ inline unsigned ShArity(unsigned o)noexcept{
     switch(o){
     case 1:case 6:case 7:case 14:case 15:case 16:case 19:case 35:case 36:case 46:return 1;
     case 2:case 3:case 5:case 8:case 9:case 10:case 11:case 12:case 13:
-    case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:case 94:return 2;
+    case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:case 94:case 95:return 2;
     case 4:case 18:return 3;
     default:return 0;
     }
@@ -81,13 +87,14 @@ inline ShaderAffine ShMul(const ShaderAffine& a,const ShaderAffine& b)noexcept{
 }
 using ShaderAffineVec=std::array<ShaderAffine,4>;
 struct ShaderEpilogue {
-    struct Op{unsigned opcode=0;std::uint32_t dst=0;std::array<std::uint32_t,3> src{},relative{};unsigned arity=0,control=0;std::size_t target=0;};
+    struct Op{unsigned opcode=0;std::uint32_t dst=0,predicate=0;std::array<std::uint32_t,3> src{},relative{};unsigned arity=0,control=0;std::size_t target=0;};
     bool vs3=false;unsigned position=0,position_input=16,spare_temp=0,spare_constant=0,constant_count=0;
     std::array<bool,256> defined{},used{};
     ShaderBoolConstants bool_used{},bool_defined{},bool_immediate{};
     ShaderBoolConstants int_used{},int_defined{};
     ShaderIntConstants int_immediate{};
-    bool has_flow=false,has_relative=false;
+    bool has_flow=false,has_relative=false,has_texture=false;
+    std::array<bool,4> sampler_declared{},sampler_used{};
     std::array<bool,16> inputs{};
     // Exact original declaration semantics: 1=position, 2/3=color0/1, 4=UV0.
     std::array<unsigned,16> input_kind{};
@@ -129,14 +136,28 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
         }
         const auto op=instr&0xffffu,len=(instr>>24)&15u;
         const auto controls=(op==41u||op==45u||op==94u)?0x00070000u:0u;
-        if((instr&(0xf0ff0000u&~controls))||len>n-i)return false;
+        const bool predicated=(instr&0x10000000u)!=0;
+        // Predicated arithmetic has its p0 source immediately after dst.
+        // Do not silently admit predicated declarations or flow tokens.
+        if((instr&(0xe0ff0000u&~controls))||len>n-i||
+           (predicated&&(!p.vs3||(!ShArity(op)&&op!=37u)||op==46u||op==94u)))return false;
         if(after_ret&&op!=30u)return false;
         if(!op&&!len)continue;
         if(op==31){
             if(executed||len!=2)return false;
             const auto semantic=code[i++],dst=code[i++];
-            if(!(semantic&0x80000000u)||(semantic&~0x800f001fu)||!ShDst(dst))return false;
-            const auto reg=ShReg(dst);const bool pos=(semantic&0x000f001fu)==0;
+            if(!ShDst(dst))return false;
+            const auto reg=ShReg(dst);
+            if(ShType(dst)==10u){
+                // Only exact DCL_2D s0..s3; other dimensions need their own
+                // sampling semantics and must not be guessed as 2D.
+                if(!p.vs3||reg>=4u||p.sampler_declared[reg]||
+                   semantic!=0x90000000u||(dst&0x000f0000u)!=0x000f0000u||
+                   (dst&0x00100000u))return false;
+                p.sampler_declared[reg]=true;continue;
+            }
+            if(!(semantic&0x80000000u)||(semantic&~0x800f001fu))return false;
+            const bool pos=(semantic&0x000f001fu)==0;
             if(ShType(dst)==1&&reg<p.inputs.size()){
                 if(p.inputs[reg])return false;p.inputs[reg]=true;
                 const auto usage=semantic&31u,index=(semantic>>16)&15u;
@@ -288,8 +309,10 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             }
             p.ops.push_back(item);continue;
         }
-        const auto arity=ShArity(op);
-        if(!arity||len<arity+1||len>2*arity+1||p.position_input==16||p.position==2048)return false;
+        const auto arity=op==37u&&p.vs3?1u:ShArity(op);
+        const unsigned extra=predicated?1u:0u;
+        if(!arity||len<arity+1u+extra||len>2u*arity+1u+extra||
+           p.position_input==16||p.position==2048)return false;
         const auto instruction_end=i+len;
         executed=true;ShaderEpilogue::Op item{};item.opcode=op;item.arity=arity;
         const auto offset=i;item.dst=code[i++];
@@ -303,11 +326,26 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                (item.dst&0x00100000u)||!item.control||item.control>6u)return false;
             p.has_flow=true; // numeric evaluator only
         }else if(!valid_reg(item.dst,true))return false;
+        if(op==37u&&(!p.vs3||ShType(item.dst)!=0u||
+           ((item.dst>>16)&15u)>3u))return false;
+        if(op==95u&&(!p.vs3||ShType(item.dst)!=0u))return false;
         if(p.Pos(item.dst)){position_mask|=(item.dst>>16)&15u;rewrite.push_back(offset);}
+        if(predicated){
+            if(i>=instruction_end||!ShPredicate(code[i]))return false;
+            item.predicate=code[i++];p.has_flow=true;
+        }
         for(unsigned j=0;j<arity;++j){
             if(i>=instruction_end)return false;
             const auto at=i;const auto raw=code[i++],t=raw&~0x2000u;
+            if(op==95u&&j==1u){
+                const auto sampler=ShReg(t);
+                if(raw!=t||!ShSrc(t)||ShType(t)!=10u||sampler>=4u||
+                   !p.sampler_declared[sampler]||((t>>24)&15u))return false;
+                p.sampler_used[sampler]=true;p.has_texture=true;
+                item.src[j]=t;continue;
+            }
             if(!ShSrc(t)||!valid_reg(t,false))return false;
+            if(op==37u&&!ShReplicate(t))return false;
             if(p.Pos(t))rewrite.push_back(at);
             if(raw&0x2000u){
                 if(ShType(t)!=2u||i>=instruction_end)return false;
@@ -365,7 +403,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
 // the GPU variant preserves them, even if the CPU cannot model them.
 inline bool ShaderOutputAffine(const ShaderEpilogue& p,const ShaderConstants& constants,
     ShaderAffineVec& out)noexcept{
-    if(p.has_flow||p.has_relative)return false; // numeric evaluator follows actual per-vertex branch
+    if(p.has_flow||p.has_relative||p.has_texture)return false; // numeric evaluator follows actual per-vertex branch
     std::array<ShaderAffineVec,32> temp{};std::array<ShaderAffineVec,16> output{};
     const auto slot=[&](unsigned type,unsigned reg){
         if(p.vs3)return type==6&&reg<12?reg:16u;

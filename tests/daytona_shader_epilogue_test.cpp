@@ -241,5 +241,76 @@ int main(){
        !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{3,4,5,6})return 34;
     c[0][0]=3;
     if(!EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position)return 35;
+
+    // D3D9 predication token occurs between destination and sources.
+    // p0.xyzw is component-wise; false lanes retain their previous values.
+    const std::uint32_t predicated_mov[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x0301005eu,0xb00f1000u,0x90e40000u,0xa0e40000u,
+        0x02000001u,0xe00f0000u,0x90e40000u,
+        0x13000001u,0xe00f0000u,0xb0e41000u,0xa0e40001u,
+        0xffffu};
+    c[0]={1,4,3,6};c[1]={10,20,30,40};
+    if(!BuildShaderEpilogue(predicated_mov,std::size(predicated_mov),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{10,3,30,5}||
+       p.patched[14]!=predicated_mov[14]||p.patched[16]!=predicated_mov[16])return 36;
+    auto pred_not=std::to_array(predicated_mov);pred_not[16]=0xbde41000u;
+    if(!BuildShaderEpilogue(pred_not.data(),pred_not.size(),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{2,20,4,40})return 37;
+    auto pred_undef=std::to_array(predicated_mov);pred_undef[8]=0xb0011000u;
+    if(!BuildShaderEpilogue(pred_undef.data(),pred_undef.size(),16,p)||
+       EvaluateShaderVertex(p,c,vertex.data(),v))return 38;
+    // All lanes disabled: do not attempt an invalid indirect constant read.
+    const std::uint32_t skip_relative[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x0301005eu,0xb0011000u,0x90000000u,0xa0000000u,
+        0x02000001u,0xe00f0000u,0x90e40000u,
+        0x14000001u,0xe00f0000u,0xb0001000u,0xa0e42001u,0xb0000000u,
+        0xffffu};
+    c[0][0]=3;
+    if(!BuildShaderEpilogue(skip_relative,std::size(skip_relative),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position)return 39;
+    c[0][0]=1;
+    if(EvaluateShaderVertex(p,c,vertex.data(),v))return 40;
+    // VS3 sincos.xy, preserving z/w already in the temporary.
+    const std::uint32_t trig[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x02000025u,0x80030000u,0xa0000000u,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    c[0][0]=0;
+    if(!BuildShaderEpilogue(trig,std::size(trig),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{1,0,4,5})return 41;
+    c[0][0]=4;
+    if(EvaluateShaderVertex(p,c,vertex.data(),v))return 42;
+    // VS3 dcl_2d s0; texldl r0,c0,s0; mov o0,r0.
+    const std::uint32_t texture_shader[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x0200001fu,0x90000000u,0xa00f0800u,
+        0x0300005fu,0x800f0000u,0xa0e40000u,0xa0e40800u,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    ShaderTextures tex{};
+    tex[0].width=2;tex[0].height=2;
+    tex[0].texels={{1,2,3,4},{5,6,7,8},{9,10,11,12},{13,14,15,16}};
+    c[0]={.75f,.25f,0,0};
+    if(!BuildShaderEpilogue(texture_shader,std::size(texture_shader),16,p)||
+       !p.has_texture||!p.sampler_used[0]||ShaderOutputAffine(p,c,affine)||
+       EvaluateShaderVertex(p,c,vertex.data(),v)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,nullptr,&tex)||
+       v!=ShaderVec{5,6,7,8})return 43;
+    c[0]={.5f,.25f,0,0};
+    if(EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,nullptr,&tex))return 44;
+    c[0]={-.5f,1.5f,0,0};
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,nullptr,&tex)||
+       v!=ShaderVec{9,10,11,12})return 45;
+    c[0][3]=1;
+    if(EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,nullptr,&tex))return 46;
+    tex[0]={};tex[0].unbound=true;
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,nullptr,&tex)||
+       v!=ShaderVec{0,0,0,1})return 47;
     return 0;
 }
