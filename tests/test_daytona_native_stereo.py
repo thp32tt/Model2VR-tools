@@ -271,7 +271,7 @@ class NativeStereoTest(unittest.TestCase):
         bridge=(ROOT/"src/probe/verified_world_bridge.cpp").read_text("utf-8")
         lineage=(ROOT/"src/probe/original_d3d9_lineage.hpp").read_text("utf-8")
         state=(ROOT/"src/probe/original_d3d9_unmirrored_geometry.hpp").read_text("utf-8")
-        for slot,kind in ((91,"ProcessVertices"),(115,"DrawRectPatch"),
+        for slot,kind in ((85,"ProcessVertices"),(115,"DrawRectPatch"),
                           (116,"DrawTriPatch"),(117,"DeletePatch")):
             self.assertIn(f"vtable[{slot}]",hooks)
             self.assertIn(f"{kind}Hook",hooks)

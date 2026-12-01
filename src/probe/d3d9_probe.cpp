@@ -3,6 +3,7 @@
 #include "daytona_native_stereo.hpp"
 #include "daytona_up_decl_witness.hpp"
 #include "daytona_clip_shader_runtime.hpp"
+#include "daytona_shader_inventory.hpp"
 #include "daytona_original_clip_depth_fit.hpp"
 #include "draw_origin_gate.hpp"
 #include "project_draw_correlator.hpp"
@@ -146,6 +147,8 @@ using GetIndicesFn=HRESULT (STDMETHODCALLTYPE*)(
     IDirect3DDevice9*,IDirect3DIndexBuffer9**);
 using SetVertexDeclarationFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DVertexDeclaration9* declaration);
 using SetFVFFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,DWORD fvf);
+using CreateVertexShaderFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DVertexShader9**);
+using CreatePixelShaderFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,const DWORD*,IDirect3DPixelShader9**);
 using SetVertexShaderFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DVertexShader9* shader);
 using SetPixelShaderFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,IDirect3DPixelShader9* shader);
 using SetPSConstantFFn=HRESULT (STDMETHODCALLTYPE*)(IDirect3DDevice9*,UINT,const float*,UINT);
@@ -323,6 +326,9 @@ SetIndicesFn g_set_indices=nullptr;
 GetIndicesFn g_get_indices=nullptr;
 SetVertexDeclarationFn g_set_vertex_declaration=nullptr;
 SetFVFFn g_set_f_v_f=nullptr;
+CreateVertexShaderFn g_create_vertex_shader=nullptr;
+CreatePixelShaderFn g_create_pixel_shader=nullptr;
+std::atomic<unsigned> g_shader_inventory_count{0u};
 SetVertexShaderFn g_set_vertex_shader=nullptr;
 SetPixelShaderFn g_set_pixel_shader=nullptr;
 SetPSConstantFFn g_set_ps_constant_f=nullptr;
@@ -2871,6 +2877,59 @@ HRESULT STDMETHODCALLTYPE SetFVFHook(IDirect3DDevice9* d,DWORD fvf){
     RecordOriginalLineageWrite(m2vr::drawprobe::OriginalLineageKind::VertexFVF,rva,hr);
     return hr;
 }
+// Capture successfully created original shaders, not our generated eye variants.
+template<class Shader> void LogOriginalShaderCreation(IDirect3DDevice9* d,Shader* shader,
+    unsigned family,std::uint32_t rva)noexcept{
+    if(!shader||!rva||!g_primary_device.Owns(d)||m2vr::daytona::IsEyeReplayActive())return;
+    const auto serial=g_shader_inventory_count.fetch_add(1u,std::memory_order_relaxed)+1u;
+    if(serial>2048u){
+        if(serial==2049u)m2vr::LogEvent("model2_d3d9_private_shader_inventory_truncated");
+        return;
+    }
+    const auto frame=g_present_count.load(std::memory_order_relaxed)+1u;
+    try{
+        std::vector<std::uint32_t> code;std::string sha;
+        if(!m2vr::daytona::ReadAffineShaderCode(shader,code,sha)){
+            m2vr::LogEvent("model2_d3d9_private_shader_inventory_read_failed",serial,family,rva,frame);
+            return;
+        }
+        const auto info=m2vr::daytona::InventoryShaderTokens(code.data(),code.size(),family);
+        unsigned mode=0u;
+        if(info.valid&&family==1u){
+            D3DCAPS9 caps{};m2vr::daytona::ShaderEpilogue program{};
+            if(m2vr::daytona::ClipPositionPassthrough(code.data(),code.size()))mode=1u;
+            else if(SUCCEEDED(d->GetDeviceCaps(&caps))&&m2vr::daytona::BuildShaderEpilogue(
+                code.data(),code.size(),caps.MaxVertexShaderConst,program))mode=2u;
+        }else if(info.valid&&family==2u)mode=3u;
+        std::array<std::uint64_t,4> words{};
+        for(unsigned i=0;i<32u;++i){
+            auto digit=[](char c){return unsigned(c<='9'?c-'0':c-'a'+10);};
+            const auto byte=(digit(sha[i*2u])<<4u)|digit(sha[i*2u+1u]);
+            words[i/8u]|=std::uint64_t(byte)<<((i%8u)*8u);
+        }
+        m2vr::LogEvent("model2_d3d9_private_shader_created",serial,rva,
+            (std::uint64_t(family)<<32u)|code[0],code.size()*4u);
+        m2vr::LogEvent("model2_d3d9_private_shader_created_digest_lo",serial,words[0],words[1],mode);
+        m2vr::LogEvent("model2_d3d9_private_shader_created_digest_hi",serial,words[2],words[3]);
+        if(info.valid)for(unsigned op=0;op<info.counts.size();++op)
+            if(info.counts[op])m2vr::LogEvent("model2_d3d9_private_shader_created_opcode",serial,op,info.counts[op]);
+        m2vr::LogEvent("model2_d3d9_private_shader_created_complete",serial,info.valid?info.total:0u,info.valid?1u:0u,frame);
+    }catch(...){
+        m2vr::LogEvent("model2_d3d9_private_shader_inventory_read_failed",serial,family,rva,frame);
+    }
+}
+HRESULT STDMETHODCALLTYPE CreateVertexShaderHook(IDirect3DDevice9* d,const DWORD* code,IDirect3DVertexShader9** out){
+    const auto rva=CallerRva(_ReturnAddress());
+    const auto hr=g_create_vertex_shader(d,code,out);
+    if(SUCCEEDED(hr)&&out)LogOriginalShaderCreation(d,*out,1u,rva);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE CreatePixelShaderHook(IDirect3DDevice9* d,const DWORD* code,IDirect3DPixelShader9** out){
+    const auto rva=CallerRva(_ReturnAddress());
+    const auto hr=g_create_pixel_shader(d,code,out);
+    if(SUCCEEDED(hr)&&out)LogOriginalShaderCreation(d,*out,2u,rva);
+    return hr;
+}
 HRESULT STDMETHODCALLTYPE SetVertexShaderHook(IDirect3DDevice9* d,IDirect3DVertexShader9* shader){
     if(!g_primary_device.Owns(d))return g_set_vertex_shader(d,shader);
     void* const caller=_ReturnAddress();
@@ -3900,7 +3959,7 @@ bool HookDevice(IDirect3DDevice9* dev){
     const bool clip_status=Hook(vtable[62],reinterpret_cast<void*>(&SetClipStatusHook),g_set_clip_status);
     const bool software_vp=Hook(vtable[77],reinterpret_cast<void*>(&SetSoftwareVertexProcessingHook),g_set_software_vp);
     const bool npatch=Hook(vtable[79],reinterpret_cast<void*>(&SetNPatchModeHook),g_set_npatch_mode);
-    const bool process_vertices=Hook(vtable[91],reinterpret_cast<void*>(&ProcessVerticesHook),g_process_vertices);
+    const bool process_vertices=Hook(vtable[85],reinterpret_cast<void*>(&ProcessVerticesHook),g_process_vertices);
     const bool rect_patch=Hook(vtable[115],reinterpret_cast<void*>(&DrawRectPatchHook),g_draw_rect_patch);
     const bool tri_patch=Hook(vtable[116],reinterpret_cast<void*>(&DrawTriPatchHook),g_draw_tri_patch);
     const bool delete_patch=Hook(vtable[117],reinterpret_cast<void*>(&DeletePatchHook),g_delete_patch);
@@ -4001,7 +4060,7 @@ bool HookDevice(IDirect3DDevice9* dev){
         if(clip_status){MH_DisableHook(vtable[62]);MH_RemoveHook(vtable[62]);}
         if(software_vp){MH_DisableHook(vtable[77]);MH_RemoveHook(vtable[77]);}
         if(npatch){MH_DisableHook(vtable[79]);MH_RemoveHook(vtable[79]);}
-        if(process_vertices){MH_DisableHook(vtable[91]);MH_RemoveHook(vtable[91]);}
+        if(process_vertices){MH_DisableHook(vtable[85]);MH_RemoveHook(vtable[85]);}
         if(rect_patch){MH_DisableHook(vtable[115]);MH_RemoveHook(vtable[115]);}
         if(tri_patch){MH_DisableHook(vtable[116]);MH_RemoveHook(vtable[116]);}
         if(delete_patch){MH_DisableHook(vtable[117]);MH_RemoveHook(vtable[117]);}
@@ -4103,6 +4162,12 @@ bool HookDevice(IDirect3DDevice9* dev){
     // Vtable methods are shared by D3D9 devices. Bind the real first
     // successfully hooked game device before declaring the hook ready.
     if(!g_primary_device.BindOnce(dev))return false;
+    // Optional private inventory cannot block the original game device.
+    if(PrivateShaderCaptureRequested()){
+        const bool create_vs=Hook(vtable[91],reinterpret_cast<void*>(&CreateVertexShaderHook),g_create_vertex_shader);
+        const bool create_ps=Hook(vtable[106],reinterpret_cast<void*>(&CreatePixelShaderHook),g_create_pixel_shader);
+        m2vr::LogEvent("model2_d3d9_private_shader_inventory_ready",create_vs?1u:0u,create_ps?1u:0u);
+    }
     g_original_scene_hooks_ready.store(sb&&se,std::memory_order_release);
     g_device_installed.store(true,std::memory_order_release);
     m2vr::LogEvent("model2_d3d9_device_hooks_ready");
