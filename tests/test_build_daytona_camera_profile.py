@@ -51,3 +51,19 @@ class CameraProfileTest(unittest.TestCase):
         self.reports["race_b"]["shader_profile_candidates"][0]["clip_depth_fit_frames"][1][1]=20000
         with self.assertRaisesRegex(ValueError,"disagree"):
             build_profile(self.sha,self.reports,self.review)
+
+    def test_contextual_profile_separates_shared_caller(self):
+        world = self.review["rules"][0]
+        world.update(target_kind=1, z_mode=2, blend_mode=0,
+                     source_vs="b"*64, source_ps="-")
+        self.review["rules"].append(dict(family=3, caller_rva=33, pass_=3,
+            semantic_reviewed=True, target_kind=1, z_mode=1, blend_mode=1,
+            source_vs="-", source_ps="-"))
+        self.review["rules"][1]["pass"] = 3
+        result = build_profile(self.sha, self.reports, self.review)
+        self.assertTrue(result.startswith("MODEL2VR_CAMERA_V4"))
+        self.assertIn("3 33 3 1 1 1 - -", result)
+        self.review["rules"][1].update(z_mode=2, blend_mode=0, source_vs="b"*64)
+        self.review["rules"][1]["pass"] = 4
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            build_profile(self.sha, self.reports, self.review)

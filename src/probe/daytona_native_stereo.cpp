@@ -314,7 +314,7 @@ public:
         bool& depth_ready=backbuffer?main_depth_ready_:aux_depth_ready_;
         // A prior color-only Clear may have initialized pixels but not Z.
         // Do not rasterize an uninitialized clone depth surface.
-        const auto* source_rule=profile_requested_?calibrated_profile_.Rule(family,caller):nullptr;
+        const auto* source_rule=profile_requested_?ResolveSourceRule(d,family,caller,backbuffer):nullptr;
         const bool composite=source_rule&&source_rule->pass==m2vr::daytona::CalibratedPass::Composite;
         m2vr::daytona::CalibratedBindings strict_bindings;
         if(profile_requested_ && (!strict_bindings.Capture(d,mrt_slots_,calibrated_targets_,
@@ -1258,6 +1258,28 @@ private:
         main_depth_->AddRef();
         return true;
     }
+    const m2vr::daytona::CameraRule* ResolveSourceRule(IDirect3DDevice9* d,
+        unsigned family,unsigned caller,bool backbuffer)noexcept{
+        if(!calibrated_profile_.contextual)return calibrated_profile_.Rule(family,caller);
+        // A physical draw may share its code address with an unrelated
+        // HUD or auxiliary pass. Do not select by caller alone in V4.
+        IDirect3DVertexShader9* vs=nullptr;IDirect3DPixelShader9* ps=nullptr;
+        const m2vr::daytona::CameraRule* result=nullptr;
+        try{
+            m2vr::daytona::CameraDrawContext ctx{};
+            DWORD z=0,blend=0;
+            if(SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z))&&z<=D3DZB_USEW&&
+               SUCCEEDED(d->GetRenderState(D3DRS_ALPHABLENDENABLE,&blend))&&blend<=1u&&
+               SUCCEEDED(d->GetVertexShader(&vs))&&SUCCEEDED(d->GetPixelShader(&ps))&&
+               calibrated_vs_ids_.Digest(vs,ctx.source_vs)&&calibrated_ps_ids_.Digest(ps,ctx.source_ps)){
+                ctx.target_kind=backbuffer?1u:2u;ctx.z_mode=z+1u;ctx.blend_mode=blend;
+                ctx.geometry=m2vr::drawprobe::ThreadProjectDrawCorrelator().CommonGeometryCommand(
+                    m2vr::drawprobe::CurrentProjectDrawEpoch());
+                result=calibrated_profile_.Resolve(family,caller,ctx);
+            }
+        }catch(...){result=nullptr;}
+        Drop(vs);Drop(ps);return result;
+    }
     bool ConsumeSurfaceReplay(unsigned method)noexcept{
         if(!profile_requested_)return true;
         if(!profile_valid_||surface_pending_method_!=method||
@@ -1623,6 +1645,7 @@ private:
         last_mono_failure_stage_=last_mono_failure_hr_=0u;
         mono_scale_=m2vr::daytona::ReadbackScalePlan{};
         mono_evidence_={};
+        calibrated_vs_ids_.Reset();calibrated_ps_ids_.Reset();
         calibrated_shaders_.Reset();
         calibrated_targets_.Reset();
         for(auto& eye:aux_eyes_)eye.Clear();
@@ -1654,6 +1677,8 @@ private:
     DWORD surface_pending_owner_=0;
     m2vr::daytona::CalibratedTargetPool calibrated_targets_{};
     m2vr::daytona::ShaderVariantCache calibrated_shaders_{};
+    m2vr::daytona::OriginalShaderIdentityCache<IDirect3DVertexShader9> calibrated_vs_ids_{};
+    m2vr::daytona::OriginalShaderIdentityCache<IDirect3DPixelShader9> calibrated_ps_ids_{};
     unsigned max_vs_constants_=0;
     m2vr::daytona::CameraProfile calibrated_profile_{};
     unsigned calibrated_world_kind_=0u;

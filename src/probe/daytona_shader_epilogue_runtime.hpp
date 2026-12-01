@@ -6,7 +6,7 @@
 #include <bcrypt.h>
 #include <cstring>
 namespace m2vr::daytona {
-inline bool ReadAffineShaderCode(IDirect3DVertexShader9* shader,
+template<class Shader> inline bool ReadAffineShaderCode(Shader* shader,
     std::vector<std::uint32_t>& code,std::string& sha){
     UINT bytes=0;
     if(!shader||FAILED(shader->GetFunction(nullptr,&bytes))||
@@ -25,6 +25,30 @@ inline bool ReadAffineShaderCode(IDirect3DVertexShader9* shader,
     for(auto b:digest){sha+=hex[b>>4];sha+=hex[b&15];}
     return true;
 }
+template<class Shader> class OriginalShaderIdentityCache {
+public:
+    ~OriginalShaderIdentityCache(){Reset();}
+    OriginalShaderIdentityCache()=default;
+    OriginalShaderIdentityCache(const OriginalShaderIdentityCache&)=delete;
+    void Reset()noexcept{
+        for(auto& entry:entries_){if(entry.source)entry.source->Release();entry.source=nullptr;entry.digest.clear();}
+        cursor_=0;
+    }
+    bool Digest(Shader* shader,std::string& out){
+        if(!shader){out="-";return true;}
+        for(const auto& e:entries_)if(e.source==shader){out=e.digest;return true;}
+        std::vector<std::uint32_t> code;std::string sha;
+        if(!ReadAffineShaderCode(shader,code,sha))return false;
+        out=sha;
+        auto& entry=entries_[cursor_++%entries_.size()];
+        shader->AddRef();if(entry.source)entry.source->Release();
+        entry.source=shader;entry.digest=std::move(sha);return true;
+    }
+private:
+    struct Entry{Shader* source=nullptr;std::string digest;};
+    std::array<Entry,32> entries_{};
+    std::size_t cursor_=0;
+};
 inline bool ReadOriginalShaderConstants(IDirect3DDevice9* d,const ShaderEpilogue& p,
     ShaderConstants& out)noexcept{
     // Read only referenced float-constant runs, never the whole bank.

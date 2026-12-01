@@ -120,5 +120,24 @@ int main(){
     if(!PixelIdentityCopySampler(ps2,std::size(ps2),sampler)||sampler!=1)return 21;
     auto wrong=std::to_array(ps2);wrong[13]=0x80e40001u;
     if(PixelIdentityCopySampler(wrong.data(),wrong.size(),sampler))return 22;
+    // V4 contextual source rules share a caller but not source identity.
+    std::istringstream v4("MODEL2VR_CAMERA_V4 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 3 3 30 5 123 7 "+digest+
+        " 1 2 0 "+digest+" - 3 30 5 123 8 "+digest+
+        " 1 2 0 "+digest+" - 3 30 3 1 1 1 - -");
+    if(!ReadCameraProfile(v4,clip_profile)||!clip_profile.contextual||
+       clip_profile.Rule(3,30))return 23;
+    CameraDrawContext ctx{1,2,0,7,digest,"-"};
+    if(!clip_profile.Resolve(3,30,ctx)||clip_profile.Resolve(3,30,ctx)->geometry_command!=7)return 24;
+    ctx.geometry=8;
+    if(!clip_profile.Resolve(3,30,ctx)||clip_profile.Resolve(3,30,ctx)->geometry_command!=8)return 25;
+    ctx.geometry=0;
+    if(clip_profile.Resolve(3,30,ctx))return 26;
+    ctx={1,1,1,0,"-","-"};
+    if(!clip_profile.Resolve(3,30,ctx)||clip_profile.Resolve(3,30,ctx)->pass!=CalibratedPass::Hud)return 27;
+    std::istringstream overlap("MODEL2VR_CAMERA_V4 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 2 3 30 5 123 7 "+digest+
+        " 1 2 0 "+digest+" - 3 30 4 1 2 0 "+digest+" -");
+    if(ReadCameraProfile(overlap,clip_profile))return 28;
     return 0;
 }

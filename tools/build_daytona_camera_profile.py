@@ -118,13 +118,36 @@ def build_profile(exe_sha, reports, review):
     rules = review["rules"]
     if not isinstance(rules, list) or not 1 <= len(rules) <= 128:
         raise ValueError("invalid reviewed pass list")
+    contextual = any("target_kind" in rule for rule in rules)
     lines, keys, basis = [], set(), None
+    selectors = {}
     world = False
     for rule in rules:
         family, caller, kind = uint(rule["family"], 4), uint(rule["caller_rva"]), uint(rule["pass"], 7)
-        if (family, caller) in keys:
-            raise ValueError("duplicate original Draw rule")
-        keys.add((family, caller))
+        if not contextual:
+            if (family, caller) in keys:
+                raise ValueError("duplicate original Draw rule")
+            keys.add((family, caller))
+        else:
+            target = uint(rule["target_kind"], 2)
+            z_mode = uint(rule["z_mode"], 3)
+            blend = rule["blend_mode"]
+            if type(blend) is not int or blend not in (0, 1):
+                raise ValueError("invalid alpha blend selector")
+            vs, ps = rule["source_vs"], rule["source_ps"]
+            for value in (vs, ps):
+                if value != "-":
+                    digest(value)
+            if kind in (5, 6) and vs != rule["vertex_shader_sha256"]:
+                raise ValueError("clip selector does not match source shader")
+            if kind == 3 and z_mode != 1:
+                raise ValueError("HUD selector must disable depth")
+            selector = (family, caller, target, z_mode, blend, vs, ps)
+            geometry = uint(rule["geometry_command"]) if kind in (5, 6) else 0
+            prior = selectors.setdefault(selector, set())
+            if geometry in prior or (prior and (not geometry or 0 in prior)):
+                raise ValueError("overlapping contextual Draw rules")
+            prior.add(geometry)
         if rule.get("semantic_reviewed") is not True:
             raise ValueError("unreviewed render pass")
         if kind in (5, 6):
@@ -164,6 +187,8 @@ def build_profile(exe_sha, reports, review):
             lines.append(f"{family} {caller} {kind}")
         else:
             raise ValueError("fixed-function world needs separate original camera evidence")
+        if contextual:
+            lines[-1] += f" {target} {z_mode} {blend} {vs} {ps}"
     if not world or basis is None:
         raise ValueError("no independently reviewed clip world source")
     if manual_depth:
@@ -180,7 +205,7 @@ def build_profile(exe_sha, reports, review):
         raise ValueError("invalid calibrated clipping distances")
     a, b, c = basis
     matrix = f"{a} 0 0 0 {b} 0 0 0 {c}"
-    version = "MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2"
+    version = "MODEL2VR_CAMERA_V4" if contextual else ("MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2")
     return ("\n".join([version, exe_sha, matrix,
                        f"{scale:.9g} {near:.9g} {far:.9g} {len(lines)}", *lines]) + "\n")
 

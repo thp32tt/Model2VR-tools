@@ -12,6 +12,14 @@ struct CameraRule {
     CalibratedPass pass=CalibratedPass::Unknown;
     unsigned projector=0,geometry_command=0;
     std::string vertex_shader_sha256;
+    // V4 exact original physical context. 1 main, 2 offscreen;
+    // Z mode is D3DZBUFFERTYPE + 1. '-' means no shader.
+    unsigned target_kind=0,z_mode=0,blend_mode=0;
+    std::string source_vs,source_ps;
+};
+struct CameraDrawContext {
+    unsigned target_kind=0,z_mode=0,blend_mode=0,geometry=0;
+    std::string source_vs,source_ps;
 };
 inline constexpr bool ClipPass(CalibratedPass p) noexcept {
     return p==CalibratedPass::ClipWorld||p==CalibratedPass::ClipSky;
@@ -25,10 +33,27 @@ struct CameraProfile {
     float far_m=0;
     std::array<CameraRule,128> rules{};
     unsigned count=0;
+    bool contextual=false;
     const CameraRule* Rule(unsigned family,unsigned caller)const noexcept {
+        if(contextual)return nullptr;
         for(unsigned i=0;i<count;++i)
             if(rules[i].family==family && rules[i].caller==caller)return &rules[i];
         return nullptr;
+    }
+    const CameraRule* Resolve(unsigned family,unsigned caller,const CameraDrawContext& ctx)const noexcept {
+        if(!contextual)return Rule(family,caller);
+        const CameraRule* result=nullptr;
+        for(unsigned i=0;i<count;++i){
+            const auto& rule=rules[i];
+            if(rule.family!=family||rule.caller!=caller||
+               rule.target_kind!=ctx.target_kind||rule.z_mode!=ctx.z_mode||
+               rule.blend_mode!=ctx.blend_mode||rule.source_vs!=ctx.source_vs||
+               rule.source_ps!=ctx.source_ps||
+               (ClipPass(rule.pass)&&rule.geometry_command!=ctx.geometry))continue;
+            if(result)return nullptr;
+            result=&rule;
+        }
+        return result;
     }
     CalibratedPass Find(unsigned family,unsigned caller)const noexcept {
         const auto* rule=Rule(family,caller);
@@ -44,9 +69,10 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     CameraProfile p{};
     std::string version;
     if(!(in>>version>>p.exe_sha256)||
-       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2"&&version!="MODEL2VR_CAMERA_V3")||
+       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2"&&version!="MODEL2VR_CAMERA_V3"&&version!="MODEL2VR_CAMERA_V4")||
        !ValidDigest(p.exe_sha256))return false;
-    const unsigned max_pass=version=="MODEL2VR_CAMERA_V3"?7u:version=="MODEL2VR_CAMERA_V2"?6u:4u;
+    p.contextual=version=="MODEL2VR_CAMERA_V4";
+    const unsigned max_pass=(p.contextual||version=="MODEL2VR_CAMERA_V3")?7u:version=="MODEL2VR_CAMERA_V2"?6u:4u;
     for(float& x:p.calibration.view_to_xr)if(!(in>>x))return false;
     if(!(in>>p.calibration.units_per_meter>>p.calibration.min_depth_m>>p.far_m>>p.count))
         return false;
@@ -65,8 +91,25 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
            !(in>>rule.projector>>rule.geometry_command>>rule.vertex_shader_sha256) ||
            !rule.projector||!rule.geometry_command||!ValidDigest(rule.vertex_shader_sha256)))
             return false;
-        for(unsigned j=0;j<i;++j)
-            if(p.rules[j].family==rule.family&&p.rules[j].caller==rule.caller)return false;
+        if(p.contextual){
+            if(!(in>>rule.target_kind>>rule.z_mode>>rule.blend_mode>>rule.source_vs>>rule.source_ps)||
+               rule.target_kind<1u||rule.target_kind>2u||rule.z_mode<1u||rule.z_mode>3u||
+               rule.blend_mode>1u||
+               (rule.source_vs!="-"&&!ValidDigest(rule.source_vs))||
+               (rule.source_ps!="-"&&!ValidDigest(rule.source_ps))||
+               (ClipPass(rule.pass)&&rule.source_vs!=rule.vertex_shader_sha256)||
+               (rule.pass==CalibratedPass::Hud&&rule.z_mode!=1u))return false;
+        }
+        for(unsigned j=0;j<i;++j){
+            const auto& prior=p.rules[j];
+            if(prior.family!=rule.family||prior.caller!=rule.caller)continue;
+            if(!p.contextual)return false;
+            if(prior.target_kind==rule.target_kind&&prior.z_mode==rule.z_mode&&
+               prior.blend_mode==rule.blend_mode&&prior.source_vs==rule.source_vs&&
+               prior.source_ps==rule.source_ps&&
+               (!ClipPass(prior.pass)||!ClipPass(rule.pass)||prior.geometry_command==rule.geometry_command))
+                return false; // overlapping contextual rules are never ordered by priority
+        }
         world|=WorldPass(rule.pass);
     }
     std::string extra;

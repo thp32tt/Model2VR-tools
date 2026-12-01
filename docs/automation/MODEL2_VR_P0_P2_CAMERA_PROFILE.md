@@ -88,3 +88,7 @@ Structured LOOP/ENDLOOP, REP/ENDREP, BREAK/BREAKC, DEFI and device integer const
 ## Original shader relative float-constant reads
 
 MOVA with exact integral inputs and constant-relative a0/aL source operands are preserved in the original shader variant. The CPU evaluator follows original loop start/increment and restores nested loop address state; it reads the full original float constant bank for these programs. Every evaluated relative address must stay in bounds and avoid the four reserved eye constants, including indirect matrix rows and non-position outputs. Fractional MOVA, unsupported relative input/output operands and invalid addresses fail closed. CPU/GPU rounding and actual game shader inventory still require physical verification. Reference: Microsoft D3D9 shader relative addressing and mova instructions.
+
+## V4 shared-callsite physical render pass selection
+
+Optional local MODEL2VR_CAMERA_V4 uses exact main/offscreen target identity, D3D9 depth mode (+1), alpha blend enable, vertex/pixel shader SHA256 (or '-' for absent shader), and coherent original CPU geometry command for clip passes. Distinct reviewed passes can share one physical Draw callsite. Overlapping rules are rejected both by profile builder and loader; a missing/mixed context never defaults to a world pass. Shader identity caching retains COM ownership and is reset with device resources. V1–V3 profile behavior is unchanged. Actual source classification still requires original game evidence and review.

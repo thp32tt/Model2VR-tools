@@ -164,6 +164,13 @@ public:
         entry.next=bucket.generation==generation_?bucket.head:kCapacity;
         bucket={generation_,size_++};
     }
+    std::uint32_t CommonGeometryCommand(std::uint64_t epoch)const noexcept{
+        if(!epoch||epoch!=epoch_||overflow_||!size_)return 0u;
+        const auto geometry=entries_[0].geometry_command;
+        if(!geometry)return 0u;
+        for(std::size_t i=1;i<size_;++i)if(entries_[i].geometry_command!=geometry)return 0u;
+        return geometry;
+    }
     ProjectedSourceJoin Match(std::uint64_t epoch,
                               const ProjectedDrawVertex* vertices,
                               std::size_t count) const noexcept {
