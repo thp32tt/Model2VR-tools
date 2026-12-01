@@ -92,3 +92,7 @@ MOVA with exact integral inputs and constant-relative a0/aL source operands are 
 ## V4 shared-callsite physical render pass selection
 
 Optional local MODEL2VR_CAMERA_V4 uses exact main/offscreen target identity, D3D9 depth mode (+1), alpha blend enable, vertex/pixel shader SHA256 (or '-' for absent shader), and coherent original CPU geometry command for clip passes. Distinct reviewed passes can share one physical Draw callsite. Overlapping rules are rejected both by profile builder and loader; a missing/mixed context never defaults to a world pass. Shader identity caching retains COM ownership and is reset with device resources. V1–V3 profile behavior is unchanged. Actual source classification still requires original game evidence and review.
+
+## Small original world and sky draw continuation
+
+A single triangle or shared four-vertex quad no longer necessarily rejects the calibrated scene: the original Draw must freshly join every source corner with injective CPU evidence and match the previously admitted same-Present, same-projector, same-viewport optical fit to half a pixel, as well as calibrated W/depth and axis sign. World and sky use independent per-frame optical references. Small batches cannot establish their own first optical fit; no previous source vertices are reused. Existing CPU direct-world authentication still requires six independent observations by default.

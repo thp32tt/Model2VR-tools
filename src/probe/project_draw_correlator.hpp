@@ -72,9 +72,9 @@ struct ProjectedTriangleBatchJoin {
     // manufacture an apparently high-confidence camera / stereo pose.
     std::array<SourceProjectionSample,kMaxOriginalProjectionSamples> fit_samples{};
     std::size_t fit_sample_count=0u;
-    bool CompleteSameSource() const noexcept {
-        return inspected>=2u && complete==inspected &&
-            distinct_captures>=6u &&
+    bool CompleteSameSource(bool continuation=false) const noexcept {
+        return inspected>=(continuation?1u:2u) && complete==inspected &&
+            distinct_captures>=(continuation?3u:6u) &&
             fit_sample_count==distinct_captures &&
             alias_violations==0u &&
             ambiguous==0u && partial==0u && !mixed_matrix_identity &&
@@ -87,8 +87,8 @@ struct ProjectedTriangleBatchJoin {
     // not become independent-eye world pixels without stable original
     // matrix contents AND a coherent per-batch geometry command.
     // Neither condition alone is a game-world/HUD ownership proof.
-    bool StableOriginalProjectionProvenance() const noexcept {
-        return CompleteSameSource() && common_matrix_identity!=0u &&
+    bool StableOriginalProjectionProvenance(bool continuation=false) const noexcept {
+        return CompleteSameSource(continuation) && common_matrix_identity!=0u &&
             common_matrix_fingerprint!=0u && !mixed_geometry_command;
     }
 };
@@ -255,7 +255,7 @@ public:
     ProjectedTriangleBatchJoin MatchTriangleList(
         std::uint64_t epoch,const ProjectedDrawVertex* vertices,
         std::size_t vertex_count,
-        const std::uint32_t* original_vertex_ids=nullptr) const noexcept {
+        const std::uint32_t* original_vertex_ids=nullptr,bool continuation=false) const noexcept {
         ProjectedTriangleBatchJoin batch{};
         // The same original CPU capture can be shared by an indexed,
         // strip or fan triangle ONLY for the same authentic source vertex.
@@ -366,7 +366,7 @@ public:
         // A fitted camera needs at least six INDEPENDENT original CPU
         // projections. No offline report may claim a complete source
         // caller from a 2-triangle fan repeating only four samples.
-        if(batch.distinct_captures<6u || batch.alias_violations)
+        if(batch.distinct_captures<(continuation?3u:6u) || batch.alias_violations)
             batch.common_source_caller_rva=0u;
         return batch;
     }

@@ -24,6 +24,10 @@ inline constexpr bool CameraPassAccepted(OriginalCameraPassResult s) noexcept {
 class OriginalProjectedCameraEpoch final {
 public:
     void Reset() noexcept { frame_=0;caller_=0;viewport_={};reference_={}; }
+    const m2vr::drawprobe::PerspectiveCandidate* Reference(std::uint64_t frame,
+        std::uint32_t caller,OriginalProjectionViewport viewport)const noexcept{
+        return frame_&&frame_==frame&&caller_==caller&&viewport_==viewport?&reference_:nullptr;
+    }
     OriginalCameraPassResult Admit(std::uint64_t frame,std::uint32_t caller,
         OriginalProjectionViewport viewport,
         const m2vr::drawprobe::PerspectiveCandidate& fit) noexcept {

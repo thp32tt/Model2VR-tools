@@ -55,9 +55,9 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     drawprobe::PerspectiveCandidate& fit_out,
     const std::uint32_t* source_ids=nullptr,std::size_t source_count=0u,
     const ShaderAffineVec* affine=nullptr,std::array<CameraMatrix,2>* adjustment=nullptr,
-    const ShaderEyeReplay* evaluator=nullptr) noexcept {
+    const ShaderEyeReplay* evaluator=nullptr,const drawprobe::PerspectiveCandidate* prior_fit=nullptr) noexcept {
     using namespace m2vr::drawprobe;
-    if(!left||!right||left==right||triangles<2u||
+    if(!left||!right||left==right||!triangles||
        triangles>ProjectDrawCorrelator::kMaxJoinTriangles||
        !ClipPass(rule.pass)||(bool(affine||evaluator)!=bool(adjustment))||
        (affine&&evaluator))return false;
@@ -79,13 +79,30 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
         if(original[i][2]<0.f||original[i][2]>original[i][3])return false;
     }
     const auto joined=ThreadProjectDrawCorrelator().MatchTriangleList(
-        CurrentProjectDrawEpoch(),screen.data(),corners,source_ids);
-    if(!joined.StableOriginalProjectionProvenance()||
+        CurrentProjectDrawEpoch(),screen.data(),corners,source_ids,prior_fit!=nullptr);
+    if(!joined.StableOriginalProjectionProvenance(prior_fit!=nullptr)||
        joined.camera_sample_count!=corners||
        joined.common_source_caller_rva!=rule.projector||
        joined.common_geometry_command!=rule.geometry_command)return false;
-    const auto fit=FitSourcePerspective(joined.fit_samples.data(),joined.fit_sample_count,
+    auto fit=FitSourcePerspective(joined.fit_samples.data(),joined.fit_sample_count,
         vp.X,vp.Y,vp.Width,vp.Height);
+    if(!fit.plausible&&prior_fit){
+        // A small or ill-conditioned object may use established optics,
+        // but its own fresh projector witnesses must independently match
+        // every actual vertex. No previous vertex/depth is reused.
+        if(!ClipFitAxes(*prior_fit,profile.calibration))return false;
+        for(std::size_t i=0;i<corners;++i){
+            const auto& sample=joined.camera_samples[i];
+            const auto z=sample.source_xyz[2];
+            if(!std::isfinite(z)||std::abs(z)<.0001f||
+               (z>0)!=prior_fit->depth_positive)return false;
+            const float px=prior_fit->center_x+prior_fit->scale_x*sample.source_xyz[0]/std::abs(z);
+            const float py=prior_fit->center_y+prior_fit->scale_y*sample.source_xyz[1]/std::abs(z);
+            if(!std::isfinite(px)||!std::isfinite(py)||
+               std::hypot(px-screen[i].x,py-screen[i].y)>.5f)return false;
+        }
+        fit=*prior_fit;
+    }
     if(!ClipFitAxes(fit,profile.calibration))return false;
     const float units=profile.calibration.units_per_meter;
     const float near_z=profile.calibration.min_depth_m*units,far_z=profile.far_m*units;
@@ -93,7 +110,7 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
     float w_scale=0;
     for(std::size_t i=0;i<corners;++i){
         const float depth=std::abs(joined.camera_samples[i].source_xyz[2]);
-        if(depth<near_z||depth>far_z)return false;
+        if(depth<near_z||depth>far_z||(joined.camera_samples[i].source_xyz[2]>0)!=fit.depth_positive)return false;
         const float scale=original[i][3]/depth;
         if(!std::isfinite(scale)||scale<=0.f)return false;
         if(!i)w_scale=scale;

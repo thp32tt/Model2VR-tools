@@ -421,7 +421,7 @@ bool CopyOriginalShaderVBTopology(IDirect3DDevice9* device,bool indexed,
     D3DPRIMITIVETYPE topology,UINT start,INT base_vertex,UINT min_vertex,
     UINT num_vertices,UINT triangles,std::vector<std::uint8_t>& vertices,
     std::vector<std::uint32_t>& expanded)noexcept{
-    if(!device||triangles<2u||triangles>ProjectDrawCorrelator::kMaxJoinTriangles)return false;
+    if(!device||!triangles||triangles>ProjectDrawCorrelator::kMaxJoinTriangles)return false;
     try{
         VBVertexWindow window{};
         if(indexed){

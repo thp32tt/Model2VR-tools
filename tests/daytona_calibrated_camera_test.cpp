@@ -102,6 +102,20 @@ int main(){
         lp.data(),rp.data(),lp.size(),fit,shared,6)||lp==rp)return 16;
     for(unsigned i=0;i<6;++i)for(unsigned j=16;j<32;++j)
         if(lp[32*i+j]!=original[32*i+j]||rp[32*i+j]!=original[32*i+j])return 17;
+    // A genuine small original draw cannot establish new camera optics,
+    // but a prior exact same-frame fit can verify every current vertex.
+    const auto prior_fit=fit;
+    std::array<std::uint8_t,96> small{};
+    std::memcpy(small.data(),original.data(),small.size());
+    auto sl=small,sr=small;
+    if(ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit)||
+       sl!=small||sr!=small)return 29;
+    if(!ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit,
+        nullptr,0,nullptr,nullptr,nullptr,&prior_fit)||sl==sr)return 30;
+    auto wrong_fit=prior_fit;wrong_fit.center_x+=2;
+    sl=small;sr=small;
+    if(ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit,
+        nullptr,0,nullptr,nullptr,nullptr,&wrong_fit)||sl!=small||sr!=small)return 31;
     std::istringstream v3("MODEL2VR_CAMERA_V3 "+digest+
         " 1 0 0 0 1 0 0 0 -1 10 .05 1000 2 3 30 5 123 7 "+digest+" 3 31 7");
     if(!ReadCameraProfile(v3,clip_profile)||clip_profile.Find(3,31)!=CalibratedPass::Composite)return 18;

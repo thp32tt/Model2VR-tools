@@ -416,7 +416,7 @@ public:
                 IDirect3DVertexShader9* vs=nullptr;
                 IDirect3DVertexDeclaration9* decl=nullptr;
                 valid=(buffer_draw || (source&&stride==32u)) &&
-                    elements_count && source_count && source_count<=2048u && count>=2u &&
+                    elements_count && source_count && source_count<=2048u && count>=1u &&
                     count<=m2vr::drawprobe::ProjectDrawCorrelator::kMaxJoinTriangles &&
                     original_vp.X==0 && original_vp.Y==0 &&
                     original_vp.Width==strict_bindings.Extent().Width && original_vp.Height==strict_bindings.Extent().Height &&
@@ -467,15 +467,18 @@ public:
                         if(valid){
                             std::memcpy(scratch_[1].data(),scratch_[0].data(),clip_bytes);
                             m2vr::drawprobe::PerspectiveCandidate fit{};
+                            auto& optical_epoch=calibrated_world?calibrated_clip_epoch_:calibrated_sky_epoch_;
+                            const m2vr::vrbridge::OriginalProjectionViewport viewport{
+                                original_vp.X,original_vp.Y,original_vp.Width,original_vp.Height};
+                            const auto* reference=optical_epoch.Reference(calibrated_pose_.sequence,rule->projector,viewport);
                             valid=ReprojectOriginalClipUP(calibrated_profile_,*rule,
                                 calibrated_pose_,original_vp,count,scratch_[0].data(),
                                 scratch_[1].data(),clip_bytes,fit,expanded.data(),source_count,
                                 nullptr,shader_replay.variant?&shader_replay.transform:nullptr,
-                                shader_replay.variant?&shader_replay:nullptr);
-                            if(valid&&calibrated_world){
-                                const auto result=calibrated_clip_epoch_.Admit(
-                                    calibrated_pose_.sequence,rule->projector,
-                                    {original_vp.X,original_vp.Y,original_vp.Width,original_vp.Height},fit);
+                                shader_replay.variant?&shader_replay:nullptr,reference);
+                            if(valid){
+                                const auto result=optical_epoch.Admit(
+                                    calibrated_pose_.sequence,rule->projector,viewport,fit);
                                 valid=m2vr::vrbridge::CameraPassAccepted(result);
                             }
                         }
@@ -1224,7 +1227,7 @@ private:
         mirrored_family_.fill(0u);
         pose_checked_=false;pose_admitted_=false;pose_ticket_={};
         calibrated_pose_ready_=false;calibrated_source_pose_={};calibrated_pose_={};
-        calibrated_world_kind_=0u;calibrated_clip_epoch_.Reset();
+        calibrated_world_kind_=0u;calibrated_clip_epoch_.Reset();calibrated_sky_epoch_.Reset();
         calibrated_fixed_view_ready_=false;
         calibrated_targets_.NextFrame();
         surface_pending_method_=0;surface_pending_owner_=0;
@@ -1684,7 +1687,7 @@ private:
     unsigned calibrated_world_kind_=0u;
     bool calibrated_fixed_view_ready_=false;
     m2vr::daytona::CameraMatrix calibrated_fixed_view_{},calibrated_fixed_projection_{};
-    m2vr::vrbridge::OriginalProjectedCameraEpoch calibrated_clip_epoch_{};
+    m2vr::vrbridge::OriginalProjectedCameraEpoch calibrated_clip_epoch_{},calibrated_sky_epoch_{};
     m2vr::vr::Model2HeadRecenter calibrated_origin_{};
     m2vr::pose::Frame calibrated_source_pose_{},calibrated_pose_{};
     float ipd_scale_=1.f;
