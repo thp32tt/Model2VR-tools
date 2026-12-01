@@ -14,6 +14,9 @@ class Polygon:
     viewport: tuple
     center: tuple
     vertices: tuple
+    kind: int=0
+    focus: tuple=(0.,0.)
+    matrix: tuple=(0.,)*12
 
 @dataclass(frozen=True)
 class Frame:
@@ -27,11 +30,14 @@ def read_frames(lines):
     polygons=[]
     pending=None
     verts=[]
+    version=None
+    geometry=None
     for row in lines:
         if len(row)>1024 or not row.endswith("\n"):
             raise ValueError("oversize or incomplete record")
         t=row.rstrip("\r\n").split("\t")
-        if t[:2]==["M2SCENE1","BEGIN"] and len(t)==9:
+        if t[0] in ("M2SCENE1","M2SCENE2") and t[1:2]==["BEGIN"] and len(t)==9:
+            version=t[0]
             if frame is not None:
                 raise ValueError("nested frame")
             values=tuple(map(int,t[2:]))
@@ -50,7 +56,20 @@ def read_frames(lines):
                 raise ValueError("board traversal order changed")
             pending=v
             verts=[]
-        elif t[0]=="V" and len(t)==8 and pending is not None:
+            geometry=(0,(0.,0.),(0.,)*12) if version=="M2SCENE1" else None
+        elif t[0]=="G" and len(t)==17 and version=="M2SCENE2" and pending is not None and geometry is None:
+            if int(t[1])!=pending[0]:
+                raise ValueError("geometry sequence")
+            kind=int(t[2])
+            values=tuple(map(float,t[3:]))
+            if kind not in (0,1,2) or not all(math.isfinite(x) for x in values):
+                raise ValueError("invalid geometry source")
+            if kind==1 and (values[0]==0 or values[1]==0):
+                raise ValueError("invalid focus")
+            if kind!=1 and any(values):
+                raise ValueError("unattributed geometry metadata")
+            geometry=(kind,values[:2],values[2:])
+        elif t[0]=="V" and len(t)==8 and pending is not None and geometry is not None:
             if int(t[1])!=pending[0] or int(t[2])!=len(verts):
                 raise ValueError("vertex sequence")
             v=tuple(map(float,t[3:]))
@@ -59,9 +78,9 @@ def read_frames(lines):
             verts.append(v)
             if len(verts)==pending[3]:
                 p=pending
-                polygons.append(Polygon(p[1],p[2],p[4],p[5],p[6:10],p[10:14],p[14:16],tuple(verts)))
+                polygons.append(Polygon(p[1],p[2],p[4],p[5],p[6:10],p[10:14],p[14:16],tuple(verts),*geometry))
                 pending=None
-        elif t[:2]==["M2SCENE1","END"] and len(t)==3 and frame is not None and pending is None:
+        elif t[:2]==[version,"END"] and len(t)==3 and frame is not None and pending is None:
             if not polygons or int(t[2])!=len(polygons):
                 raise ValueError("frame count")
             yield Frame(frame[0],frame[1:3],frame[3:7],tuple(polygons))

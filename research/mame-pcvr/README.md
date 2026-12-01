@@ -14,3 +14,7 @@ The scene tap executes just before the original project/render calls, after the 
 4. Maintain ElSemi main branch unchanged. Full MAME build and real ROM/Quest testing still required.
 
 Sources: https://github.com/mamedev/mame/tree/mame0289 ; https://github.com/mamedev/mame/blob/mame0289/src/mame/sega/model2_v.cpp ; https://www.mamedev.org/legal.html .
+
+## Per-polygon geometry attribution (M2SCENE2)
+
+The exact 0.289 driver/header patch now associates each accepted polygon with its synchronous HLE object command's focus and object-to-view matrix. Direct-data commands are tagged separately; other raster sources are unknown. The active context is scoped and restored, not guessed from a later global focus. The original V1 trace remains readable without attribution. Matrix is NOT a camera-only transform. Save-state and live original ROM behavior remain unverified. Capture is post arcade clipping, so it cannot reconstruct omitted offscreen primitives.

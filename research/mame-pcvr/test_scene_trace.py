@@ -12,6 +12,17 @@ class SceneTests(unittest.TestCase):
         self.assertEqual([(p.window,p.bucket) for p in frame.polygons],[(1,2),(1,3),(0,0)])
         p=frame.polygons[0]
         self.assertEqual(p.texture,(0,1,2,3))
+        self.assertEqual([p.kind for p in frame.polygons],[1,2,0])
+        self.assertEqual(p.focus,(200.,180.))
+        self.assertEqual(p.matrix[-3:],(4.,5.,6.))
+        bad=rows.copy()
+        bad[2]=bad[2].replace("G\t0\t1\t200","G\t0\t1\t0")
+        with self.assertRaises(ValueError):
+            list(read_frames(bad))
+        with self.assertRaises(ValueError):
+            list(read_frames(rows[:2]+rows[3:]))
+        legacy=[line.replace("M2SCENE2","M2SCENE1") for line in rows if not line.startswith("G\t")]
+        self.assertEqual(list(read_frames(legacy))[0].polygons[0].kind,0)
         self.assertEqual(original_screen(frame,p,p.vertices[0]),(246,191))
         with self.assertRaises(ValueError):
             list(read_frames(rows[:-1]))

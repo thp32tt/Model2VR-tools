@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Independent opt-in local diagnostic scene tap for MAME 0.289.
 #pragma once
+#include "model2vr_geometry_source.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -23,7 +24,7 @@ public:
             rows_=std::make_unique<std::ostringstream>();
             rows_->imbue(std::locale::classic());
             *rows_<<std::setprecision(std::numeric_limits<float>::max_digits10);
-            *rows_<<"M2SCENE1\tBEGIN\t"<<frame<<'\t'<<cx<<'\t'<<cy
+            *rows_<<"M2SCENE2\tBEGIN\t"<<frame<<'\t'<<cx<<'\t'<<cy
                   <<'\t'<<l<<'\t'<<t<<'\t'<<r<<'\t'<<b<<'\n';
         }catch(...){rows_.reset();}
     }
@@ -44,6 +45,11 @@ public:
             for(auto edge:p.viewport)*rows_<<'\t'<<int(edge);
             for(auto center:p.center)*rows_<<'\t'<<int(center);
             *rows_<<'\n';
+            const auto& source=p.model2vr_source;
+            *rows_<<"G\t"<<count_<<'\t'<<unsigned(source.kind)
+                  <<'\t'<<source.focus_x<<'\t'<<source.focus_y;
+            for(float x:source.matrix)*rows_<<'\t'<<x;
+            *rows_<<'\n';
             for(unsigned j=0;j<p.num_vertices;++j){
                 const auto& v=p.v[j];
                 *rows_<<"V\t"<<count_<<'\t'<<j<<'\t'<<v.x<<'\t'<<v.y
@@ -55,7 +61,7 @@ public:
     void Finish() noexcept {
         if(!rows_||!count_)return;
         try{
-            *rows_<<"M2SCENE1\tEND\t"<<count_<<'\n';
+            *rows_<<"M2SCENE2\tEND\t"<<count_<<'\n';
             if(*rows_){
                 std::ofstream output(path_,std::ios::binary|std::ios::app);
                 if(output)output<<rows_->str();
