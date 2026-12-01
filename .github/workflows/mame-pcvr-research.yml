@@ -16,6 +16,9 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror scene_tap_test.cpp -o /tmp/m2scene
           MODEL2VR_MAME_SCENE_TRACE=/tmp/m2scene.tsv /tmp/m2scene
           python3 test_scene_trace.py /tmp/m2scene.tsv
+          python3 test_stereo_packet.py /tmp/m2scene.tsv /tmp/m2eyes.bin
+          g++ -std=c++17 -Wall -Wextra -Werror stereo_packet_test.cpp -o /tmp/m2packet
+          /tmp/m2packet /tmp/m2eyes.bin
       - name: Verify actual pinned upstream integration
         run: |
           mkdir -p /tmp/mame/src/mame/sega

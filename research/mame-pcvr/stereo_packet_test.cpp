@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "stereo_packet.hpp"
+#include <fstream>
+#include <iterator>
+int main(int argc,char** argv){
+    if(argc!=2)return 1;
+    std::ifstream f(argv[1],std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(f)),{});
+    model2vr_mame::StereoPacket p;
+    if(!model2vr_mame::ReadStereoPacket(bytes.data(),bytes.size(),p))return 2;
+    if(p.frame!=42||p.total!=2||p.selected!=1||p.triangles.size()!=1)return 3;
+    const auto& t=p.triangles.front();
+    if(t.polygon||t.bucket!=2||t.window!=1||t.texture[3]!=3||t.luma!=128||t.lod!=1||
+       t.vertices[0].clip[0]==t.vertices[0].clip[1])return 4;
+    if(model2vr_mame::ReadStereoPacket(bytes.data(),bytes.size()-1,p)||p.frame!=42)return 5;
+    auto invalid=bytes;invalid[28]=2;
+    if(model2vr_mame::ReadStereoPacket(invalid.data(),invalid.size(),p))return 6;
+    invalid=bytes;
+    invalid[52]=0;invalid[53]=0;invalid[54]=128;invalid[55]=127;
+    if(model2vr_mame::ReadStereoPacket(invalid.data(),invalid.size(),p))return 7;
+    return 0;
+}

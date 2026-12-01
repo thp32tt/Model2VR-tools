@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Native validated consumer of the offline diagnostic stereo geometry packet.
+#pragma once
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <vector>
+#include <cstddef>
+namespace model2vr_mame {
+struct EyeVertex {
+    std::array<float,4> clip[2]{};
+    std::array<float,2> uv{};
+};
+struct Triangle {
+    std::uint32_t polygon=0;
+    std::uint16_t bucket=0,window=0;
+    std::array<std::uint16_t,4> texture{};
+    std::uint32_t luma=0;
+    std::int32_t lod=0;
+    std::array<EyeVertex,3> vertices{};
+};
+struct StereoPacket {
+    std::uint64_t frame=0;
+    std::uint32_t total=0,selected=0;
+    std::vector<Triangle> triangles;
+};
+inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPacket& out){
+    static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
+    constexpr std::size_t header=28,record=144;
+    if(!bytes||size<header||std::memcmp(bytes,"M2EYE001",8)!=0)return false;
+    const auto u16=[](const std::uint8_t* p){return std::uint16_t(p[0]|(std::uint16_t(p[1])<<8));};
+    const auto u32=[](const std::uint8_t* p){
+        return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|
+            (std::uint32_t(p[2])<<16)|(std::uint32_t(p[3])<<24);
+    };
+    const auto total=u32(bytes+16),selected=u32(bytes+20),count=u32(bytes+24);
+    if(!total||total>32768||!selected||selected>total||count<selected||count>selected*6u||
+       size!=header+record*count)return false;
+    StereoPacket packet;
+    packet.frame=std::uint64_t(u32(bytes+8))|(std::uint64_t(u32(bytes+12))<<32);
+    packet.total=total;packet.selected=selected;
+    try{packet.triangles.resize(count);}catch(...){return false;}
+    std::uint32_t distinct=0,fan=0,last_id=0;
+    for(std::uint32_t i=0;i<count;++i){
+        const auto* p=bytes+header+record*i;
+        auto& t=packet.triangles[i];
+        t.polygon=u32(p);t.bucket=u16(p+4);t.window=u16(p+6);
+        for(unsigned j=0;j<4;++j)t.texture[j]=u16(p+8+j*2);
+        t.luma=u32(p+16);
+        const auto lod=u32(p+20);std::memcpy(&t.lod,&lod,4);
+        if(t.polygon>=total||t.window>255||t.luma>255||
+           (i&&t.polygon<last_id))return false;
+        if(!i||t.polygon!=last_id){
+            if(i){
+                const auto& prev=packet.triangles[i-1];
+                if(t.window>prev.window||(t.window==prev.window&&t.bucket<prev.bucket))return false;
+            }
+            ++distinct;fan=1;last_id=t.polygon;
+        }else{
+            const auto& prev=packet.triangles[i-1];
+            if(++fan>6||t.bucket!=prev.bucket||t.window!=prev.window||
+               t.texture!=prev.texture||t.luma!=prev.luma||t.lod!=prev.lod)return false;
+        }
+        unsigned offset=24;
+        auto read=[&](float& x){
+            const auto bits=u32(p+offset);offset+=4;std::memcpy(&x,&bits,4);
+            return std::isfinite(x)&&std::abs(x)<=1e12f;
+        };
+        for(auto& v:t.vertices){
+            for(auto& eye:v.clip)for(float& x:eye)if(!read(x))return false;
+            for(float& x:v.uv)if(!read(x))return false;
+        }
+        if(fan>1){
+            const auto& prev=packet.triangles[i-1];
+            const auto equal=[](const EyeVertex& a,const EyeVertex& b){
+                return a.clip[0]==b.clip[0]&&a.clip[1]==b.clip[1]&&a.uv==b.uv;
+            };
+            if(!equal(prev.vertices[0],t.vertices[0])||!equal(prev.vertices[2],t.vertices[1]))return false;
+        }
+    }
+    if(distinct!=selected)return false;
+    out=std::move(packet);return true;
+}
+}
