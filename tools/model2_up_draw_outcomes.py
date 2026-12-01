@@ -24,6 +24,7 @@ UP_TYPES = {
     "model2_d3d9_up_meta": "projected_xyzrhw",
     "model2_world_up_candidate": "fixed_xyz",
     "model2_d3d9_up_layout": "shader_decl",
+    "model2_d3d9_shader_buffer_layout": "shader_decl",
 }
 JOINS = {
     "model2_d3d9_cpu_up_join_batch": "projected_xyzrhw",
@@ -84,6 +85,7 @@ META = {
     "model2_d3d9_source_texture_shape_lineage": "texture_shape_lineage",
     "model2_d3d9_source_gpu_surface_lineage": "gpu_surface_lineage",
     "model2_d3d9_up_layout_frame": "layout_frame",
+    "model2_d3d9_shader_buffer_layout_frame": "layout_frame",
     "model2_d3d9_source_pass_context": "context",
     "model2_d3d9_cpu_up_matrix_identity": "matrix",
     "model2_d3d9_cpu_up_matrix_content": "content",
@@ -111,7 +113,7 @@ def shader_profile_candidate(rec):
     hi = rec.get("shader_digest_hi")
     fit = rec.get("projection_fit")
     quality = rec.get("projection_quality")
-    if (rec.get("kind") != "shader_decl" or rec.get("family") not in (3, 4) or
+    if (rec.get("kind") != "shader_decl" or rec.get("family") not in (1, 2, 3, 4) or
             rec.get("stride") != 32 or not all((lo, hi, fit, quality))):
         return None
     if lo[2] not in (1, 2, 3) or hi[2] != 0 or fit[0] != rec["join"][2]:
@@ -241,7 +243,7 @@ def audit_csv(path):
             )
             if (rec.get("source_frame") != frame or
                 rec.get("family") != family or caller != result_caller or
-                not caller or family not in (3, 4) or
+                not caller or family not in ((1, 2, 3, 4) if kind == "shader_decl" else (3, 4)) or
                 not source_layout_matches or
                 (phase is not None and not phase_matches) or
                 not scene_matches or
@@ -377,6 +379,7 @@ def audit_csv(path):
                              set(POPULATIONS) | set(META) | {
                 "project_original_source_gap",
                 "model2_d3d9_up_original_result",
+                "model2_d3d9_vb_original_result",
                 "model2_d3d9_original_present_result",
                 "model2_d3d9_original_scene_failed",
                 "model2_d3d9_original_draw_failed",
@@ -710,7 +713,8 @@ def audit_csv(path):
                 else:
                     caller = a1
                     family, stride = halves(a2)
-                if (caller > 0xffffffff or family not in (3, 4) or
+                valid_families = (1, 2) if event == "model2_d3d9_shader_buffer_layout" else (3, 4)
+                if (caller > 0xffffffff or family not in valid_families or
                     stride > 65536):
                     raise ValueError("invalid original UP caller/family")
                 once(rec, "caller", caller, a0)
@@ -719,9 +723,12 @@ def audit_csv(path):
                 if kind == "fixed_xyz":
                     once(rec, "source_fvf", a2, a0)
                 continue
-            if event == "model2_d3d9_up_original_result":
+            if event in ("model2_d3d9_up_original_result", "model2_d3d9_vb_original_result"):
+                if event == "model2_d3d9_vb_original_result" and rec.get("kind") != "shader_decl":
+                    continue
                 frame, family = halves(a3)
-                if (not frame or frame > 0xffffffff or family not in (3, 4) or
+                valid_families = (1, 2) if event == "model2_d3d9_vb_original_result" else (3, 4)
+                if (not frame or frame > 0xffffffff or family not in valid_families or
                     a1 > 0xffffffff or a2 > 0xffffffff or
                     frame <= observed_present_frame or "result" in rec):
                     raise ValueError("invalid/duplicate original UP Draw result")

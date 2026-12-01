@@ -503,6 +503,13 @@ class OriginalUPPhysicalOutcomeTest(unittest.TestCase):
         indexed[14] = event("model2_d3d9_source_draw_phase", 32, 8, 26, pack(0x2222, 4))
         indexed[15] = event("model2_d3d9_up_original_result", 32, 0, 0x2222, pack(8, 4))
         self.assertEqual(self.report(indexed)["shader_profile_candidates"][0]["original_draw_family"], 4)
+        buffer = list(events)
+        buffer[1] = event("model2_d3d9_shader_buffer_layout", 32, 0x2222, pack(2, 32), pack(2, 2))
+        buffer[2] = event("model2_d3d9_shader_buffer_layout_frame", 32, 8, 0x2222, 0)
+        buffer[14] = event("model2_d3d9_source_draw_phase", 32, 8, 26, pack(0x2222, 2))
+        buffer[15] = event("model2_d3d9_vb_original_result", 32, 0, 0x2222, pack(8, 2))
+        self.assertEqual(self.report(buffer)["shader_profile_candidates"][0]["original_draw_family"], 2)
+        self.assertFalse(self.report(buffer[:-1])["shader_profile_candidates"])
         events[9] = event("model2_d3d9_private_vs_digest_lo", 32, 1, 2, 0)
         self.assertFalse(self.report(events)["shader_profile_candidates"])
 

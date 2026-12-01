@@ -96,3 +96,7 @@ Optional local MODEL2VR_CAMERA_V4 uses exact main/offscreen target identity, D3D
 ## Small original world and sky draw continuation
 
 A single triangle or shared four-vertex quad no longer necessarily rejects the calibrated scene: the original Draw must freshly join every source corner with injective CPU evidence and match the previously admitted same-Present, same-projector, same-viewport optical fit to half a pixel, as well as calibrated W/depth and axis sign. World and sky use independent per-frame optical references. Small batches cannot establish their own first optical fit; no previous source vertices are reused. Existing CPU direct-world authentication still requires six independent observations by default.
+
+## Actual shader vertex/index-buffer evidence
+
+With MODEL2VR_CAPTURE_SHADER_DIGEST=1, the original buffer Draw families now use the exact same bounded read-only VB/IB window and CPU shader evaluation as calibrated replay. Their shader-layout witness and physical VB HRESULT are independently distinguished from UP in the private source audit; all four original Draw families can generate reviewed clip profile candidates. The original D3D9 UP/Buffer outcomes and Present still must authenticate the same witness. Ordinary fixed-function buffer reports are not promoted. Native CI now triggers on every calibrated shader/geometry header change.

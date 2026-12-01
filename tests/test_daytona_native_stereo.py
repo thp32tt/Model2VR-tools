@@ -1835,7 +1835,7 @@ class NativeStereoTest(unittest.TestCase):
         self.assertIn("d->SetTransform(D3DTS_VIEW,&saved_view)",gpu)
         self.assertIn("const void* vertices=(scene||clip_scene)?",gpu)
         self.assertIn("if(!profile_requested_ && bounded_up",gpu)
-        self.assertIn("joined.StableOriginalProjectionProvenance()",clip)
+        self.assertIn("joined.StableOriginalProjectionProvenance(prior_fit!=nullptr)",clip)
         self.assertIn("joined.common_geometry_command!=rule.geometry_command",clip)
         self.assertIn("ProjectCalibratedClip(camera",clip)
         self.assertIn("MODEL2VR_CAPTURE_SHADER_DIGEST",hooks)

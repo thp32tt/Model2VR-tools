@@ -1458,7 +1458,15 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                             void* caller,UINT stride,
                             D3DPRIMITIVETYPE topology,
                             UINT primitive_count,const void* vertices,
-                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count);
+                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count,
+                            const std::vector<std::uint32_t>* buffer_triangles=nullptr);
+inline bool PrivateShaderCaptureRequested()noexcept{
+    static const bool enabled=[] {
+        char value[4]{};
+        return GetEnvironmentVariableA("MODEL2VR_CAPTURE_SHADER_DIGEST",value,sizeof(value))==1u&&value[0]=='1';
+    }();
+    return enabled;
+}
 std::uint64_t ObserveUP(IDirect3DDevice9* dev,unsigned family,
                D3DPRIMITIVETYPE type,UINT primitive_count,void* caller,
                const void* vertices,UINT stride,const void* indices=nullptr,
@@ -1646,8 +1654,10 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
                             void* caller,UINT stride,
                             D3DPRIMITIVETYPE topology,
                             UINT primitive_count,const void* vertices,
-                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count) {
-    if(!dev || family<3u || family>4u)return 0u;
+                            const void* indices,D3DFORMAT index_format,UINT first,UINT vertex_count,
+                            const std::vector<std::uint32_t>* buffer_triangles) {
+    const bool buffer=family<=2u;
+    if(!dev||!family||family>4u||(buffer!=bool(buffer_triangles)))return 0u;
     const auto id=g_witness_serial.fetch_add(
         1u,std::memory_order_relaxed)+1u;
     // 0=unknown/error, 1=shader absent, 2=shader present.
@@ -1657,11 +1667,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
         vs_status=vs?2u:1u;
     // Explicit PRIVATE diagnostics only: report an actual shader digest
     // and strict pass-through semantic result, never shader bytecode.
-    static const bool capture_shader_digest=[]{
-        char value[4]{};
-        return GetEnvironmentVariableA("MODEL2VR_CAPTURE_SHADER_DIGEST",value,
-            sizeof(value))==1u && value[0]=='1';
-    }();
+    const bool capture_shader_digest=PrivateShaderCaptureRequested();
     m2vr::daytona::ShaderAffineVec diagnostic_affine{};
     bool affine_ready=false,numeric_ready=false;
     m2vr::daytona::ShaderEpilogue diagnostic_program{};
@@ -1710,7 +1716,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     }
     if(declaration)declaration->Release();
     LogOriginalSourcePassContext(dev,id);
-    m2vr::LogEvent("model2_d3d9_up_layout",id,CallerRva(caller),
+    m2vr::LogEvent(buffer?"model2_d3d9_shader_buffer_layout":"model2_d3d9_up_layout",id,CallerRva(caller),
         (std::uint64_t{family}<<32)|stride,
         (std::uint64_t{vs_status}<<40)|
         (std::uint64_t{ps_status}<<32)|count);
@@ -1736,7 +1742,10 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     const auto n=PrimitiveSourceElementCount(topology,limit);
     if(!n||n>max_vertices)return id;
     std::vector<std::uint32_t> sequence,triangle_ids;
-    if(family==4u){
+    if(buffer){
+        if(buffer_triangles->size()!=std::size_t(limit)*3u)return id;
+        triangle_ids=*buffer_triangles;
+    }else if(family==4u){
         if(!indices||(index_format!=D3DFMT_INDEX16&&index_format!=D3DFMT_INDEX32))return id;
         const unsigned index_bytes=index_format==D3DFMT_INDEX16?2u:4u;
         std::array<std::uint8_t,max_vertices*4> copy{};
@@ -1747,7 +1756,7 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     }else{
         sequence.resize(n);for(unsigned i=0;i<n;++i)sequence[i]=i;
     }
-    if(!ExpandOriginalTriangles(topology,limit,sequence,triangle_ids))return id;
+    if(!buffer&&!ExpandOriginalTriangles(topology,limit,sequence,triangle_ids))return id;
     std::array<DaytonaUPVertex,max_vertices> samples{};
     for(unsigned i=0;i<3u;++i){
         const auto source_offset=std::size_t(triangle_ids[i])*stride;
@@ -1758,14 +1767,14 @@ std::uint64_t ObserveUnknownUpLayout(IDirect3DDevice9* dev,unsigned family,
     }
     // First raw triangle remains the historical source witness. Never
     // manufacture missing shader output or log raw additional color bytes.
-    m2vr::LogEvent("model2_d3d9_up_position_source",id,CallerRva(caller),primitive_count,3u);
-    m2vr::LogEvent("model2_d3d9_up_layout_frame",id,
+    m2vr::LogEvent(buffer?"model2_d3d9_shader_buffer_position_source":"model2_d3d9_up_position_source",id,CallerRva(caller),primitive_count,3u);
+    m2vr::LogEvent(buffer?"model2_d3d9_shader_buffer_layout_frame":"model2_d3d9_up_layout_frame",id,
         g_present_count.load(std::memory_order_relaxed)+1u,CallerRva(caller),0u);
     for(unsigned i=0;i<3u;++i){
         const auto& v=samples[i];
-        m2vr::LogEvent("model2_d3d9_up_position",id,i,
+        m2vr::LogEvent(buffer?"model2_d3d9_shader_buffer_position":"model2_d3d9_up_position",id,i,
             PackPair(v.position[0],v.position[1]),PackPair(v.position[2],v.position[3]));
-        m2vr::LogEvent("model2_d3d9_up_uv",id,i,
+        m2vr::LogEvent(buffer?"model2_d3d9_shader_buffer_uv":"model2_d3d9_up_uv",id,i,
             PackPair(v.texcoord[0],v.texcoord[1]),0u);
     }
     std::array<m2vr::daytona::ShaderVec,max_vertices> clip_outputs{};
@@ -1865,7 +1874,22 @@ std::uint64_t ObserveBufferSource(IDirect3DDevice9* dev,unsigned family,
     if(!desc_ok)return 0u;
     const auto layout=DecodeWorldUpFVF(fvf,stride);
     const bool projected=ExactProjectedUPWorldFVF(fvf,stride);
-    if(!layout.eligible && !projected)return 0u; // no guessed declarations
+    if(!layout.eligible && !projected){
+        // Opt-in actual shader VB/IB evidence, using the very same exact
+        // declaration and read-only buffer window as the stereo renderer.
+        if(fvf!=0u||stride!=32u||!PrivateShaderCaptureRequested())return 0u;
+        try{
+            const unsigned limit=(std::min)(primitive_count,
+                static_cast<UINT>(ProjectDrawCorrelator::kMaxDiagnosticJoinTriangles));
+            std::vector<std::uint8_t> bytes;
+            std::vector<std::uint32_t> expanded;
+            if(!CopyOriginalShaderVBTopology(dev,family==2u,type,
+                family==2u?start_index:start_vertex,base_vertex,min_vertex,num_vertices,
+                limit,bytes,expanded))return 0u;
+            return ObserveUnknownUpLayout(dev,family,caller,stride,type,primitive_count,
+                bytes.data(),nullptr,D3DFMT_UNKNOWN,0,0,&expanded);
+        }catch(...){return 0u;}
+    }
     D3DMATRIX world{},view{};
     const bool transforms_ok=
         SUCCEEDED(dev->GetTransform(D3DTS_WORLD,&world)) &&

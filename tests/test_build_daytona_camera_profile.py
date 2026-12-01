@@ -67,3 +67,9 @@ class CameraProfileTest(unittest.TestCase):
         self.review["rules"][1]["pass"] = 4
         with self.assertRaisesRegex(ValueError, "overlapping"):
             build_profile(self.sha, self.reports, self.review)
+
+    def test_buffer_shader_profile_uses_original_buffer_family(self):
+        for stage in STAGES[:2]:
+            self.reports[stage]["shader_profile_candidates"][0]["original_draw_family"] = 2
+        self.review["rules"][0]["family"] = 2
+        self.assertIn("2 33 5 44 7 "+"b"*64, build_profile(self.sha,self.reports,self.review))

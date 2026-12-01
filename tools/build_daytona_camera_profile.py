@@ -151,8 +151,6 @@ def build_profile(exe_sha, reports, review):
         if rule.get("semantic_reviewed") is not True:
             raise ValueError("unreviewed render pass")
         if kind in (5, 6):
-            if family not in (3, 4):
-                raise ValueError("clip rules require UP or IndexedUP")
             key = candidate_key(dict(rule, original_draw_family=family, world_pass_authorized=False))
             if basis is None:
                 basis = key[-1]
