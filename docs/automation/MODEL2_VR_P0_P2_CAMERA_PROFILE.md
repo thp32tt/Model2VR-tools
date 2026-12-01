@@ -100,3 +100,7 @@ A single triangle or shared four-vertex quad no longer necessarily rejects the c
 ## Actual shader vertex/index-buffer evidence
 
 With MODEL2VR_CAPTURE_SHADER_DIGEST=1, the original buffer Draw families now use the exact same bounded read-only VB/IB window and CPU shader evaluation as calibrated replay. Their shader-layout witness and physical VB HRESULT are independently distinguished from UP in the private source audit; all four original Draw families can generate reviewed clip profile candidates. The original D3D9 UP/Buffer outcomes and Present still must authenticate the same witness. Ordinary fixed-function buffer reports are not promoted. Native CI now triggers on every calibrated shader/geometry header change.
+
+## V5 measured optics before the first small Draw
+
+Physical, same-witness projected camera fits are archived as normalized center/focal coordinates with independent sample counts per original Present. The local builder can produce V5 (`use_measured_optics=true`, exact V4 context fields required) only after two independent matching fits per required capture stage, rejecting conflicts. V5 bootstraps small world/sky Draws even before a large current-frame batch, but every current original vertex must still freshly join and match the measured optics within half a pixel, with original W/depth/axes checks. Historical evidence is not counted as a new physical source capture. No actual Daytona metric or optical values are shipped.

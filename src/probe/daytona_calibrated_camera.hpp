@@ -16,6 +16,9 @@ struct CameraRule {
     // Z mode is D3DZBUFFERTYPE + 1. '-' means no shader.
     unsigned target_kind=0,z_mode=0,blend_mode=0;
     std::string source_vs,source_ps;
+    // V5 independently measured normalized projection (cx,cy,fx,fy).
+    std::array<float,4> measured_optics{};
+    unsigned optical_samples=0;
 };
 struct CameraDrawContext {
     unsigned target_kind=0,z_mode=0,blend_mode=0,geometry=0;
@@ -69,9 +72,10 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
     CameraProfile p{};
     std::string version;
     if(!(in>>version>>p.exe_sha256)||
-       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2"&&version!="MODEL2VR_CAMERA_V3"&&version!="MODEL2VR_CAMERA_V4")||
+       (version!="MODEL2VR_CAMERA_V1"&&version!="MODEL2VR_CAMERA_V2"&&version!="MODEL2VR_CAMERA_V3"&&version!="MODEL2VR_CAMERA_V4"&&version!="MODEL2VR_CAMERA_V5")||
        !ValidDigest(p.exe_sha256))return false;
-    p.contextual=version=="MODEL2VR_CAMERA_V4";
+    const bool measured=version=="MODEL2VR_CAMERA_V5";
+    p.contextual=version=="MODEL2VR_CAMERA_V4"||measured;
     const unsigned max_pass=(p.contextual||version=="MODEL2VR_CAMERA_V3")?7u:version=="MODEL2VR_CAMERA_V2"?6u:4u;
     for(float& x:p.calibration.view_to_xr)if(!(in>>x))return false;
     if(!(in>>p.calibration.units_per_meter>>p.calibration.min_depth_m>>p.far_m>>p.count))
@@ -99,6 +103,16 @@ inline bool ReadCameraProfile(std::istream& in,CameraProfile& out) {
                (rule.source_ps!="-"&&!ValidDigest(rule.source_ps))||
                (ClipPass(rule.pass)&&rule.source_vs!=rule.vertex_shader_sha256)||
                (rule.pass==CalibratedPass::Hud&&rule.z_mode!=1u))return false;
+        }
+        if(measured&&ClipPass(rule.pass)){
+            if(!(in>>rule.optical_samples)||rule.optical_samples<6u||rule.optical_samples>384u)return false;
+            for(auto& x:rule.measured_optics)if(!(in>>x)||!std::isfinite(x))return false;
+            const auto& optics=rule.measured_optics;
+            if(optics[0]<-1.f||optics[0]>2.f||optics[1]<-1.f||optics[1]>2.f||
+               std::abs(optics[2])<.0001f||std::abs(optics[3])<.0001f||
+               std::abs(optics[2])>1000.f||std::abs(optics[3])>1000.f||
+               (optics[2]>0)!=(p.calibration.view_to_xr[0]>0)||
+               (optics[3]>0)!=(p.calibration.view_to_xr[4]<0))return false;
         }
         for(unsigned j=0;j<i;++j){
             const auto& prior=p.rules[j];

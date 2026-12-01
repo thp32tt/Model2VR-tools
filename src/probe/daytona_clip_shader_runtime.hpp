@@ -47,6 +47,24 @@ inline bool ClipFitAxes(const drawprobe::PerspectiveCandidate& fit,
     for(unsigned i=0;i<9;++i)if(std::abs(c.view_to_xr[i]-expected[i])>.01f)return false;
     return true;
 }
+// A V5 local profile supplies independently measured optics, not new
+// source vertices. The current Draw still needs its own complete CPU join.
+inline bool MeasuredOpticalFit(const CameraProfile& profile,const CameraRule& rule,
+    const D3DVIEWPORT9& vp,drawprobe::PerspectiveCandidate& out)noexcept{
+    if(!rule.optical_samples||!vp.Width||!vp.Height)return false;
+    const auto& m=rule.measured_optics;
+    drawprobe::PerspectiveCandidate fit{};
+    fit.accepted_samples=rule.optical_samples;
+    fit.center_x=float(vp.X)+m[0]*float(vp.Width);
+    fit.center_y=float(vp.Y)+m[1]*float(vp.Height);
+    fit.scale_x=m[2]*float(vp.Width);fit.scale_y=m[3]*float(vp.Height);
+    fit.depth_positive=profile.calibration.view_to_xr[8]<0.f;
+    fit.plausible=std::isfinite(fit.center_x)&&std::isfinite(fit.center_y)&&
+        std::isfinite(fit.scale_x)&&std::isfinite(fit.scale_y)&&
+        std::abs(fit.scale_x)>=1.f&&std::abs(fit.scale_y)>=1.f;
+    if(!ClipFitAxes(fit,profile.calibration))return false;
+    out=fit;return true;
+}
 // All 32-byte source vertices are copied before this call. Use the actual
 // same-thread original CPU projector batch, not guessed shader W as depth.
 inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRule& rule,
@@ -78,6 +96,12 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
             return false;
         if(original[i][2]<0.f||original[i][2]>original[i][3])return false;
     }
+    drawprobe::PerspectiveCandidate measured{};
+    if(rule.optical_samples){
+        if(!MeasuredOpticalFit(profile,rule,vp,measured))return false;
+        // Always enforce the measured profile, including the first Draw.
+        prior_fit=&measured;
+    }
     const auto joined=ThreadProjectDrawCorrelator().MatchTriangleList(
         CurrentProjectDrawEpoch(),screen.data(),corners,source_ids,prior_fit!=nullptr);
     if(!joined.StableOriginalProjectionProvenance(prior_fit!=nullptr)||
@@ -86,7 +110,7 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
        joined.common_geometry_command!=rule.geometry_command)return false;
     auto fit=FitSourcePerspective(joined.fit_samples.data(),joined.fit_sample_count,
         vp.X,vp.Y,vp.Width,vp.Height);
-    if(!fit.plausible&&prior_fit){
+    if(prior_fit&&(!fit.plausible||rule.optical_samples)){
         // A small or ill-conditioned object may use established optics,
         // but its own fresh projector witnesses must independently match
         // every actual vertex. No previous vertex/depth is reused.
@@ -101,6 +125,8 @@ inline bool ReprojectOriginalClipUP(const CameraProfile& profile,const CameraRul
             if(!std::isfinite(px)||!std::isfinite(py)||
                std::hypot(px-screen[i].x,py-screen[i].y)>.5f)return false;
         }
+        // The V5 measured optics are the reference for all Draws in this
+        // route; never claim a small Draw created a new six-point fit.
         fit=*prior_fit;
     }
     if(!ClipFitAxes(fit,profile.calibration))return false;

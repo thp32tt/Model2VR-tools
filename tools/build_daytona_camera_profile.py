@@ -119,6 +119,9 @@ def build_profile(exe_sha, reports, review):
     if not isinstance(rules, list) or not 1 <= len(rules) <= 128:
         raise ValueError("invalid reviewed pass list")
     contextual = any("target_kind" in rule for rule in rules)
+    measured_optics = review.get("use_measured_optics") is True
+    if measured_optics and not contextual:
+        raise ValueError("measured optics require exact contextual rules")
     lines, keys, basis = [], set(), None
     selectors = {}
     world = False
@@ -150,6 +153,7 @@ def build_profile(exe_sha, reports, review):
             prior.add(geometry)
         if rule.get("semantic_reviewed") is not True:
             raise ValueError("unreviewed render pass")
+        optical = None
         if kind in (5, 6):
             key = candidate_key(dict(rule, original_draw_family=family, world_pass_authorized=False))
             if basis is None:
@@ -159,6 +163,28 @@ def build_profile(exe_sha, reports, review):
             stages = ("race_a", "race_b") if kind == 5 else ("sky",)
             if any(all_candidates[stage].get(key, {}).get("distinct_original_present_frames", 0) < 2 for stage in stages):
                 raise ValueError("missing repeated original shader/CPU candidate")
+            if measured_optics:
+                fits = []
+                for stage in stages:
+                    item = all_candidates[stage][key]
+                    values = item.get("optical_fit_frames", [])
+                    if item.get("optical_fit_conflicts", 0) or len(values) < 2:
+                        raise ValueError("missing or conflicting independent optical fits")
+                    for value in values:
+                        if not isinstance(value, list) or len(value) != 5:
+                            raise ValueError("invalid measured optics")
+                        cx, cy, sx, sy = map(finite, value[:4])
+                        count = uint(value[4], 384)
+                        if count < 6 or not sx or not sy or not -1 <= cx <= 2 or not -1 <= cy <= 2:
+                            raise ValueError("invalid measured optics")
+                        fits.append((cx, cy, sx, sy, count))
+                median = [statistics.median(v[i] for v in fits) for i in range(4)]
+                if not median[2] or not median[3] or any(
+                    abs(v[0] - median[0]) > .001 or abs(v[1] - median[1]) > .001 or
+                    abs(v[2] / median[2] - 1) > .005 or abs(v[3] / median[3] - 1) > .005
+                    for v in fits):
+                    raise ValueError("independent optical fits disagree")
+                optical = (min(v[4] for v in fits), *median)
             if kind == 5:
                 # A world caller/command/VS identity must not also appear
                 # as a candidate in a user-attested negative control.
@@ -187,6 +213,8 @@ def build_profile(exe_sha, reports, review):
             raise ValueError("fixed-function world needs separate original camera evidence")
         if contextual:
             lines[-1] += f" {target} {z_mode} {blend} {vs} {ps}"
+        if optical is not None:
+            lines[-1] += " " + str(optical[0]) + " " + " ".join(f"{v:.9g}" for v in optical[1:])
     if not world or basis is None:
         raise ValueError("no independently reviewed clip world source")
     if manual_depth:
@@ -203,7 +231,7 @@ def build_profile(exe_sha, reports, review):
         raise ValueError("invalid calibrated clipping distances")
     a, b, c = basis
     matrix = f"{a} 0 0 0 {b} 0 0 0 {c}"
-    version = "MODEL2VR_CAMERA_V4" if contextual else ("MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2")
+    version = "MODEL2VR_CAMERA_V5" if measured_optics else ("MODEL2VR_CAMERA_V4" if contextual else ("MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2"))
     return ("\n".join([version, exe_sha, matrix,
                        f"{scale:.9g} {near:.9g} {far:.9g} {len(lines)}", *lines]) + "\n")
 

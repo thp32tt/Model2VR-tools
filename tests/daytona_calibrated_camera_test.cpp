@@ -102,20 +102,29 @@ int main(){
         lp.data(),rp.data(),lp.size(),fit,shared,6)||lp==rp)return 16;
     for(unsigned i=0;i<6;++i)for(unsigned j=16;j<32;++j)
         if(lp[32*i+j]!=original[32*i+j]||rp[32*i+j]!=original[32*i+j])return 17;
-    // A genuine small original draw cannot establish new camera optics,
+    // A genuine small_vertices original draw cannot establish new camera optics,
     // but a prior exact same-frame fit can verify every current vertex.
     const auto prior_fit=fit;
-    std::array<std::uint8_t,96> small{};
-    std::memcpy(small.data(),original.data(),small.size());
-    auto sl=small,sr=small;
+    std::array<std::uint8_t,96> small_vertices{};
+    std::memcpy(small_vertices.data(),original.data(),small_vertices.size());
+    auto sl=small_vertices,sr=small_vertices;
     if(ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit)||
-       sl!=small||sr!=small)return 29;
+       sl!=small_vertices||sr!=small_vertices)return 29;
     if(!ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit,
         nullptr,0,nullptr,nullptr,nullptr,&prior_fit)||sl==sr)return 30;
     auto wrong_fit=prior_fit;wrong_fit.center_x+=2;
-    sl=small;sr=small;
+    sl=small_vertices;sr=small_vertices;
     if(ReprojectOriginalClipUP(clip_profile,rule,frame,vp,1,sl.data(),sr.data(),sl.size(),fit,
-        nullptr,0,nullptr,nullptr,nullptr,&wrong_fit)||sl!=small||sr!=small)return 31;
+        nullptr,0,nullptr,nullptr,nullptr,&wrong_fit)||sl!=small_vertices||sr!=small_vertices)return 31;
+    auto measured_rule=rule;measured_rule.optical_samples=6;
+    measured_rule.measured_optics={.5f,.5f,.5f,-.5f};
+    sl=small_vertices;sr=small_vertices;
+    if(!ReprojectOriginalClipUP(clip_profile,measured_rule,frame,vp,1,
+        sl.data(),sr.data(),sl.size(),fit)||sl==sr)return 32;
+    measured_rule.measured_optics[0]=.6f;
+    sl=small_vertices;sr=small_vertices;
+    if(ReprojectOriginalClipUP(clip_profile,measured_rule,frame,vp,1,
+        sl.data(),sr.data(),sl.size(),fit)||sl!=small_vertices||sr!=small_vertices)return 33;
     std::istringstream v3("MODEL2VR_CAMERA_V3 "+digest+
         " 1 0 0 0 1 0 0 0 -1 10 .05 1000 2 3 30 5 123 7 "+digest+" 3 31 7");
     if(!ReadCameraProfile(v3,clip_profile)||clip_profile.Find(3,31)!=CalibratedPass::Composite)return 18;
@@ -153,5 +162,13 @@ int main(){
         " 1 0 0 0 1 0 0 0 -1 10 .05 1000 2 3 30 5 123 7 "+digest+
         " 1 2 0 "+digest+" - 3 30 4 1 2 0 "+digest+" -");
     if(ReadCameraProfile(overlap,clip_profile))return 28;
+    std::istringstream v5("MODEL2VR_CAMERA_V5 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 1 3 30 5 123 7 "+digest+
+        " 1 2 0 "+digest+" - 6 .5 .5 .5 -.5");
+    if(!ReadCameraProfile(v5,clip_profile)||clip_profile.rules[0].optical_samples!=6)return 34;
+    std::istringstream bad_v5("MODEL2VR_CAMERA_V5 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 1 3 30 5 123 7 "+digest+
+        " 1 2 0 "+digest+" - 6 .5 .5 -.5 -.5");
+    if(ReadCameraProfile(bad_v5,clip_profile))return 35;
     return 0;
 }

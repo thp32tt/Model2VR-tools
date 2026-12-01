@@ -73,3 +73,16 @@ class CameraProfileTest(unittest.TestCase):
             self.reports[stage]["shader_profile_candidates"][0]["original_draw_family"] = 2
         self.review["rules"][0]["family"] = 2
         self.assertIn("2 33 5 44 7 "+"b"*64, build_profile(self.sha,self.reports,self.review))
+
+    def test_measured_optics_bootstrap_from_both_races(self):
+        self.review["use_measured_optics"] = True
+        self.review["rules"][0].update(target_kind=1, z_mode=2, blend_mode=0,
+                                        source_vs="b"*64, source_ps="-")
+        for stage in STAGES[:2]:
+            self.reports[stage]["shader_profile_candidates"][0]["optical_fit_frames"] = [[.5,.5,.5,-.5,6],[.5,.5,.5,-.5,7]]
+        result = build_profile(self.sha,self.reports,self.review)
+        self.assertTrue(result.startswith("MODEL2VR_CAMERA_V5"))
+        self.assertIn(" 6 0.5 0.5 0.5 -0.5",result)
+        self.reports["race_b"]["shader_profile_candidates"][0]["optical_fit_frames"][1][2] = .6
+        with self.assertRaisesRegex(ValueError, "optical fits disagree"):
+            build_profile(self.sha,self.reports,self.review)

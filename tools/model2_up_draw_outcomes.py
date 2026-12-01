@@ -177,6 +177,7 @@ def audit_csv(path):
     examples = []
     shader_frames = defaultdict(set)
     depth_frames = defaultdict(dict)
+    optical_frames = defaultdict(dict)
     caller_frames = defaultdict(set)
     caller_ordinals = defaultdict(set)
     phase_owner = {}
@@ -322,6 +323,22 @@ def audit_csv(path):
                         if candidate not in shader_frames and len(shader_frames) >= MAX_CALLERS:
                             raise ValueError("original shader candidate capacity exceeded")
                         shader_frames[candidate].add(frame)
+                        cx, cy = float_pair(rec["projection_fit"][1])
+                        sx, sy = float_pair(rec["projection_fit"][2])
+                        width, height = halves(rec["context"][2])
+                        sample = (cx / width, cy / height, sx / width, sy / height,
+                                  rec["fit_population"][0])
+                        # Independently presented frames, not repeated polygons.
+                        optics = optical_frames[candidate]
+                        if frame in optics:
+                            old = optics[frame]
+                            if old is not None and (abs(sample[0] - old[0]) > .002 or
+                                    abs(sample[1] - old[1]) > .002 or
+                                    abs(sample[2] / old[2] - 1) > .01 or
+                                    abs(sample[3] / old[3] - 1) > .01):
+                                optics[frame] = None
+                        elif len(optics) < 128:
+                            optics[frame] = sample
                         depth = rec.get("clip_depth_fit")
                         if depth is not None and depth[2] == rec["fit_population"][1]:
                             near, far = float_pair(depth[0])
@@ -865,6 +882,8 @@ def audit_csv(path):
              "distinct_original_present_frames": len(frames),
              "clip_depth_fit_frames": [list(v) for v in depth_frames[key].values() if v is not None],
              "clip_depth_fit_conflicts": sum(v is None for v in depth_frames[key].values()),
+             "optical_fit_frames": [list(v) for v in optical_frames[key].values() if v is not None],
+             "optical_fit_conflicts": sum(v is None for v in optical_frames[key].values()),
              "world_pass_authorized": False}
             for key, frames in sorted(shader_frames.items())
         ],
