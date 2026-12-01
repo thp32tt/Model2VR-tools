@@ -30,3 +30,27 @@ jobs:
           grep -F 'model2vr_trace.PolygonBeforeProjection' /tmp/mame/src/mame/sega/model2_v.cpp
           grep -F 'poly->model2vr_source = raster->model2vr_active_source;' /tmp/mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_mame::GeometrySource model2vr_source' /tmp/mame/src/mame/sega/model2.h
+  windows-native-preview:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build standalone x64 D3D11 preview and producer
+        run: |
+          cmake -S research/mame-pcvr -B build-mame-preview -A x64
+          cmake --build build-mame-preview --config Release
+      - name: Execute actual WARP two-eye geometry rendering
+        shell: pwsh
+        run: |
+          $trace = Join-Path $env:RUNNER_TEMP "m2scene.tsv"
+          $packet = Join-Path $env:RUNNER_TEMP "m2eyes.bin"
+          $env:MODEL2VR_MAME_SCENE_TRACE = $trace
+          & .\build-mame-preview\Release\scene_tap_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python research/mame-pcvr/test_scene_trace.py $trace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python research/mame-pcvr/test_stereo_packet.py $trace $packet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build-mame-preview\Release\stereo_packet_test.exe $packet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build-mame-preview\Release\stereo_warp_test.exe $packet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

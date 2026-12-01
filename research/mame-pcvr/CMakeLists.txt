@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+cmake_minimum_required(VERSION 3.20)
+project(MamePcvrResearch LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+add_executable(scene_tap_test scene_tap_test.cpp)
+add_executable(stereo_packet_test stereo_packet_test.cpp)
+if(WIN32)
+  add_executable(stereo_warp_test stereo_warp_test.cpp)
+  target_link_libraries(stereo_warp_test PRIVATE d3d11 d3dcompiler)
+  target_compile_definitions(stereo_warp_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
