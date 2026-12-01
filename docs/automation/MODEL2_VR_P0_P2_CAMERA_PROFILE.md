@@ -104,3 +104,7 @@ With MODEL2VR_CAPTURE_SHADER_DIGEST=1, the original buffer Draw families now use
 ## V5 measured optics before the first small Draw
 
 Physical, same-witness projected camera fits are archived as normalized center/focal coordinates with independent sample counts per original Present. The local builder can produce V5 (`use_measured_optics=true`, exact V4 context fields required) only after two independent matching fits per required capture stage, rejecting conflicts. V5 bootstraps small world/sky Draws even before a large current-frame batch, but every current original vertex must still freshly join and match the measured optics within half a pixel, with original W/depth/axes checks. Historical evidence is not counted as a new physical source capture. No actual Daytona metric or optical values are shipped.
+
+## V6 shadow and world-effect pass routing
+
+Explicit reviewed V6 pass kinds 8/9 (fixed/clip shadow) and 10/11 (fixed/clip world effect) use the same calibrated world camera while preserving the exact original blend/stencil/depth/raster and pixel-shader state. Shadows require original Z depth; effects can use the original depth-disabled route. Neither shadow nor effect marks world color or increments world-scene proof. V6 requires exact contextual selectors and optional measured optics for clip passes, and still requires a real reviewed world pass. Contextual fixed-function vertex draws may retain an exact original pixel shader; legacy behavior is unchanged. Mixed world camera families remain conservatively gated pending physical source parity.

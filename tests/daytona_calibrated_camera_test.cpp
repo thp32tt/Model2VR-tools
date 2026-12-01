@@ -170,5 +170,22 @@ int main(){
         " 1 0 0 0 1 0 0 0 -1 10 .05 1000 1 3 30 5 123 7 "+digest+
         " 1 2 0 "+digest+" - 6 .5 .5 -.5 -.5");
     if(ReadCameraProfile(bad_v5,clip_profile))return 35;
+    std::istringstream v6("MODEL2VR_CAMERA_V6 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 3 3 30 5 123 7 "+digest+
+        " 1 2 0 "+digest+" - 0 3 30 9 123 8 "+digest+
+        " 1 2 1 "+digest+" - 0 3 31 10 1 1 1 - -");
+    if(!ReadCameraProfile(v6,clip_profile)||!clip_profile.contextual)return 36;
+    ctx={1,2,1,8,digest,"-"};
+    const auto* shadow=clip_profile.Resolve(3,30,ctx);
+    if(!shadow||!ShadowPass(shadow->pass)||!ClipPass(shadow->pass)||
+       !WorldCameraPass(shadow->pass)||WorldPass(shadow->pass))return 37;
+    ctx={1,1,1,0,"-","-"};
+    const auto* effect=clip_profile.Resolve(3,31,ctx);
+    if(!effect||!EffectPass(effect->pass)||!WorldCameraPass(effect->pass)||
+       WorldPass(effect->pass))return 38;
+    std::istringstream shadow_only("MODEL2VR_CAMERA_V6 "+digest+
+        " 1 0 0 0 1 0 0 0 -1 10 .05 1000 1 3 30 9 123 8 "+digest+
+        " 1 2 1 "+digest+" - 0");
+    if(ReadCameraProfile(shadow_only,clip_profile))return 39;
     return 0;
 }

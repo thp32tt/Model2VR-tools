@@ -391,13 +391,14 @@ public:
                     }catch(...){valid=false;}
                 }
             }
-            change_camera=pass==CalibratedPass::World || pass==CalibratedPass::Sky;
+            const bool world_camera=WorldCameraPass(pass);
+            change_camera=(world_camera&&!ClipPass(pass))||pass==CalibratedPass::Sky;
             calibrated_world=WorldPass(pass);
             const bool clip=ClipPass(pass);
-            if(valid && calibrated_world){
+            if(valid && world_camera){
                 DWORD z=0;
-                valid=depth_bound && SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) &&
-                      z==D3DZB_TRUE &&
+                valid=SUCCEEDED(d->GetRenderState(D3DRS_ZENABLE,&z)) &&
+                      ((EffectPass(pass)&&z==D3DZB_FALSE)||(depth_bound&&z==D3DZB_TRUE)) &&
                       (!calibrated_world_kind_||calibrated_world_kind_==(clip?2u:1u));
             }
             if(valid && (change_camera||clip)){
@@ -467,7 +468,7 @@ public:
                         if(valid){
                             std::memcpy(scratch_[1].data(),scratch_[0].data(),clip_bytes);
                             m2vr::drawprobe::PerspectiveCandidate fit{};
-                            auto& optical_epoch=calibrated_world?calibrated_clip_epoch_:calibrated_sky_epoch_;
+                            auto& optical_epoch=world_camera?calibrated_clip_epoch_:calibrated_sky_epoch_;
                             const m2vr::vrbridge::OriginalProjectionViewport viewport{
                                 original_vp.X,original_vp.Y,original_vp.Width,original_vp.Height};
                             const auto* reference=optical_epoch.Reference(calibrated_pose_.sequence,rule->projector,viewport);
@@ -493,11 +494,11 @@ public:
                 valid=original_vp.X==0 && original_vp.Y==0 &&
                     original_vp.Width==strict_bindings.Extent().Width && original_vp.Height==strict_bindings.Extent().Height &&
                     original_vp.MinZ==0.f && original_vp.MaxZ==1.f &&
-                    (pass!=CalibratedPass::World || depth_bound) &&
+                    (!WorldPass(pass) || depth_bound) &&
                     SUCCEEDED(d->GetFVF(&fvf)) &&
                     (fvf&D3DFVF_POSITION_MASK)==D3DFVF_XYZ &&
                     SUCCEEDED(d->GetVertexShader(&vs)) && !vs &&
-                    SUCCEEDED(d->GetPixelShader(&ps)) && !ps &&
+                    SUCCEEDED(d->GetPixelShader(&ps)) && (!ps||calibrated_profile_.contextual) &&
                     SUCCEEDED(d->GetTransform(D3DTS_VIEW,&saved_view)) &&
                     SUCCEEDED(d->GetTransform(D3DTS_PROJECTION,&saved_projection));
                 Drop(vs);Drop(ps);
@@ -509,7 +510,7 @@ public:
                         std::abs(std::abs(projection[11])-1.f)<1.e-5f &&
                         std::abs(projection[15])<1.e-5f;
                     // A single game camera must own the whole main world.
-                    if(valid&&calibrated_world){
+                    if(valid&&world_camera){
                         if(calibrated_fixed_view_ready_){
                             for(unsigned i=0;i<16;++i)
                                 if(std::abs(original[i]-calibrated_fixed_view_[i])>1.e-4f||
@@ -524,7 +525,7 @@ public:
                     for(unsigned eye=0;valid&&eye<2;++eye){
                         EyeMatrices matrices{};
                         valid=BuildCalibratedEye(original,calibrated_profile_,
-                            calibrated_pose_.eyes[eye],pass,matrices);
+                            calibrated_pose_.eyes[eye],world_camera?CalibratedPass::World:CalibratedPass::Sky,matrices);
                         if(valid){
                             std::memcpy(&eye_view[eye],matrices.view.data(),sizeof saved_view);
                             std::memcpy(&eye_projection[eye],matrices.projection.data(),sizeof saved_projection);
@@ -533,7 +534,7 @@ public:
                 }
             }
             if(!valid){Drop(original_depth);Drop(target);return;}
-            if(calibrated_world)calibrated_world_kind_=clip?2u:1u;
+            if(world_camera)calibrated_world_kind_=clip?2u:1u;
         }
         const bool bounded_up=source && stride>=16u && stride<=256u && count<=512u;
         const std::size_t bytes=bounded_up?std::size_t{count}*3u*stride:0u;

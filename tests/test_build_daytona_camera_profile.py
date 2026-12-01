@@ -86,3 +86,17 @@ class CameraProfileTest(unittest.TestCase):
         self.reports["race_b"]["shader_profile_candidates"][0]["optical_fit_frames"][1][2] = .6
         with self.assertRaisesRegex(ValueError, "optical fits disagree"):
             build_profile(self.sha,self.reports,self.review)
+
+    def test_shadow_effect_passes_do_not_create_world_ownership(self):
+        self.review["rules"][0].update(target_kind=1, z_mode=2, blend_mode=0,
+                                        source_vs="b"*64, source_ps="-")
+        self.review["rules"].append(dict(family=3, caller_rva=34, pass_=8,
+            semantic_reviewed=True,target_kind=1,z_mode=2,blend_mode=1,
+            source_vs="-",source_ps="-"))
+        self.review["rules"][1]["pass"] = 8
+        result = build_profile(self.sha,self.reports,self.review)
+        self.assertTrue(result.startswith("MODEL2VR_CAMERA_V6"))
+        self.assertIn("3 34 8 1 2 1 - -",result)
+        self.review["rules"][1]["z_mode"] = 1
+        with self.assertRaisesRegex(ValueError,"shadow selector"):
+            build_profile(self.sha,self.reports,self.review)

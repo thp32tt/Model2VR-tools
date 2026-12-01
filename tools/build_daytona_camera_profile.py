@@ -118,7 +118,10 @@ def build_profile(exe_sha, reports, review):
     rules = review["rules"]
     if not isinstance(rules, list) or not 1 <= len(rules) <= 128:
         raise ValueError("invalid reviewed pass list")
+    v6 = any(rule.get("pass", 0) in (8, 9, 10, 11) for rule in rules)
     contextual = any("target_kind" in rule for rule in rules)
+    if v6 and not contextual:
+        raise ValueError("shadow/effect passes require exact contextual rules")
     measured_optics = review.get("use_measured_optics") is True
     if measured_optics and not contextual:
         raise ValueError("measured optics require exact contextual rules")
@@ -126,7 +129,7 @@ def build_profile(exe_sha, reports, review):
     selectors = {}
     world = False
     for rule in rules:
-        family, caller, kind = uint(rule["family"], 4), uint(rule["caller_rva"]), uint(rule["pass"], 7)
+        family, caller, kind = uint(rule["family"], 4), uint(rule["caller_rva"]), uint(rule["pass"], 11)
         if not contextual:
             if (family, caller) in keys:
                 raise ValueError("duplicate original Draw rule")
@@ -141,12 +144,14 @@ def build_profile(exe_sha, reports, review):
             for value in (vs, ps):
                 if value != "-":
                     digest(value)
-            if kind in (5, 6) and vs != rule["vertex_shader_sha256"]:
+            if kind in (5, 6, 9, 11) and vs != rule["vertex_shader_sha256"]:
                 raise ValueError("clip selector does not match source shader")
             if kind == 3 and z_mode != 1:
                 raise ValueError("HUD selector must disable depth")
+            if kind in (8, 9) and z_mode != 2:
+                raise ValueError("shadow selector must use Z depth")
             selector = (family, caller, target, z_mode, blend, vs, ps)
-            geometry = uint(rule["geometry_command"]) if kind in (5, 6) else 0
+            geometry = uint(rule["geometry_command"]) if kind in (5, 6, 9, 11) else 0
             prior = selectors.setdefault(selector, set())
             if geometry in prior or (prior and (not geometry or 0 in prior)):
                 raise ValueError("overlapping contextual Draw rules")
@@ -154,13 +159,13 @@ def build_profile(exe_sha, reports, review):
         if rule.get("semantic_reviewed") is not True:
             raise ValueError("unreviewed render pass")
         optical = None
-        if kind in (5, 6):
+        if kind in (5, 6, 9, 11):
             key = candidate_key(dict(rule, original_draw_family=family, world_pass_authorized=False))
             if basis is None:
                 basis = key[-1]
             elif basis != key[-1]:
                 raise ValueError("conflicting measured camera axes")
-            stages = ("race_a", "race_b") if kind == 5 else ("sky",)
+            stages = ("sky",) if kind == 6 else ("race_a", "race_b")
             if any(all_candidates[stage].get(key, {}).get("distinct_original_present_frames", 0) < 2 for stage in stages):
                 raise ValueError("missing repeated original shader/CPU candidate")
             if measured_optics:
@@ -207,7 +212,7 @@ def build_profile(exe_sha, reports, review):
                         measured_depth.append((n, f))
                 world = True
             lines.append(f"{family} {caller} {kind} {key[2]} {key[3]} {key[4]}")
-        elif kind in (2, 3, 4, 7):
+        elif kind in (2, 3, 4, 7, 8, 10):
             lines.append(f"{family} {caller} {kind}")
         else:
             raise ValueError("fixed-function world needs separate original camera evidence")
@@ -215,6 +220,8 @@ def build_profile(exe_sha, reports, review):
             lines[-1] += f" {target} {z_mode} {blend} {vs} {ps}"
         if optical is not None:
             lines[-1] += " " + str(optical[0]) + " " + " ".join(f"{v:.9g}" for v in optical[1:])
+        elif v6 and kind in (5, 6, 9, 11):
+            lines[-1] += " 0"
     if not world or basis is None:
         raise ValueError("no independently reviewed clip world source")
     if manual_depth:
@@ -231,7 +238,7 @@ def build_profile(exe_sha, reports, review):
         raise ValueError("invalid calibrated clipping distances")
     a, b, c = basis
     matrix = f"{a} 0 0 0 {b} 0 0 0 {c}"
-    version = "MODEL2VR_CAMERA_V5" if measured_optics else ("MODEL2VR_CAMERA_V4" if contextual else ("MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2"))
+    version = "MODEL2VR_CAMERA_V6" if v6 else ("MODEL2VR_CAMERA_V5" if measured_optics else ("MODEL2VR_CAMERA_V4" if contextual else ("MODEL2VR_CAMERA_V3" if any(rule["pass"] == 7 for rule in rules) else "MODEL2VR_CAMERA_V2")))
     return ("\n".join([version, exe_sha, matrix,
                        f"{scale:.9g} {near:.9g} {far:.9g} {len(lines)}", *lines]) + "\n")
 

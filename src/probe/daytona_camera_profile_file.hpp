@@ -51,7 +51,8 @@ inline bool LoadLocalCameraProfile(bool& requested,CameraProfile& out) noexcept 
         if(n>=path.size())return false;
         std::ifstream file(std::filesystem::path(path.data()),std::ios::binary);
         if(!file)return false;
-        std::array<char,16385> bytes{};
+        // V6 can carry two shader identities and optical data per rule.
+        std::vector<char> bytes(65537u);
         file.read(bytes.data(),bytes.size());
         if(file.bad()||!file.eof()||file.gcount()<=0||
            file.gcount()>=static_cast<std::streamsize>(bytes.size()))return false;
