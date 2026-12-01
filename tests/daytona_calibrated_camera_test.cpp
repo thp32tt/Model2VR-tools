@@ -1,3 +1,4 @@
+#include "../src/probe/daytona_calibrated_targets.hpp"
 #include "../src/probe/daytona_calibrated_camera.hpp"
 #include "../src/probe/daytona_clip_shader_runtime.hpp"
 #include "../src/probe/daytona_fullscreen_copy.hpp"
@@ -187,5 +188,40 @@ int main(){
         " 1 0 0 0 1 0 0 0 -1 10 .05 1000 1 3 30 9 123 8 "+digest+
         " 1 2 1 "+digest+" - 0");
     if(ReadCameraProfile(shadow_only,clip_profile))return 39;
+
+    // Actual PS2 single texture + MAD directly to final color.
+    const std::uint32_t tint[]{0xffff0200u,
+        0x0200001fu,0x80000000u,0xb00f0000u,
+        0x0200001fu,0x90000000u,0xa00f0801u,
+        0x03000042u,0x800f0000u,0xb0e40000u,0xa0e40801u,
+        0x04000004u,0x800f0800u,0x80e40000u,0xa0e40002u,0xa0e40003u,
+        0xffffu};
+    PixelWorldAffineCopy tint_rule{};
+    if(PixelIdentityCopySampler(tint,std::size(tint),sampler)||
+       !PixelWorldAffineSampler(tint,std::size(tint),tint_rule)||
+       tint_rule.sampler!=1u||tint_rule.gain!=2u||tint_rule.bias!=3u)return 40;
+    if(!WorldAffineColorPreserved({.5f,.75f,1.f,1.f},{.25f,.25f,0.f,0.f})||
+       WorldAffineColorPreserved({0,1,1,1},{0,0,0,0})||
+       WorldAffineColorPreserved({1,1,1,1},{.1f,0,0,0})||
+       WorldAffineColorPreserved({1,1,1,.5f},{0,0,0,0}))return 41;
+    auto bad_tint=std::to_array(tint);bad_tint[13]=0x80e40001u;
+    if(PixelWorldAffineSampler(bad_tint.data(),bad_tint.size(),tint_rule))return 42;
+    const std::uint32_t mul_move[]{0xffff0200u,
+        0x0200001fu,0x80000000u,0xb00f0000u,
+        0x0200001fu,0x90000000u,0xa00f0801u,
+        0x03000042u,0x800f0000u,0xb0e40000u,0xa0e40801u,
+        0x03000005u,0x800f0001u,0xa0e40002u,0x80e40000u,
+        0x02000001u,0x800f0800u,0x80e40001u,0xffffu};
+    if(!PixelWorldAffineSampler(mul_move,std::size(mul_move),tint_rule)||
+       tint_rule.gain!=2u||tint_rule.bias!=2048u)return 43;
+    // Pure selection regression: a full six-resource pool cannot evict
+    // any identity already captured in the current original frame.
+    struct Slot{int source=0;std::uint64_t touched=0;};
+    std::array<Slot,3> slots{{{1,7},{2,8},{3,8}}};
+    if(ReusableEyeTarget(slots,8)!=&slots[0])return 44;
+    slots[0].touched=8;
+    if(ReusableEyeTarget(slots,8)!=nullptr)return 45;
+    slots[2].source=0;
+    if(ReusableEyeTarget(slots,8)!=&slots[2])return 46;
     return 0;
 }

@@ -9,9 +9,9 @@
 #include <cstdint>
 
 namespace m2vr::drawprobe {
-// Source matches are capped at 128 original triangles (384 points),
-// strictly below the 512-point same-thread CPU projector witness store.
-inline constexpr std::size_t kMaxOriginalProjectionSamples=384u;
+// Source matches are capped at 256 original triangles (768 corners),
+// strictly below the 1024-point same-thread CPU projector witness store.
+inline constexpr std::size_t kMaxOriginalProjectionSamples=768u;
 struct SourceProjectionSample {
     std::array<float,3> source_xyz{};
     std::array<float,2> screen_xy{};

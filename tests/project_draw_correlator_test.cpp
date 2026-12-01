@@ -425,7 +425,7 @@ int main(){
     // Previously 9+ original triangles were rejected even for complete
     // same-thread source projector data. A single larger actual D3D9 Draw
     // must remain one atomic two-eye/material/camera source transaction.
-    CHECK(ProjectDrawCorrelator::kMaxJoinTriangles==128u);
+    CHECK(ProjectDrawCorrelator::kMaxJoinTriangles==256u);
     ProjectDrawCorrelator larger{};
     std::array<ProjectedDrawVertex,kMaxOriginalProjectionSamples> screen64{};
     for(std::size_t i=0;i<screen64.size();++i){
@@ -439,13 +439,13 @@ int main(){
     }
     const auto joined64=larger.MatchTriangleList(
         123u,screen64.data(),screen64.size());
-    CHECK(joined64.inspected==128u && joined64.complete==128u);
+    CHECK(joined64.inspected==256u && joined64.complete==256u);
     CHECK(joined64.StableOriginalProjectionProvenance());
     CHECK(joined64.camera_sample_count==kMaxOriginalProjectionSamples);
     const auto fitted64=FitSourcePerspective(
         joined64.camera_samples.data(),joined64.camera_sample_count,
         0u,0u,640u,480u);
-    CHECK(fitted64.plausible && fitted64.accepted_samples==384u);
+    CHECK(fitted64.plausible && fitted64.accepted_samples==768u);
     CHECK(fitted64.rms_pixels<0.01f);
     CHECK(larger.MatchTriangleList(123u,screen64.data(),
           kMaxOriginalProjectionSamples+3u).inspected==0u);

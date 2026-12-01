@@ -345,7 +345,7 @@ public:
             }
             if(valid&&composite){
                 unsigned sampler=0;
-                valid=count==2u&&OriginalCopySampler(d,sampler)&&
+                valid=count==2u&&OriginalCopySampler(d,sampler,calibrated_profile_.contextual)&&
                     strict_bindings.HasWorldCopySource(sampler);
                 if(valid){
                     try{

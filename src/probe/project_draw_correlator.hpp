@@ -119,8 +119,8 @@ struct ProjectedSourceJoin {
 };
 class ProjectDrawCorrelator final {
 public:
-    static constexpr std::size_t kCapacity=512u;
-    static constexpr std::size_t kBuckets=1024u;
+    static constexpr std::size_t kCapacity=1024u;
+    static constexpr std::size_t kBuckets=2048u;
     static constexpr float kMaxDeltaPixels=0.25f;
     // Source projected by one original D3D9 Draw cannot be recycled by a
     // later Draw in the SAME Present merely because its XY matches again.
@@ -244,12 +244,12 @@ public:
             result.mixed_geometry_command?0u:common_geometry;
         return result;
     }
-    // One bounded authentic Draw up to 128 triangles, not a sequence of
-    // fabricated replays. The CPU source store can hold all 384 points.
+    // One bounded authentic Draw up to 256 triangles, not a sequence of
+    // fabricated replays. The CPU source store can hold all 768 corners.
     static constexpr std::size_t kMaxJoinTriangles=
         kMaxOriginalProjectionSamples/3u;
     // Passive diagnostics stay at eight triangles; only a separately
-    // authenticated world-source adapter may join all 128.
+    // authenticated world-source adapter may join all 256.
     static constexpr std::size_t kMaxDiagnosticJoinTriangles=8u;
     static_assert(kMaxOriginalProjectionSamples<=kCapacity);
     ProjectedTriangleBatchJoin MatchTriangleList(
@@ -265,9 +265,20 @@ public:
         std::array<std::uint32_t,kCapacity> source_vertex_ids{};
         // Reverse binding is equally important: one authentic original
         // vertex ID cannot borrow two DIFFERENT projector invocations.
-        std::array<std::uint32_t,kMaxOriginalProjectionSamples> observed_ids{};
-        std::array<std::size_t,kMaxOriginalProjectionSamples> observed_slots{};
-        std::size_t observed_count=0u;
+        // At most 768 distinct IDs in 2048 slots. Full-key equality is
+        // mandatory even when two source IDs hash to the same bucket.
+        struct ReverseEntry {std::uint32_t id=0;std::uint16_t capture=0;};
+        std::array<ReverseEntry,kBuckets> reverse{};
+        const auto find_reverse=[&](std::uint32_t id)->ReverseEntry*{
+            std::size_t at=(id*0x9e3779b1u)&(kBuckets-1u);
+            for(std::size_t tries=0;tries<reverse.size();++tries){
+                auto& item=reverse[at];
+                if(!item.capture||item.id==id)return &item;
+                at=(at+1u)&(kBuckets-1u);
+            }
+            return nullptr;
+        };
+        static_assert(kCapacity<65535u&&kMaxOriginalProjectionSamples<kBuckets);
         if(!vertices || !epoch || vertex_count<3u ||
            vertex_count%3u || vertex_count>3u*kMaxJoinTriangles)
             return batch;
@@ -288,12 +299,10 @@ public:
                     if(slot>=kCapacity ||
                        (visited[slot] && source_vertex_ids[slot]!=source_id))
                         alias=true;
-                    for(std::size_t previous=0;previous<observed_count;
-                        ++previous) {
-                        if(observed_ids[previous]==source_id &&
-                           observed_slots[previous]!=slot)
-                            alias=true;
-                    }
+                    const auto* reverse_entry=find_reverse(source_id);
+                    if(!reverse_entry||
+                       (reverse_entry->capture&&reverse_entry->capture!=slot+1u))
+                        alias=true;
                     // Also reject two distinct captures with the SAME
                     // original vertex ID inside the current triangle,
                     // before any of this triangle is committed.
@@ -321,11 +330,12 @@ public:
                         source_vertex_ids[slot]=original_vertex_ids
                             ?original_vertex_ids[i+v]
                             :static_cast<std::uint32_t>(i+v);
-                        // Bounded by kMaxOriginalProjectionSamples: the
-                        // batch never contains more than 384 vertices.
-                        observed_ids[observed_count]=source_vertex_ids[slot];
-                        observed_slots[observed_count]=slot;
-                        ++observed_count;
+                        // Commit only after all three vertex aliases
+                        // were checked. Hash collisions never hide an ID.
+                        auto* reverse_entry=find_reverse(source_vertex_ids[slot]);
+                        if(!reverse_entry)return {};
+                        *reverse_entry={source_vertex_ids[slot],
+                            static_cast<std::uint16_t>(slot+1u)};
                         // One camera fit sample per authentic source vertex,
                         // while the expanded world triangles retain repeats.
                         auto& fit=batch.fit_samples[batch.fit_sample_count++];

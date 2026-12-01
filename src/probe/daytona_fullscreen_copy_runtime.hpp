@@ -13,7 +13,8 @@ inline bool OriginalCopyRasterState(IDirect3DDevice9* d)noexcept{
         equals(D3DRS_FILLMODE,D3DFILL_SOLID)&&equals(D3DRS_COLORWRITEENABLE,15u)&&
         equals(D3DRS_WRAP0,0u);
 }
-inline bool OriginalCopySampler(IDirect3DDevice9* d,unsigned& sampler)noexcept{
+inline bool OriginalCopySampler(IDirect3DDevice9* d,unsigned& sampler,
+    bool reviewed_affine=false)noexcept{
     DWORD fvf=0;
     IDirect3DVertexShader9* vs=nullptr;
     const auto vhr=d->GetVertexShader(&vs);
@@ -30,8 +31,18 @@ inline bool OriginalCopySampler(IDirect3DDevice9* d,unsigned& sampler)noexcept{
         if(SUCCEEDED(ps->GetFunction(nullptr,&bytes))&&bytes>=4u&&
            bytes<=sizeof(code)&&bytes%4u==0){
             UINT actual=bytes;
-            ok=SUCCEEDED(ps->GetFunction(code.data(),&actual))&&actual==bytes&&
-                PixelIdentityCopySampler(code.data(),bytes/4u,sampler);
+            if(SUCCEEDED(ps->GetFunction(code.data(),&actual))&&actual==bytes){
+                ok=PixelIdentityCopySampler(code.data(),bytes/4u,sampler);
+                if(!ok&&reviewed_affine){
+                    PixelWorldAffineCopy affine{};
+                    ShaderVec gain{},bias{};
+                    ok=PixelWorldAffineSampler(code.data(),bytes/4u,affine)&&
+                        SUCCEEDED(d->GetPixelShaderConstantF(affine.gain,gain.data(),1))&&
+                        (affine.bias==2048u||SUCCEEDED(d->GetPixelShaderConstantF(
+                            affine.bias,bias.data(),1)))&&WorldAffineColorPreserved(gain,bias);
+                    if(ok)sampler=affine.sampler;
+                }
+            }
         }
         ps->Release();
     }else{

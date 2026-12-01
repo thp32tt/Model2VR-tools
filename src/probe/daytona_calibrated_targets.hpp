@@ -4,6 +4,7 @@
 #include <d3d9.h>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 namespace m2vr::daytona {
 template<class T> inline void ReleaseTarget(T*& p) noexcept {if(p){p->Release();p=nullptr;}}
 struct CalibratedColorTarget {
@@ -13,10 +14,11 @@ struct CalibratedColorTarget {
     std::array<IDirect3DTexture9*,2> eye_texture{};
     D3DSURFACE_DESC desc{};
     bool ready=false,world=false;
+    std::uint64_t touched=0;
     void Reset()noexcept{
         for(auto& p:eye)ReleaseTarget(p);
         for(auto& p:eye_texture)ReleaseTarget(p);
-        ReleaseTarget(texture);ReleaseTarget(source);ready=false;world=false;desc={};
+        ReleaseTarget(texture);ReleaseTarget(source);ready=false;world=false;desc={};touched=0;
     }
 };
 struct CalibratedDepthTarget {
@@ -24,9 +26,10 @@ struct CalibratedDepthTarget {
     std::array<IDirect3DSurface9*,2> eye{};
     D3DSURFACE_DESC desc{};
     bool ready=false,stencil=false;
+    std::uint64_t touched=0;
     void Reset()noexcept{
         for(auto& p:eye)ReleaseTarget(p);
-        ReleaseTarget(source);ready=false;stencil=false;desc={};
+        ReleaseTarget(source);ready=false;stencil=false;desc={};touched=0;
     }
 };
 inline bool EyeTargetLayout(const D3DSURFACE_DESC& x)noexcept{
@@ -37,6 +40,19 @@ inline bool EyeTargetSameExtent(const D3DSURFACE_DESC& a,const D3DSURFACE_DESC& 
     return a.Width==b.Width&&a.Height==b.Height&&
         a.MultiSampleType==b.MultiSampleType&&a.MultiSampleQuality==b.MultiSampleQuality;
 }
+// A previous-frame target is eligible for replacement only because
+// NextFrame revoked ALL its color/depth readiness and world ownership.
+// Current-frame targets can still be sampled or restored: never evict.
+template<class Target,std::size_t N>
+Target* ReusableEyeTarget(std::array<Target,N>& targets,std::uint64_t frame)noexcept{
+    Target* oldest=nullptr;
+    for(auto& item:targets){
+        if(!item.source)return &item;
+        if(item.touched!=frame&&(!oldest||item.touched<oldest->touched))
+            oldest=&item;
+    }
+    return oldest;
+}
 class CalibratedTargetPool {
 public:
     ~CalibratedTargetPool(){Reset();}
@@ -45,20 +61,23 @@ public:
     void Reset()noexcept{
         for(auto& t:colors_)t.Reset();
         for(auto& t:depths_)t.Reset();
+        frame_=1u;
     }
     void NextFrame()noexcept{
+        if(++frame_==0u){Reset();return;}
         for(auto& t:colors_){t.ready=false;t.world=false;}
         for(auto& t:depths_){t.ready=false;t.stencil=false;}
     }
     CalibratedColorTarget* Color(IDirect3DDevice9* d,IDirect3DSurface9* source,
                                  bool create)noexcept{
         if(!source)return nullptr;
-        CalibratedColorTarget* free=nullptr;
-        for(auto& t:colors_){
-            if(t.source==source)return &t;
-            if(!t.source&&!free)free=&t;
-        }
-        if(!create||!free||!d)return nullptr;
+        for(auto& t:colors_)if(t.source==source){t.touched=frame_;return &t;}
+        if(!create||!d)return nullptr;
+        auto* free=ReusableEyeTarget(colors_,frame_);
+        if(!free)return nullptr;
+        // Old contents are not ready in this frame. Release their COM
+        // resources before allocating the replacement; preserve other slots.
+        free->Reset();
         auto& t=*free;
         if(FAILED(source->GetDesc(&t.desc))||!EyeTargetLayout(t.desc)||
             !(t.desc.Usage&D3DUSAGE_RENDERTARGET))return nullptr;
@@ -94,17 +113,16 @@ public:
                 t.desc.MultiSampleType,t.desc.MultiSampleQuality,FALSE,&t.eye[i],nullptr);
             if(FAILED(hr)||!t.eye[i]){t.Reset();return nullptr;}
         }
-        t.source=source;source->AddRef();return &t;
+        t.source=source;source->AddRef();t.touched=frame_;return &t;
     }
     CalibratedDepthTarget* Depth(IDirect3DDevice9* d,IDirect3DSurface9* source,
                                  bool create)noexcept{
         if(!source)return nullptr;
-        CalibratedDepthTarget* free=nullptr;
-        for(auto& t:depths_){
-            if(t.source==source)return &t;
-            if(!t.source&&!free)free=&t;
-        }
-        if(!create||!free||!d)return nullptr;
+        for(auto& t:depths_)if(t.source==source){t.touched=frame_;return &t;}
+        if(!create||!d)return nullptr;
+        auto* free=ReusableEyeTarget(depths_,frame_);
+        if(!free)return nullptr;
+        free->Reset();
         auto& t=*free;
         if(FAILED(source->GetDesc(&t.desc))||!EyeTargetLayout(t.desc)||
             !(t.desc.Usage&D3DUSAGE_DEPTHSTENCIL))return nullptr;
@@ -112,15 +130,17 @@ public:
             if(FAILED(d->CreateDepthStencilSurface(t.desc.Width,t.desc.Height,
                 t.desc.Format,t.desc.MultiSampleType,t.desc.MultiSampleQuality,
                 FALSE,&e,nullptr))||!e){t.Reset();return nullptr;}
-        t.source=source;source->AddRef();return &t;
+        t.source=source;source->AddRef();t.touched=frame_;return &t;
     }
     CalibratedColorTarget* Texture(IDirect3DBaseTexture9* source)noexcept{
         if(!source)return nullptr;
-        for(auto& t:colors_)if(t.texture==source)return &t;
+        for(auto& t:colors_)if(t.texture==source){t.touched=frame_;return &t;}
         return nullptr;
     }
 private:
-    // Hard bounded resource allocation; no LRU eviction of live dependencies.
+    // Hard bounded resource allocation; only inactive previous-frame
+    // slots can be reclaimed. No LRU eviction of live dependencies.
+    std::uint64_t frame_=1u;
     std::array<CalibratedColorTarget,6> colors_{};
     std::array<CalibratedDepthTarget,6> depths_{};
 };
