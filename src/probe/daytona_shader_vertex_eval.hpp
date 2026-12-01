@@ -40,6 +40,7 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         if(type==6&&reg<8)return reg+5;
         return 16u;
     };
+    std::array<bool,4> predicate{},predicate_valid{};
     std::array<std::int32_t,4> address{};
     std::array<bool,4> address_valid{};
     std::int64_t loop_index=0;bool loop_index_valid=false,relative_error=false;
@@ -80,22 +81,33 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
     std::array<CallFrame,16> calls{};unsigned call_depth=0;
     unsigned budget=16384u;
     const auto boolean=[&](std::uint32_t token,bool& value){
+        if(ShType(token)==19u){
+            if(!ShPredicateScalar(token))return false;
+            const auto lane=(token>>16)&3u;
+            if(!predicate_valid[lane])return false;
+            value=predicate[lane];
+            if(((token>>24)&15u)==13u)value=!value;
+            return true;
+        }
         const auto reg=ShReg(token);
         if(reg>=16u||(!p.bool_defined[reg]&&!bools))return false;
         value=p.bool_defined[reg]?p.bool_immediate[reg]:(*bools)[reg];
         if(((token>>24)&15u)==13u)value=!value;
         return true;
     };
-    const auto comparison=[&](const ShaderEpilogue::Op& op,bool& value){
-        const auto a=read(op.src[0])[0],b=read(op.src[1])[0];
+    const auto compare_values=[&](float a,float b,unsigned control,bool& value){
         if(!valid(a)||!valid(b))return false;
-        switch(op.control){
+        switch(control){
         case 1:value=a>b;break;case 2:value=a==b;break;
         case 3:value=a>=b;break;case 4:value=a<b;break;
         case 5:value=a!=b;break;case 6:value=a<=b;break;
         default:return false;
         }
         return true;
+    };
+    const auto comparison=[&](const ShaderEpilogue::Op& op,bool& value){
+        const auto a=read(op.src[0])[0],b=read(op.src[1])[0];
+        return compare_values(a,b,op.control,value);
     };
     for(std::size_t pc=0;pc<p.ops.size();){
         if(!budget--)return false;
@@ -137,9 +149,10 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
                 --loop_depth;++pc;}
             continue;
         }
-        if(op.opcode==44u||op.opcode==45u){
+        if(op.opcode==44u||op.opcode==45u||op.opcode==96u){
             bool take=true;
             if(op.opcode==45u&&!comparison(op,take))return false;
+            if(op.opcode==96u&&!boolean(op.src[0],take))return false;
             if(!take){++pc;continue;}
             if(!loop_depth||loops[loop_depth-1].end!=op.target)return false;
             const auto& loop=loops[loop_depth-1];
@@ -152,19 +165,9 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
             if(op.opcode==42u){pc=op.target;continue;}
             bool condition=false;
             if(op.opcode==40u){
-                const auto reg=ShReg(op.src[0]);
-                if(reg>=16u||(!p.bool_defined[reg]&&!bools))return false;
-                condition=p.bool_defined[reg]?p.bool_immediate[reg]:(*bools)[reg];
-                if(((op.src[0]>>24)&15u)==13u)condition=!condition;
+                if(!boolean(op.src[0],condition))return false;
             }else{
-                const auto a=read(op.src[0])[0],b=read(op.src[1])[0];
-                if(!valid(a)||!valid(b))return false;
-                switch(op.control){
-                case 1:condition=a>b;break;case 2:condition=a==b;break;
-                case 3:condition=a>=b;break;case 4:condition=a<b;break;
-                case 5:condition=a!=b;break;case 6:condition=a<=b;break;
-                default:return false;
-                }
+                if(!comparison(op,condition))return false;
             }
             pc=condition?pc+1u:op.target;continue;
         }
@@ -173,6 +176,13 @@ inline bool EvaluateShaderVertex(const ShaderEpilogue& p,const ShaderConstants& 
         for(unsigned j=0;j<op.arity;++j)s[j]=read(op.src[j],op.relative[j]);
         if(relative_error)return false;
         const auto& a=s[0];const auto& b=s[1];const auto& c=s[2];
+        if(op.opcode==94u){
+            for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
+                // Do not invent a branch condition from an undefined lane.
+                predicate_valid[j]=compare_values(a[j],b[j],op.control,predicate[j]);
+            }
+            continue;
+        }
         if(op.opcode==46u){
             for(unsigned j=0;j<4;++j)if(op.dst&(1u<<(16+j))){
                 // Only stable integer addresses are accepted; fractional

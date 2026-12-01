@@ -27,11 +27,24 @@ inline bool ShSrc(std::uint32_t t)noexcept{
     return (t&0x80000000u)&&!(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&
         (m==0u||m==1u||m==11u||m==12u);
 }
+// D3D9 p0 is a four-component predicate register (type 19).
+// Branch instructions require a replicated scalar swizzle; NOT is legal.
+inline bool ShPredicateScalar(std::uint32_t t)noexcept{
+    const auto sw=(t>>16)&255u,mod=(t>>24)&15u;
+    return (t&0x80000000u)&&ShType(t)==19u&&ShReg(t)==0u&&
+        !(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&
+        (mod==0u||mod==13u)&&(sw==0u||sw==0x55u||sw==0xaau||sw==0xffu);
+}
+inline bool ShBoolCondition(std::uint32_t t)noexcept{
+    const auto mod=(t>>24)&15u;
+    return (t&0x80000000u)&&ShType(t)==14u&&ShReg(t)<16u&&
+        !(t&~(0x80000000u|ShRegMask|0x0fff0000u))&&(mod==0u||mod==13u);
+}
 inline unsigned ShArity(unsigned o)noexcept{
     switch(o){
     case 1:case 6:case 7:case 14:case 15:case 16:case 19:case 35:case 36:case 46:return 1;
     case 2:case 3:case 5:case 8:case 9:case 10:case 11:case 12:case 13:
-    case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:return 2;
+    case 17:case 20:case 21:case 22:case 23:case 24:case 32:case 33:case 94:return 2;
     case 4:case 18:return 3;
     default:return 0;
     }
@@ -115,7 +128,7 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
             i+=size;continue;
         }
         const auto op=instr&0xffffu,len=(instr>>24)&15u;
-        const auto controls=(op==41u||op==45u)?0x00070000u:0u;
+        const auto controls=(op==41u||op==45u||op==94u)?0x00070000u:0u;
         if((instr&(0xf0ff0000u&~controls))||len>n-i)return false;
         if(after_ret&&op!=30u)return false;
         if(!op&&!len)continue;
@@ -175,16 +188,15 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                     if(!after_ret||nesting||labels[reg]!=std::size_t(-1))return false;
                     labels[reg]=p.ops.size();after_ret=false;
                 }else if(op==26u){
-                    const auto src=code[i++],b=ShReg(src),modifier=(src>>24)&15u;
-                    if(!(src&0x80000000u)||ShType(src)!=14u||b>=16u||
-                       (src&~(0x80000000u|ShRegMask|0x0fff0000u))||
-                       (modifier!=0u&&modifier!=13u))return false;
-                    item.src[1]=src;p.bool_used[b]=true;
+                    const auto src=code[i++];
+                    if(ShBoolCondition(src))p.bool_used[ShReg(src)]=true;
+                    else if(!p.vs3||!ShPredicateScalar(src))return false;
+                    item.src[1]=src;
                 }
             }
             p.ops.push_back(item);continue;
         }
-        if(op==27u||op==29u||op==38u||op==39u||op==44u||op==45u){
+        if(op==27u||op==29u||op==38u||op==39u||op==44u||op==45u||op==96u){
             if(p.position_input==16||p.position==2048)return false;
             executed=true;p.has_flow=true;
             ShaderEpilogue::Op item{};item.opcode=op;
@@ -206,10 +218,10 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                 p.ops[begin].target=p.ops.size()+1u;item.target=begin;
                 --nesting;
                 for(std::size_t k=begin+1;k<p.ops.size();++k)
-                    if((p.ops[k].opcode==44u||p.ops[k].opcode==45u)&&
+                    if((p.ops[k].opcode==44u||p.ops[k].opcode==45u||p.ops[k].opcode==96u)&&
                        p.ops[k].target==begin)p.ops[k].target=p.ops.size()+1u;
             }else{
-                if(len!=(op==45u?2u:0u))return false;
+                if(len!=(op==45u?2u:op==96u?1u:0u))return false;
                 bool found_loop=false;
                 for(unsigned j=nesting;j>0;--j){
                     const auto begin=branches[j-1];
@@ -218,6 +230,11 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                     }
                 }
                 if(!found_loop)return false;
+                if(op==96u){ // BREAKP: scalar predicate, same loop target as BREAKC
+                    const auto src=code[i++];
+                    if(!p.vs3||!ShPredicateScalar(src))return false;
+                    item.src[0]=src;
+                }
                 if(op==45u){
                     item.control=(instr>>16)&7u;
                     if(!item.control||item.control>6)return false;
@@ -240,11 +257,10 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
                 if(nesting>=branches.size()||len!=(op==40u?1u:2u))return false;
                 item.arity=len;
                 if(op==40u){
-                    const auto src=code[i++],reg=ShReg(src),modifier=(src>>24)&15u;
-                    if(!(src&0x80000000u)||ShType(src)!=14u||reg>=16u||
-                       (src&~(0x80000000u|ShRegMask|0x0fff0000u))||
-                       (modifier!=0u&&modifier!=13u))return false;
-                    item.src[0]=src;p.bool_used[reg]=true;
+                    const auto src=code[i++];
+                    if(ShBoolCondition(src))p.bool_used[ShReg(src)]=true;
+                    else if(!p.vs3||!ShPredicateScalar(src))return false;
+                    item.src[0]=src;
                 }else{
                     item.control=(instr>>16)&7u;
                     if(!item.control||item.control>6)return false;
@@ -281,6 +297,11 @@ inline bool BuildShaderEpilogue(const std::uint32_t* code,std::size_t n,
         if(op==46u){
             if(ShType(item.dst)!=3u||ShReg(item.dst)!=0u||(item.dst&0x00100000u))return false;
             p.has_relative=true;
+        }else if(op==94u){ // SETP comparison writes selected p0 lanes
+            item.control=(instr>>16)&7u;
+            if(!p.vs3||ShType(item.dst)!=19u||ShReg(item.dst)!=0u||
+               (item.dst&0x00100000u)||!item.control||item.control>6u)return false;
+            p.has_flow=true; // numeric evaluator only
         }else if(!valid_reg(item.dst,true))return false;
         if(p.Pos(item.dst)){position_mask|=(item.dst>>16)&15u;rewrite.push_back(offset);}
         for(unsigned j=0;j<arity;++j){

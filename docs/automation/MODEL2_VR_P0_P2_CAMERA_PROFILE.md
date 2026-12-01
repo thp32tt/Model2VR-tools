@@ -112,3 +112,7 @@ Explicit reviewed V6 pass kinds 8/9 (fixed/clip shadow) and 10/11 (fixed/clip wo
 ## Runtime shader creation inventory and ABI correction
 
 Original private EXE inspection found isolated shader model version markers and no validated complete embedded shader programs. Runtime creation must be observed. `MODEL2VR_CAPTURE_SHADER_DIGEST=1` enables optional CreateVertexShader / CreatePixelShader metadata hooks (original EXE caller, primary device, no internal replay). The hooks record only digest, version, bounded instruction histogram and parser category; no raw code. SM1 or malformed streams are explicitly unclassified. ProcessVertices now uses SDK slot 85, not CreateVertexShader slot 91; compile-time SDK layout checks cover all three methods. Capture is diagnostic only, not proof of usage, calibration or native stereo. Use `python tools/model2_shader_inventory.py <private.csv>` locally.
+
+## VS3 predicate-controlled branches
+
+The numerical original-position evaluator now models per-component SETP comparisons and scalar predicate IF, CALLNZ and BREAKP, including logical NOT and uninitialized-lane rejection. Original bytecode and non-position operations remain on the GPU. Instruction-level predication and vertex texture reads are still unsupported; this is a bounded evaluator expansion, not complete shader coverage or original Daytona runtime proof. Reference: Microsoft D3D9 VS3 predicate register and shader instruction documentation.

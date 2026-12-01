@@ -182,5 +182,64 @@ int main(){
        v!=ShaderVec{6,7,8,9})return 26;
     ints[0]={2,1,12,0};
     if(EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints))return 27;
+
+    // VS3 SETP_GT p0.xy, v0, c0; IF p0.x; original GPU keeps
+    // the predicate and branching tokens while POSITION is redirected.
+    const std::uint32_t pred_branch[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x0301005eu,0xb0031000u,0x90e40000u,0xa0e40000u,
+        0x01000028u,0xb0001000u,
+        0x02000001u,0xe00f0000u,0x90e40000u,
+        0x0000002au,
+        0x03000005u,0xe00f0000u,0x90e40000u,0xa0e40001u,
+        0x0000002bu,0xffffu};
+    c[0]={1,4,0,0};c[1]={2,2,2,2};
+    if(!BuildShaderEpilogue(pred_branch,std::size(pred_branch),16,p)||
+       !p.has_flow||ShaderOutputAffine(p,c,affine)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position||
+       p.patched[8]!=pred_branch[8]||p.patched[12]!=pred_branch[12])return 28;
+    c[0][0]=3;
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{4,6,8,10})return 29;
+    auto inverted=std::to_array(pred_branch);inverted[12]=0xbd001000u;
+    if(!BuildShaderEpilogue(inverted.data(),inverted.size(),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position)return 30;
+    auto undefined=std::to_array(pred_branch);undefined[12]=0xb0aa1000u;
+    if(!BuildShaderEpilogue(undefined.data(),undefined.size(),16,p)||
+       EvaluateShaderVertex(p,c,vertex.data(),v))return 31;
+    auto bad_pred=std::to_array(pred_branch);bad_pred[12]=0xb0e41000u;
+    if(BuildShaderEpilogue(bad_pred.data(),bad_pred.size(),16,p))return 32;
+    // BREAKP leaves the owning loop when its freshly compared scalar is true.
+    const std::uint32_t predicate_loop[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x01000026u,0xf0000000u,
+        0x03000002u,0x800f0000u,0x80e40000u,0xa0e40000u,
+        0x0303005eu,0xb0011000u,0x80000000u,0xa0000001u,
+        0x01000060u,0xb0001000u,
+        0x00000027u,
+        0x02000001u,0xe00f0000u,0x80e40000u,0xffffu};
+    ints[0]={5,0,1,0};c[0]={1,1,1,1};c[1]={4,0,0,0};
+    if(!BuildShaderEpilogue(predicate_loop,std::size(predicate_loop),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v,nullptr,&ints)||
+       v!=ShaderVec{4,5,6,7})return 33;
+    // Conditional CALLNZ p0.x: both taken and not-taken paths.
+    const std::uint32_t predicate_call[]{0xfffe0300u,
+        0x0200001fu,0x80000000u,0x900f0000u,
+        0x0200001fu,0x80000000u,0xe00f0000u,
+        0x02000001u,0x800f0000u,0x90e40000u,
+        0x0301005eu,0xb0011000u,0x90000000u,0xa0000000u,
+        0x0200001au,0xa0e41000u,0xb0001000u,
+        0x02000001u,0xe00f0000u,0x80e40000u,
+        0x0000001cu,
+        0x0100001eu,0xa0e41000u,
+        0x03000002u,0x800f0000u,0x80e40000u,0xa0e40001u,
+        0x0000001cu,0xffffu};
+    c[0]={1,0,0,0};c[1]={1,1,1,1};
+    if(!BuildShaderEpilogue(predicate_call,std::size(predicate_call),16,p)||
+       !EvaluateShaderVertex(p,c,vertex.data(),v)||v!=ShaderVec{3,4,5,6})return 34;
+    c[0][0]=3;
+    if(!EvaluateShaderVertex(p,c,vertex.data(),v)||v!=position)return 35;
     return 0;
 }
