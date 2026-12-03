@@ -16,7 +16,9 @@
 namespace model2vr_mame {
 class SceneFrame {
 public:
-    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b) noexcept {
+    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true) noexcept
+        :left_(l),top_(t),right_(r),bottom_(b) {
+        if(!enabled)return;
         const char* path=std::getenv("MODEL2VR_MAME_SCENE_TRACE");
         if(!path||!*path||attempts_>=4)return;
         ++attempts_;
@@ -34,6 +36,25 @@ public:
         const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
         const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
         if(rows_&&!CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1))rows_.reset();
+    }
+    template<class Bitmap>
+    void Plane(const Bitmap& bitmap,bool foreground) noexcept {
+        if(!rows_)return;
+        if(left_<0||top_<0||right_<left_||bottom_<top_||
+           right_>=bitmap.width()||bottom_>=bitmap.height()||
+           right_-left_>=512||bottom_-top_>=512){rows_.reset();return;}
+        try{
+            auto& bytes=foreground?foreground_:background_;
+            if(!bytes.empty()){rows_.reset();return;}
+            bytes.reserve(std::size_t(right_-left_+1)*std::size_t(bottom_-top_+1)*4);
+            for(int y=top_;y<=bottom_;++y)for(int x=left_;x<=right_;++x){
+                const std::uint32_t pixel=bitmap.pix(y,x);
+                bytes.push_back(std::uint8_t(pixel>>16));
+                bytes.push_back(std::uint8_t(pixel>>8));
+                bytes.push_back(std::uint8_t(pixel));
+                bytes.push_back((!foreground||pixel!=0)?255:0);
+            }
+        }catch(...){rows_.reset();}
     }
     template<class Polygon>
     void PolygonBeforeProjection(const Polygon& p,int bucket,int window) noexcept {
@@ -66,21 +87,28 @@ public:
     }
     void Finish() noexcept {
         if(!rows_||!count_)return;
+        if(background_.empty()!=foreground_.empty()||
+           (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty())))return;
         try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.
             static constexpr char hex[]="0123456789abcdef";
-            if(!material_.empty()){
-                for(std::size_t i=0;i<material_.size();i+=256){
+            auto write_blocks=[&](char type,const std::vector<std::uint8_t>& bytes){
+                for(std::size_t i=0;i<bytes.size();i+=256){
                     char line[512];
-                    for(std::size_t j=0;j<256;++j){
-                        const auto v=material_[i+j];line[j*2]=hex[v>>4];line[j*2+1]=hex[v&15];
+                    const std::size_t count=bytes.size()-i<256?bytes.size()-i:256;
+                    for(std::size_t j=0;j<count;++j){
+                        const auto v=bytes[i+j];line[j*2]=hex[v>>4];line[j*2+1]=hex[v&15];
                     }
-                    *rows_<<"M\t"<<i<<'\t';rows_->write(line,512);*rows_<<'\n';
+                    *rows_<<type<<'\t'<<i<<'\t';rows_->write(line,count*2);*rows_<<'\n';
                 }
-            }
+            };
+            write_blocks('M',material_);
+            write_blocks('B',background_);
+            write_blocks('F',foreground_);
             *rows_<<"M2SCENE2\tEND\t"<<count_;
             if(!material_.empty())*rows_<<'\t'<<material_.size();
+            if(!background_.empty())*rows_<<'\t'<<background_.size();
             *rows_<<'\n';
             if(*rows_){
                 std::ofstream output(path_,std::ios::binary|std::ios::app);
@@ -93,7 +121,8 @@ private:
     inline static thread_local unsigned attempts_=0;
     unsigned count_=0;
     std::string path_;
-    std::vector<std::uint8_t> material_;
+    std::vector<std::uint8_t> material_,background_,foreground_;
+    int left_,top_,right_,bottom_;
     std::unique_ptr<std::ostringstream> rows_;
 };
 }

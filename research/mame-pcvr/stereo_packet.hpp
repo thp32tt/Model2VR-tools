@@ -29,12 +29,15 @@ struct StereoPacket {
     std::vector<Triangle> triangles;
     std::vector<std::uint8_t> material;
     bool source_depth=false;
+    std::uint32_t layer_left=0,layer_top=0,layer_width=0,layer_height=0;
+    std::vector<std::uint8_t> background,foreground;
 };
 inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPacket& out){
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
     constexpr std::size_t header=28;
     if(!bytes||size<header)return false;
-    const bool source_depth=std::memcmp(bytes,"M2EYE003",8)==0;
+    const bool layers=std::memcmp(bytes,"M2EYE004",8)==0;
+    const bool source_depth=layers||std::memcmp(bytes,"M2EYE003",8)==0;
     const bool material=source_depth||std::memcmp(bytes,"M2EYE002",8)==0;
     const std::size_t record=source_depth?156:144;
     if(!material&&std::memcmp(bytes,"M2EYE001",8)!=0)return false;
@@ -45,7 +48,19 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
     };
     const auto total=u32(bytes+16),selected=u32(bytes+20),count=u32(bytes+24);
     if(!total||total>32768||!selected||selected>total||count<selected||count>selected*6u||
-       size!=header+record*count+(material?MaterialBytes:0))return false;
+       (!layers&&size!=header+record*count+(material?MaterialBytes:0)))return false;
+    const std::size_t material_end=header+record*count+(material?MaterialBytes:0);
+    if(size<material_end)return false;
+    std::uint32_t left=0,top=0,w=0,h=0;
+    std::size_t plane_bytes=0;
+    if(layers){
+        if(size-material_end<16)return false;
+        const auto* b=bytes+material_end;
+        left=u32(b);top=u32(b+4);w=u32(b+8);h=u32(b+12);
+        if(left>511||top>511||!w||!h||w>512-left||h>512-top)return false;
+        plane_bytes=std::size_t(w)*h*4;
+        if(size-material_end!=16+2*plane_bytes)return false;
+    }
     StereoPacket packet;
     packet.frame=std::uint64_t(u32(bytes+8))|(std::uint64_t(u32(bytes+12))<<32);
     packet.total=total;packet.selected=selected;packet.source_depth=source_depth;
@@ -91,7 +106,17 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
     }
     if(distinct!=selected)return false;
     if(material){
-        try{packet.material.assign(bytes+header+record*count,bytes+size);}catch(...){return false;}
+        try{packet.material.assign(bytes+header+record*count,bytes+material_end);}catch(...){return false;}
+    }
+    if(layers){
+        const auto* bg=bytes+material_end+16;
+        const auto* fg=bg+plane_bytes;
+        for(std::size_t i=3;i<plane_bytes;i+=4)
+            if(bg[i]!=255||(fg[i]!=0&&fg[i]!=255))return false;
+        try{
+            packet.background.assign(bg,fg);packet.foreground.assign(fg,fg+plane_bytes);
+        }catch(...){return false;}
+        packet.layer_left=left;packet.layer_top=top;packet.layer_width=w;packet.layer_height=h;
     }
     out=std::move(packet);return true;
 }

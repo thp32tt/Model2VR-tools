@@ -17,6 +17,8 @@ from scene_trace import read_frames,MATERIAL_BYTES
 MAGIC=b"M2EYE001"
 MATERIAL_MAGIC=b"M2EYE002"
 DEPTH_MAGIC=b"M2EYE003"
+LAYER_MAGIC=b"M2EYE004"
+LAYER_HEADER=struct.Struct("<iiII")
 HEADER=struct.Struct("<8sQIII")
 TRIANGLE=struct.Struct("<IHH4HIi30f")
 DEPTH_TRIANGLE=struct.Struct("<IHH4HIi33f")
@@ -161,7 +163,20 @@ def build_packet(frame,profile):
         raise ValueError("no selected world geometry or excessive triangle count")
     if frame.material and len(frame.material)!=MATERIAL_BYTES:
         raise ValueError("invalid frame material")
-    return HEADER.pack(DEPTH_MAGIC if frame.material else MAGIC,frame.number,total,selected,triangles)+output+frame.material
+    magic=DEPTH_MAGIC if frame.material else MAGIC
+    layers=b''
+    if frame.background or frame.foreground:
+        left,top,right,bottom=frame.clip
+        w,h=right-left+1,bottom-top+1
+        if not frame.material or not (0<=left<=511 and 0<=top<=511 and 1<=w<=512-left and 1<=h<=512-top):
+            raise ValueError("invalid layer clip")
+        if len(frame.background)!=w*h*4 or len(frame.foreground)!=w*h*4:
+            raise ValueError("incomplete layers")
+        if any(a!=255 for a in frame.background[3::4]) or any(a not in (0,255) for a in frame.foreground[3::4]):
+            raise ValueError("invalid layer alpha")
+        magic=LAYER_MAGIC
+        layers=LAYER_HEADER.pack(left,top,w,h)+frame.background+frame.foreground
+    return HEADER.pack(magic,frame.number,total,selected,triangles)+output+frame.material+layers
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)

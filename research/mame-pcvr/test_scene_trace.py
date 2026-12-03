@@ -28,7 +28,16 @@ class SceneTests(unittest.TestCase):
         material_row=next(i for i,line in enumerate(rows) if line.startswith("M\t"))
         with self.assertRaises(ValueError):
             list(read_frames(rows[:material_row]+rows[material_row+1:]))
-        legacy=[line.replace("M2SCENE2","M2SCENE1") for line in rows if not line.startswith(("G\t","M\t"))]
+        self.assertEqual(len(frame.background),496*384*4)
+        self.assertEqual(frame.background[:4],bytes.fromhex("112233ff"))
+        self.assertEqual(frame.foreground[:4],bytes.fromhex("a1b2c3ff"))
+        self.assertEqual(frame.foreground[100*4:101*4],bytes(4))
+        b_row=next(i for i,line in enumerate(rows) if line.startswith("B\t"))
+        f_row=next(i for i,line in enumerate(rows) if line.startswith("F\t"))
+        for row in (b_row,f_row):
+            with self.assertRaises(ValueError):
+                list(read_frames(rows[:row]+rows[row+1:]))
+        legacy=[line.replace("M2SCENE2","M2SCENE1") for line in rows if not line.startswith(("G\t","M\t","B\t","F\t"))]
         legacy[-1]="M2SCENE1\tEND\t3\n"
         self.assertEqual(list(read_frames(legacy))[0].polygons[0].kind,0)
         self.assertEqual(original_screen(frame,p,p.vertices[0]),(246,191))

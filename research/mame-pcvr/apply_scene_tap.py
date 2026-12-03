@@ -15,7 +15,9 @@ def instrument_header(original):
         raise ValueError("Expected exact MAME 0.289 model2.h")
     s=original.decode("utf-8")
     edits=[
-        ('#include <algorithm>', '#include <algorithm>\n#include "model2vr_geometry_source.hpp"'),
+        ('#include <algorithm>', '#include <algorithm>\n#include "model2vr_geometry_source.hpp"\nnamespace model2vr_mame { class SceneFrame; }'),
+        ('void render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect);',
+         'void render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect, model2vr_mame::SceneFrame &model2vr_trace);'),
         ('struct model2_state::polygon\n{', 'struct model2_state::polygon\n{\n\tmodel2vr_mame::GeometrySource model2vr_source{};'),
         ('struct model2_state::raster_state\n{', 'struct model2_state::raster_state\n{\n\tmodel2vr_mame::GeometrySource model2vr_active_source{};'),
     ]
@@ -37,12 +39,17 @@ def instrument(original):
       ('polygon *poly = &raster->poly_list[raster->poly_list_index++];',
        'polygon *poly = &raster->poly_list[raster->poly_list_index++];\n\t\t\tpoly->model2vr_source = raster->model2vr_active_source;'),
       ('#include "model2.h"', '#include "model2.h"\n#include "model2vr_scene_tap.hpp"'),
+      ('void model2_state::render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect)',
+       'void model2_state::render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect, model2vr_mame::SceneFrame &model2vr_trace)'),
       ('\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;',
-       '\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;\n\n\tmodel2vr_mame::SceneFrame model2vr_trace(m_screen->frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom());\n\tmodel2vr_trace.Materials(m_palram.get(), m_colorxlat.get(), m_lumaram.get(), m_gamma_table, m_textureram0.begin(), m_textureram0.bytes(), m_textureram1.begin(), m_textureram1.bytes());'),
+       '\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;\n\n\tmodel2vr_trace.Materials(m_palram.get(), m_colorxlat.get(), m_lumaram.get(), m_gamma_table, m_textureram0.begin(), m_textureram0.bytes(), m_textureram1.begin(), m_textureram1.bytes());'),
       ('\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);',
        '\t\t\t\t\t\tmodel2vr_trace.PolygonBeforeProjection(*poly, z, window);\n\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);'),
-      ('\tm_renderer->wait("End of frame");',
-       '\tm_renderer->wait("End of frame");\n\tmodel2vr_trace.Finish();'),
+      ('\t/* tell the rasterizer we\'re starting a frame */',
+       '\tmodel2vr_mame::SceneFrame model2vr_trace(screen.frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom(), !m_render_test_mode && !m_render_done && m_raster->poly_list_index != 0);\n\tmodel2vr_trace.Plane(bitmap, false);\n\t/* tell the rasterizer we\'re starting a frame */'),
+      ('\t\trender_polygons(bitmap, cliprect);','\t\trender_polygons(bitmap, cliprect, model2vr_trace);'),
+      ('\t\tm_tiles->draw(screen, m_sys24_bitmap, cliprect, (layer<<1) | 1, 0, 0);\n\n\tcopybitmap_trans',
+       '\t\tm_tiles->draw(screen, m_sys24_bitmap, cliprect, (layer<<1) | 1, 0, 0);\n\n\tmodel2vr_trace.Plane(m_sys24_bitmap, true);\n\tmodel2vr_trace.Finish();\n\tcopybitmap_trans'),
     ]
     for old,new in edits:
         if s.count(old)!=1:
