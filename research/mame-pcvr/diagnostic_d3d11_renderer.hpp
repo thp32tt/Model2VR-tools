@@ -12,6 +12,7 @@ using Microsoft::WRL::ComPtr;
 struct PreviewEyePair {
     std::uint64_t frame=0;
     unsigned width=0,height=0;
+    bool layer_composited=false;
     std::array<ComPtr<ID3D11Texture2D>,2> colors{};
 };
 struct PreviewVertex {
@@ -208,15 +209,38 @@ float4 PS(P p):SV_Target {
                          D3D11_STENCIL_OP_INCR_SAT,D3D11_COMPARISON_EQUAL};
         depth.BackFace=depth.FrontFace;
         if(FAILED(device_->CreateDepthStencilState(&depth,order_.ReleaseAndGetAddressOf())))return false;
+        static constexpr char plane_shader[]=R"(
+Texture2D<float4> plane : register(t0);
+struct P { float4 pos:SV_Position; float2 uv:TEXCOORD0; };
+P VS(uint id:SV_VertexID) {
+    P p;p.uv=float2((id<<1)&2,id&2);
+    p.pos=float4(p.uv.x*2-1,1-p.uv.y*2,0,1);return p;
+}
+float4 PS(P p):SV_Target {
+    uint w,h;plane.GetDimensions(w,h);
+    uint2 xy=min(uint2(saturate(p.uv)*float2(w,h)),uint2(w-1,h-1));
+    float4 c=plane.Load(int3(xy,0));
+    if(c.a<0.5)discard;
+    return c;
+}
+)";
+        vs.Reset();ps.Reset();
+        if(FAILED(D3DCompile(plane_shader,sizeof(plane_shader)-1,nullptr,nullptr,nullptr,
+                "VS","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,vs.GetAddressOf(),nullptr))||
+           FAILED(D3DCompile(plane_shader,sizeof(plane_shader)-1,nullptr,nullptr,nullptr,
+                "PS","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,ps.GetAddressOf(),nullptr))||
+           FAILED(device_->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,plane_vs_.ReleaseAndGetAddressOf()))||
+           FAILED(device_->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,plane_ps_.ReleaseAndGetAddressOf())))return false;
         ready_=true;return true;
     }
-    bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out){
+    bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
         if(!ready_||!width||!height||width>4096||height>4096||
            !p.total||!p.selected||p.selected>p.total)return false;
         // Preflight and allocate both eyes before drawing; old output stays
         // untouched unless both new render targets have been produced.
         PreviewEyePair candidate;
         candidate.frame=p.frame;candidate.width=width;candidate.height=height;
+        candidate.layer_composited=composite_layers;
         std::array<ComPtr<ID3D11RenderTargetView>,2> rt;
         std::array<ComPtr<ID3D11DepthStencilView>,2> ds;
         std::array<ComPtr<ID3D11Buffer>,2> vb;
@@ -254,27 +278,57 @@ float4 PS(P p):SV_Target {
             if(FAILED(device_->CreateBuffer(&b,&data,board.GetAddressOf()))||
                FAILED(device_->CreateShaderResourceView(board.Get(),&view,material_view.GetAddressOf())))return false;
         }
+        std::array<ComPtr<ID3D11ShaderResourceView>,2> planes;
+        if(composite_layers){
+            const auto w=p.layer_width,h=p.layer_height;
+            if(p.layer_left>511||p.layer_top>511||!w||!h||w>512-p.layer_left||h>512-p.layer_top||
+               p.background.size()!=std::size_t(w)*h*4||p.foreground.size()!=p.background.size())return false;
+            for(std::size_t i=3;i<p.background.size();i+=4)
+                if(p.background[i]!=255||(p.foreground[i]!=0&&p.foreground[i]!=255))return false;
+            D3D11_TEXTURE2D_DESC desc=color;
+            desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            for(unsigned j=0;j<2;++j){
+                D3D11_SUBRESOURCE_DATA data{};
+                data.pSysMem=(j?p.foreground:p.background).data();data.SysMemPitch=w*4;
+                ComPtr<ID3D11Texture2D> texture;
+                if(FAILED(device_->CreateTexture2D(&desc,&data,texture.GetAddressOf()))||
+                   FAILED(device_->CreateShaderResourceView(texture.Get(),nullptr,planes[j].GetAddressOf())))return false;
+            }
+        }
         context_->ClearState();
         ID3D11ShaderResourceView* material_srv=material_view.Get();
-        context_->PSSetShaderResources(0,1,&material_srv);
-        context_->IASetInputLayout(layout_.Get());
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context_->VSSetShader(vs_.Get(),nullptr,0);
-        context_->PSSetShader(ps_.Get(),nullptr,0);
         context_->RSSetState(raster_.Get());
         const D3D11_VIEWPORT vp{0,0,float(width),float(height),0,1};
         context_->RSSetViewports(1,&vp);
-        context_->OMSetDepthStencilState(order_.Get(),0);
+        auto draw_plane=[&](ID3D11RenderTargetView* target,unsigned layer){
+            context_->OMSetRenderTargets(1,&target,nullptr);
+            context_->OMSetDepthStencilState(nullptr,0);
+            context_->IASetInputLayout(nullptr);
+            context_->VSSetShader(plane_vs_.Get(),nullptr,0);
+            context_->PSSetShader(plane_ps_.Get(),nullptr,0);
+            ID3D11ShaderResourceView* plane=planes[layer].Get();
+            context_->PSSetShaderResources(0,1,&plane);
+            context_->Draw(3,0);
+        };
         const float clear[4]={0,0,0,1};
         const UINT stride=sizeof(PreviewVertex),offset=0;
         for(unsigned eye=0;eye<2;++eye){
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
             context_->ClearDepthStencilView(ds[eye].Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
             ID3D11RenderTargetView* target=rt[eye].Get();
+            if(composite_layers)draw_plane(target,0);
             context_->OMSetRenderTargets(1,&target,ds[eye].Get());
+            context_->OMSetDepthStencilState(order_.Get(),0);
+            context_->IASetInputLayout(layout_.Get());
+            context_->VSSetShader(vs_.Get(),nullptr,0);
+            context_->PSSetShader(ps_.Get(),nullptr,0);
+            context_->PSSetShaderResources(0,1,&material_srv);
             ID3D11Buffer* buffer=vb[eye].Get();
             context_->IASetVertexBuffers(0,1,&buffer,&stride,&offset);
             context_->Draw(static_cast<UINT>(vertices[eye].size()),0);
+            if(composite_layers)draw_plane(target,1);
         }
         context_->ClearState();
         if(FAILED(device_->GetDeviceRemovedReason()))return false;
@@ -285,7 +339,8 @@ private:
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11VertexShader> vs_;
-    ComPtr<ID3D11PixelShader> ps_;
+    ComPtr<ID3D11PixelShader> ps_,plane_ps_;
+    ComPtr<ID3D11VertexShader> plane_vs_;
     ComPtr<ID3D11InputLayout> layout_;
     ComPtr<ID3D11RasterizerState> raster_;
     ComPtr<ID3D11DepthStencilState> order_;

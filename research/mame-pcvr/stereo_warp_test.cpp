@@ -136,6 +136,22 @@ int main(int argc,char** argv){
     material[LumaOffset+47]=48;
     if(!expect({27,77,177}))return 23;
     std::cout<<"WARP source-depth mip selection, trilinear and microtexture PASS\n";
+    // Opt-in flat diagnostic composition; not a calibrated world-space HUD.
+    if(!renderer.Render(textured,128,128,pair,true)||!pair.layer_composited)return 24;
+    for(unsigned e=0;e<2;++e){
+        std::vector<std::uint8_t> pixels;
+        if(!Readback(device.Get(),context.Get(),pair.colors[e].Get(),pixels))return 25;
+        auto at=[&](unsigned x,unsigned y,std::array<std::uint8_t,4> expected){
+            const auto i=std::size_t(y*128+x)*4;
+            return std::memcmp(pixels.data()+i,expected.data(),4)==0;
+        };
+        if(!at(0,0,{0xa1,0xb2,0xc3,255})||!at(127,127,{0x11,0x22,0x33,255})||
+           !at(64,64,{27,77,177,255}))return 26;
+    }
+    auto old_plane=pair.colors[0];
+    textured.foreground.pop_back();
+    if(renderer.Render(textured,128,128,pair,true)||pair.colors[0].Get()!=old_plane.Get())return 27;
+    std::cout<<"WARP original tile layer background/geometry/foreground order and invalid plane isolation PASS\n";
     // Add identical overlapping geometry with a different diagnostic
     // color. First-writer order must preserve the original output.
     auto overlap=p.triangles.front();overlap.polygon=1;overlap.luma=255;
