@@ -16,8 +16,10 @@ from scene_trace import read_frames,MATERIAL_BYTES
 
 MAGIC=b"M2EYE001"
 MATERIAL_MAGIC=b"M2EYE002"
+DEPTH_MAGIC=b"M2EYE003"
 HEADER=struct.Struct("<8sQIII")
 TRIANGLE=struct.Struct("<IHH4HIi30f")
+DEPTH_TRIANGLE=struct.Struct("<IHH4HIi33f")
 MAX_POLYGONS=32768
 MAX_TRIANGLES=MAX_POLYGONS*6
 
@@ -142,9 +144,16 @@ def build_packet(frame,profile):
             uv=tuple(vertex[3:])
             if len(uv)!=2 or not all(math.isfinite(x) and abs(x)<=1e12 for x in uv):
                 raise ValueError("invalid UV")
-            v.append(l+r+uv)
+            if frame.material:
+                source_z=vertex[2]
+                if not math.isfinite(source_z) or abs(source_z)>1e12:
+                    raise ValueError("invalid original depth")
+                v.append(l+r+uv+(source_z,))
+            else:
+                v.append(l+r+uv)
         for j in range(1,n-1):
-            output.extend(TRIANGLE.pack(index,p.bucket,p.window,*p.texture,p.luma,p.lod,
+            layout=DEPTH_TRIANGLE if frame.material else TRIANGLE
+            output.extend(layout.pack(index,p.bucket,p.window,*p.texture,p.luma,p.lod,
                 *(v[0]+v[j]+v[j+1])))
             triangles+=1
         selected+=1
@@ -152,7 +161,7 @@ def build_packet(frame,profile):
         raise ValueError("no selected world geometry or excessive triangle count")
     if frame.material and len(frame.material)!=MATERIAL_BYTES:
         raise ValueError("invalid frame material")
-    return HEADER.pack(MATERIAL_MAGIC if frame.material else MAGIC,frame.number,total,selected,triangles)+output+frame.material
+    return HEADER.pack(DEPTH_MAGIC if frame.material else MAGIC,frame.number,total,selected,triangles)+output+frame.material
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)

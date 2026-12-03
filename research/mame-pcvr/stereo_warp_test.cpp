@@ -59,13 +59,13 @@ int main(int argc,char** argv){
     material[ColorOffset+2*(8192+512+16)]=61;
     material[ColorOffset+2*(16384+768+16)]=117;
     auto& tri=textured.triangles[0];
-    tri.texture={0x4000,0,0x1020,0};
+    tri.texture={0x4000,0,0x1020,0};tri.lod=0;
     for(unsigned i=0;i<3;++i){
         const float x=i==0?-.6f:i==1?.6f:0.f;
         const float y=i==2?.6f:-.6f;
         tri.vertices[i].clip[0]={x,y,.5f,1.f};
         tri.vertices[i].clip[1]={x+.1f,y,.5f,1.f};
-        tri.vertices[i].uv={4.f,4.f};
+        tri.vertices[i].uv={4.f,4.f};tri.vertices[i].source_z=1.f;
     }
     if(!renderer.Render(textured,128,128,pair))return 12;
     std::array<std::vector<std::uint8_t>,2> tex;
@@ -100,6 +100,42 @@ int main(int argc,char** argv){
                (pixels[i]!=17||pixels[i+1]!=91||pixels[i+2]!=203))return 20;
     }
     std::cout<<"WARP exact solid and base-mip indexed texture RGB, checker and transparency PASS\n";
+    // Force mip 1 (depth sqrt(2) is not exact in the board log table):
+    // depth 2 gives mml=256; bias lod=128 gives mml=128.
+    textured.triangles.resize(1);textured.selected=1;
+    auto& miptri=textured.triangles[0];
+    miptri.texture={0x4000,0,0x1020,0};miptri.lod=128;
+    for(auto& v:miptri.vertices)v.source_z=2.f;
+    std::fill(material.begin()+SheetOffset,material.begin()+SheetOffset+SheetBytes,0x88);
+    std::fill(material.begin()+SheetOffset+SheetBytes,material.end(),0x44);
+    material[LumaOffset+64]=100;
+    material[ColorOffset+2*(256+50)]=73;
+    material[ColorOffset+2*(8192+512+50)]=129;
+    material[ColorOffset+2*(16384+768+50)]=211;
+    // At halfway between mip 0 (64) and mip 1 (128), filtered luminance index=48.
+    material[LumaOffset+48]=48;
+    material[ColorOffset+2*(256+24)]=27;
+    material[ColorOffset+2*(8192+512+24)]=77;
+    material[ColorOffset+2*(16384+768+24)]=177;
+    auto expect=[&](std::array<unsigned,3> rgb){
+        if(!renderer.Render(textured,128,128,pair))return false;
+        for(unsigned e=0;e<2;++e){
+            std::vector<std::uint8_t> pixels;
+            if(!Readback(device.Get(),context.Get(),pair.colors[e].Get(),pixels)||Visible(pixels)!=Visible(tex[e]))return false;
+            for(std::size_t i=0;i<pixels.size();i+=4)
+                if((pixels[i]||pixels[i+1]||pixels[i+2])&&
+                   (pixels[i]!=rgb[0]||pixels[i+1]!=rgb[1]||pixels[i+2]!=rgb[2]))return false;
+        }
+        return true;
+    };
+    if(!expect({73,129,211}))return 21;
+    miptri.lod=192;
+    if(!expect({27,77,177}))return 22;
+    // Microtexture blends at most 127/256, so 64 + (128-64)*127/256 = 95.
+    miptri.texture[0]|=4096;miptri.lod=384;
+    material[LumaOffset+47]=48;
+    if(!expect({27,77,177}))return 23;
+    std::cout<<"WARP source-depth mip selection, trilinear and microtexture PASS\n";
     // Add identical overlapping geometry with a different diagnostic
     // color. First-writer order must preserve the original output.
     auto overlap=p.triangles.front();overlap.polygon=1;overlap.luma=255;

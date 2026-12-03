@@ -13,6 +13,7 @@ namespace model2vr_mame {
 struct EyeVertex {
     std::array<float,4> clip[2]{};
     std::array<float,2> uv{};
+    float source_z=0;
 };
 struct Triangle {
     std::uint32_t polygon=0;
@@ -27,12 +28,15 @@ struct StereoPacket {
     std::uint32_t total=0,selected=0;
     std::vector<Triangle> triangles;
     std::vector<std::uint8_t> material;
+    bool source_depth=false;
 };
 inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPacket& out){
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
-    constexpr std::size_t header=28,record=144;
+    constexpr std::size_t header=28;
     if(!bytes||size<header)return false;
-    const bool material=std::memcmp(bytes,"M2EYE002",8)==0;
+    const bool source_depth=std::memcmp(bytes,"M2EYE003",8)==0;
+    const bool material=source_depth||std::memcmp(bytes,"M2EYE002",8)==0;
+    const std::size_t record=source_depth?156:144;
     if(!material&&std::memcmp(bytes,"M2EYE001",8)!=0)return false;
     const auto u16=[](const std::uint8_t* p){return std::uint16_t(p[0]|(std::uint16_t(p[1])<<8));};
     const auto u32=[](const std::uint8_t* p){
@@ -44,7 +48,7 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
        size!=header+record*count+(material?MaterialBytes:0))return false;
     StereoPacket packet;
     packet.frame=std::uint64_t(u32(bytes+8))|(std::uint64_t(u32(bytes+12))<<32);
-    packet.total=total;packet.selected=selected;
+    packet.total=total;packet.selected=selected;packet.source_depth=source_depth;
     try{packet.triangles.resize(count);}catch(...){return false;}
     std::uint32_t distinct=0,fan=0,last_id=0;
     for(std::uint32_t i=0;i<count;++i){
@@ -75,11 +79,12 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
         for(auto& v:t.vertices){
             for(auto& eye:v.clip)for(float& x:eye)if(!read(x))return false;
             for(float& x:v.uv)if(!read(x))return false;
+            if(source_depth&&!read(v.source_z))return false;
         }
         if(fan>1){
             const auto& prev=packet.triangles[i-1];
             const auto equal=[](const EyeVertex& a,const EyeVertex& b){
-                return a.clip[0]==b.clip[0]&&a.clip[1]==b.clip[1]&&a.uv==b.uv;
+                return a.clip[0]==b.clip[0]&&a.clip[1]==b.clip[1]&&a.uv==b.uv&&a.source_z==b.source_z;
             };
             if(!equal(prev.vertices[0],t.vertices[0])||!equal(prev.vertices[2],t.vertices[1]))return false;
         }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Native D3D11 geometry and base-mip material preview. HUD/LOD remain incomplete.
+// Native D3D11 geometry/material preview. HUD and live integration remain incomplete.
 // Use a dedicated D3D11 immediate context, never the running game's context.
 #pragma once
 #include "stereo_packet.hpp"
@@ -18,17 +18,19 @@ struct PreviewVertex {
     std::array<float,4> position,color;
     std::array<float,2> uv;
     std::array<std::uint32_t,4> header;
-    std::array<std::uint32_t,2> material;
+    std::array<std::uint32_t,3> material;
+    float source_z;
 };
 inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
                                   std::vector<PreviewVertex>& output){
     if(eye>1||p.triangles.empty()||p.triangles.size()>32768u*6u||
-       (!p.material.empty()&&p.material.size()!=MaterialBytes))return false;
+       (!p.material.empty()&&p.material.size()!=MaterialBytes)||
+       (p.source_depth&&p.material.empty()))return false;
     try{
         std::vector<PreviewVertex> vertices;
         vertices.reserve(p.triangles.size()*3);
         for(const auto& triangle:p.triangles){
-            if(triangle.luma>255)return false;
+            if(triangle.luma>255||triangle.lod< -1000000||triangle.lod>1000000)return false;
             const auto& h=triangle.texture;
             if(!p.material.empty()&&(h[0]&0x4000u)){
                 const unsigned width=32u<<(h[0]&7u),height=32u<<((h[0]>>3)&7u);
@@ -41,9 +43,11 @@ inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
                 .5f,1.f};
             for(const auto& v:triangle.vertices){
                 for(float x:v.clip[eye])if(!std::isfinite(x)||std::abs(x)>1e12f)return false;
-                for(float x:v.uv)if(!std::isfinite(x)||std::abs(x)>1000000.f)return false;
+                for(float x:v.uv)if(!std::isfinite(x)||std::abs(x)>65536.f)return false;
+                if(!std::isfinite(v.source_z)||std::abs(v.source_z)>1e12f)return false;
                 vertices.push_back({v.clip[eye],color,v.uv,{h[0],h[1],h[2],h[3]},
-                    {triangle.luma,p.material.empty()?0u:1u}});
+                    {triangle.luma,p.material.empty()?0u:p.source_depth?2u:1u,
+                     static_cast<std::uint32_t>(triangle.lod)},v.source_z});
             }
         }
         output=std::move(vertices);
@@ -63,14 +67,14 @@ public:
         static constexpr char shader[]=R"(
 // Board material semantics independently adapted from MAME 0.289
 // model2rd.ipp, BSD-3-Clause; R. Belmont, Olivier Galibert, ElSemi,
-// Angelo Salese, Matthew Daniels. Base mip only; no microtexture.
+// Angelo Salese, Matthew Daniels. Source-depth mip and microtexture.
 Buffer<uint> board : register(t0);
 struct V { float4 pos:POSITION; float4 col:COLOR; float2 uv:TEXCOORD0;
-           uint4 head:TEXCOORD1; uint2 mat:TEXCOORD2; };
+           uint4 head:TEXCOORD1; uint3 mat:TEXCOORD2; float source_z:TEXCOORD3; };
 struct P { float4 pos:SV_Position; nointerpolation float4 col:COLOR;
            float2 uv:TEXCOORD0; nointerpolation uint4 head:TEXCOORD1;
-           nointerpolation uint2 mat:TEXCOORD2; };
-P VS(V v) { P p; p.pos=v.pos; p.col=v.col; p.uv=v.uv; p.head=v.head; p.mat=v.mat; return p; }
+           nointerpolation uint3 mat:TEXCOORD2; float source_z:TEXCOORD3; };
+P VS(V v) { P p; p.pos=v.pos; p.col=v.col; p.uv=v.uv; p.head=v.head; p.mat=v.mat; p.source_z=v.source_z; return p; }
 uint byte_at(uint n) { return (board[n>>2]>>((n&3)*8))&255; }
 uint word_at(uint n) { return (board[n>>2]>>((n&2)*8))&65535; }
 float4 palette_color(uint h3,uint lum) {
@@ -103,15 +107,26 @@ uint3 axis_samples(int coord,uint width,bool mirror,bool wrap) {
     }
     return uint3(p0,p1,f);
 }
-uint sample_base(P p,bool transparent) {
+uint sample_level(P p,bool transparent,int level) {
     uint h=p.head.x;
     uint2 size=uint2(32u<<(h&7),32u<<((h>>3)&7));
     uint2 origin=uint2(32*(p.head.z&63),32*((p.head.z>>6)&31));
-    bool mx=(h&256)!=0,my=(h&512)!=0;
-    // Original raw UV is in eighth-texel units; 256 fixed units/texel.
-    uint3 u=axis_samples(int(p.uv.x*32.0),size.x,mx,(h&64)!=0&&!mx);
-    uint3 v=axis_samples(int(p.uv.y*32.0),size.y,my,(h&128)!=0&&!my);
+    int2 fixed_uv=int2(p.uv*32.0);
     uint sheet=(p.head.z>>12)&1;
+    if(level<0){
+        size=uint2(128,128);
+        origin=uint2(((p.head.z>>13)&1)*128,((p.head.z>>14)&3)*128);
+        fixed_uv=fixed_uv*(1<< (1<<((h>>10)&3)));
+        sheet^=1;
+    }else{
+        size>>=level;
+        origin=uint2(((int(origin.x)-2048)>>level)&2047,((int(origin.y)-1024)>>level)&1023);
+        fixed_uv>>=level;
+        sheet^=uint(level)&1;
+    }
+    bool mx=(h&256)!=0,my=(h&512)!=0;
+    uint3 u=axis_samples(fixed_uv.x,size.x,mx,(h&64)!=0&&!mx);
+    uint3 v=axis_samples(fixed_uv.y,size.y,my,(h&128)!=0&&!my);
     uint a=texel(origin,uint2(u.x,v.x),sheet);
     uint b=texel(origin,uint2(u.y,v.x),sheet);
     uint c=texel(origin,uint2(u.x,v.y),sheet);
@@ -128,6 +143,24 @@ uint sample_base(P p,bool transparent) {
     }
     return blend_tex(ab,cd,v.z);
 }
+static const int board_log_table[128]={0,2,5,8,11,14,16,19,22,25,27,30,33,35,38,40,43,46,48,51,53,56,58,61,63,65,68,70,73,75,77,80,82,84,87,89,91,93,96,98,100,102,104,106,109,111,113,115,117,119,121,123,125,127,129,132,134,136,138,140,141,143,145,147,149,151,153,155,157,159,161,162,164,166,168,170,172,173,175,177,179,181,182,184,186,188,189,191,193,194,196,198,200,201,203,205,206,208,209,211,213,214,216,218,219,221,222,224,225,227,229,230,232,233,235,236,238,239,241,242,244,245,247,248,250,251,253,254};
+int board_log2(float depth) {
+    uint bits=asuint(depth)>>16;
+    return (int(bits>>7)-127)*256+board_log_table[bits&127];
+}
+uint sample_material(P p,bool transparent) {
+    if(p.mat.y==1)return sample_level(p,transparent,0);
+    if(!(p.source_z>0.0)||!isfinite(p.source_z))discard;
+    int mml=board_log2(p.source_z)-asint(p.mat.z);
+    int max_level=4+int(min(p.head.x&7,(p.head.x>>3)&7));
+    int level=clamp(mml>>7,0,max_level);
+    uint t=sample_level(p,transparent,level);
+    if(mml>0&&level<max_level)
+        t=blend_tex(t,sample_level(p,transparent,level+1),uint(mml&127)*2);
+    else if((p.head.x&4096)!=0&&mml<0)
+        t=blend_tex(t,sample_level(p,transparent,-1),uint(min((-mml)>>((p.head.x>>10)&3),127)));
+    return t;
+}
 float4 PS(P p):SV_Target {
     if(p.mat.y==0)return p.col;
     uint h=p.head.x;
@@ -137,7 +170,7 @@ float4 PS(P p):SV_Target {
         if(transparent)discard;
         return palette_color(p.head.w,p.mat.x>>2);
     }
-    uint t=sample_base(p,transparent);
+    uint t=sample_material(p,transparent);
     if(transparent&&t<0x00400000)discard;
     uint lum=min(63u,byte_at(65536+((p.head.y&255)<<7)+((t&255)>>1))*p.mat.x/256);
     return palette_color(p.head.w,lum);
@@ -155,10 +188,11 @@ float4 PS(P p):SV_Target {
             {"COLOR",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,16,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,32,D3D11_INPUT_PER_VERTEX_DATA,0},
             {"TEXCOORD",1,DXGI_FORMAT_R32G32B32A32_UINT,0,40,D3D11_INPUT_PER_VERTEX_DATA,0},
-            {"TEXCOORD",2,DXGI_FORMAT_R32G32_UINT,0,56,D3D11_INPUT_PER_VERTEX_DATA,0}
+            {"TEXCOORD",2,DXGI_FORMAT_R32G32B32_UINT,0,56,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",3,DXGI_FORMAT_R32_FLOAT,0,68,D3D11_INPUT_PER_VERTEX_DATA,0}
         };
-        static_assert(sizeof(PreviewVertex)==64);
-        if(FAILED(device_->CreateInputLayout(layout,5,vs->GetBufferPointer(),vs->GetBufferSize(),
+        static_assert(sizeof(PreviewVertex)==72);
+        if(FAILED(device_->CreateInputLayout(layout,6,vs->GetBufferPointer(),vs->GetBufferSize(),
                 layout_.ReleaseAndGetAddressOf())))return false;
         D3D11_RASTERIZER_DESC raster{};
         raster.FillMode=D3D11_FILL_SOLID;raster.CullMode=D3D11_CULL_NONE;
