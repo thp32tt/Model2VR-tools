@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native validated consumer of the offline diagnostic stereo geometry packet.
 #pragma once
+#include "model2vr_material.hpp"
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -25,11 +26,14 @@ struct StereoPacket {
     std::uint64_t frame=0;
     std::uint32_t total=0,selected=0;
     std::vector<Triangle> triangles;
+    std::vector<std::uint8_t> material;
 };
 inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPacket& out){
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
     constexpr std::size_t header=28,record=144;
-    if(!bytes||size<header||std::memcmp(bytes,"M2EYE001",8)!=0)return false;
+    if(!bytes||size<header)return false;
+    const bool material=std::memcmp(bytes,"M2EYE002",8)==0;
+    if(!material&&std::memcmp(bytes,"M2EYE001",8)!=0)return false;
     const auto u16=[](const std::uint8_t* p){return std::uint16_t(p[0]|(std::uint16_t(p[1])<<8));};
     const auto u32=[](const std::uint8_t* p){
         return std::uint32_t(p[0])|(std::uint32_t(p[1])<<8)|
@@ -37,7 +41,7 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
     };
     const auto total=u32(bytes+16),selected=u32(bytes+20),count=u32(bytes+24);
     if(!total||total>32768||!selected||selected>total||count<selected||count>selected*6u||
-       size!=header+record*count)return false;
+       size!=header+record*count+(material?MaterialBytes:0))return false;
     StereoPacket packet;
     packet.frame=std::uint64_t(u32(bytes+8))|(std::uint64_t(u32(bytes+12))<<32);
     packet.total=total;packet.selected=selected;
@@ -81,6 +85,9 @@ inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPa
         }
     }
     if(distinct!=selected)return false;
+    if(material){
+        try{packet.material.assign(bytes+header+record*count,bytes+size);}catch(...){return false;}
+    }
     out=std::move(packet);return true;
 }
 }

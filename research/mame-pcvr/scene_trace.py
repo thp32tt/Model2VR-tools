@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Read complete, bounded local diagnostic scene frames. No metric claim."""
 import math
+MATERIAL_BYTES=0x4000+0xc000+0x8000+256+2*0x100000
 from dataclasses import dataclass
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Frame:
     crtc: tuple
     clip: tuple
     polygons: tuple
+    material: bytes=b''
 
 def read_frames(lines):
     frame=None
@@ -32,6 +34,7 @@ def read_frames(lines):
     verts=[]
     version=None
     geometry=None
+    material=bytearray()
     for row in lines:
         if len(row)>1024 or not row.endswith("\n"):
             raise ValueError("oversize or incomplete record")
@@ -45,7 +48,8 @@ def read_frames(lines):
                 raise ValueError("invalid frame")
             frame=values
             polygons=[]
-        elif t[0]=="P" and len(t)==17 and frame is not None and pending is None:
+            material=bytearray()
+        elif t[0]=="P" and len(t)==17 and frame is not None and pending is None and not material:
             v=tuple(map(int,t[1:]))
             idx,bucket,window,n,luma,lod=v[:6]
             if idx!=len(polygons) or idx>=32768 or not 3<=n<=8 or not 0<=bucket<=65535 or not 0<=window<=255 or not 0<=luma<=255:
@@ -80,10 +84,22 @@ def read_frames(lines):
                 p=pending
                 polygons.append(Polygon(p[1],p[2],p[4],p[5],p[6:10],p[10:14],p[14:16],tuple(verts),*geometry))
                 pending=None
-        elif t[:2]==[version,"END"] and len(t)==3 and frame is not None and pending is None:
+        elif t[0]=="M" and len(t)==3 and version=="M2SCENE2" and frame is not None and pending is None and polygons:
+            if int(t[1])!=len(material) or len(t[2])!=512 or len(material)>=MATERIAL_BYTES:
+                raise ValueError("material sequence or size")
+            data=bytes.fromhex(t[2])
+            if len(data)!=256:
+                raise ValueError("invalid material block")
+            material.extend(data)
+        elif t[:2]==[version,"END"] and len(t) in (3,4) and frame is not None and pending is None:
             if not polygons or int(t[2])!=len(polygons):
                 raise ValueError("frame count")
-            yield Frame(frame[0],frame[1:3],frame[3:7],tuple(polygons))
+            if material:
+                if len(t)!=4 or int(t[3])!=MATERIAL_BYTES or len(material)!=MATERIAL_BYTES:
+                    raise ValueError("incomplete material snapshot")
+            elif len(t)!=3:
+                raise ValueError("missing material snapshot")
+            yield Frame(frame[0],frame[1:3],frame[3:7],tuple(polygons),bytes(material))
             frame=None
         else:
             raise ValueError("invalid scene record")

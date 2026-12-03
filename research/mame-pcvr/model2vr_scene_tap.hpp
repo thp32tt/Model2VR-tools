@@ -2,6 +2,7 @@
 // Independent opt-in local diagnostic scene tap for MAME 0.289.
 #pragma once
 #include "model2vr_geometry_source.hpp"
+#include "model2vr_material.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +30,11 @@ public:
         }catch(...){rows_.reset();}
     }
     SceneFrame(const SceneFrame&)=delete;
+    void Materials(const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
+        const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
+        const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
+        if(rows_&&!CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1))rows_.reset();
+    }
     template<class Polygon>
     void PolygonBeforeProjection(const Polygon& p,int bucket,int window) noexcept {
         if(!rows_)return;
@@ -61,7 +67,21 @@ public:
     void Finish() noexcept {
         if(!rows_||!count_)return;
         try{
-            *rows_<<"M2SCENE2\tEND\t"<<count_<<'\n';
+            // M records follow all polygon rows; the final END publishes
+            // geometry and material together. Legacy geometry-only remains V2.
+            static constexpr char hex[]="0123456789abcdef";
+            if(!material_.empty()){
+                for(std::size_t i=0;i<material_.size();i+=256){
+                    char line[512];
+                    for(std::size_t j=0;j<256;++j){
+                        const auto v=material_[i+j];line[j*2]=hex[v>>4];line[j*2+1]=hex[v&15];
+                    }
+                    *rows_<<"M\t"<<i<<'\t';rows_->write(line,512);*rows_<<'\n';
+                }
+            }
+            *rows_<<"M2SCENE2\tEND\t"<<count_;
+            if(!material_.empty())*rows_<<'\t'<<material_.size();
+            *rows_<<'\n';
             if(*rows_){
                 std::ofstream output(path_,std::ios::binary|std::ios::app);
                 if(output)output<<rows_->str();
@@ -73,6 +93,7 @@ private:
     inline static thread_local unsigned attempts_=0;
     unsigned count_=0;
     std::string path_;
+    std::vector<std::uint8_t> material_;
     std::unique_ptr<std::ostringstream> rows_;
 };
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import pathlib,sys,unittest
-from scene_trace import read_frames,original_screen
+from scene_trace import read_frames,original_screen,MATERIAL_BYTES
 class SceneTests(unittest.TestCase):
     def test_cpp_fixture(self):
         with pathlib.Path(sys.argv[1]).open() as f:
@@ -21,7 +21,15 @@ class SceneTests(unittest.TestCase):
             list(read_frames(bad))
         with self.assertRaises(ValueError):
             list(read_frames(rows[:2]+rows[3:]))
-        legacy=[line.replace("M2SCENE2","M2SCENE1") for line in rows if not line.startswith("G\t")]
+        self.assertEqual(len(frame.material),MATERIAL_BYTES)
+        self.assertEqual(frame.material[0x2000:0x2002],bytes([0x41,0x0c]))
+        self.assertEqual(frame.material[98560:98564],bytes.fromhex("78563412"))
+        self.assertEqual(frame.material[98560+0x100000:98564+0x100000],bytes.fromhex("01efcdab"))
+        material_row=next(i for i,line in enumerate(rows) if line.startswith("M\t"))
+        with self.assertRaises(ValueError):
+            list(read_frames(rows[:material_row]+rows[material_row+1:]))
+        legacy=[line.replace("M2SCENE2","M2SCENE1") for line in rows if not line.startswith(("G\t","M\t"))]
+        legacy[-1]="M2SCENE1\tEND\t3\n"
         self.assertEqual(list(read_frames(legacy))[0].polygons[0].kind,0)
         self.assertEqual(original_screen(frame,p,p.vertices[0]),(246,191))
         with self.assertRaises(ValueError):

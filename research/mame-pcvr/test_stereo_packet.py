@@ -25,12 +25,15 @@ class StereoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"mixed"):
             build_packet(self.frame,self.profile)
         packet=build_packet(self.object_only,self.profile)
-        self.assertEqual(HEADER.unpack_from(packet),(MAGIC,42,2,1,1))
+        self.assertEqual(HEADER.unpack_from(packet),(MATERIAL_MAGIC,42,2,1,1))
         values=TRIANGLE.unpack_from(packet,HEADER.size)
         self.assertEqual(values[:9],(0,2,1,0,1,2,3,128,1))
         self.assertNotEqual(values[9:13],values[13:17])
         self.assertEqual(values[17:19],(0.,0.))
-        self.assertEqual(len(packet),HEADER.size+TRIANGLE.size)
+        self.assertEqual(len(packet),HEADER.size+TRIANGLE.size+MATERIAL_BYTES)
+        self.assertEqual(packet[-MATERIAL_BYTES:],self.frame.material)
+        legacy=build_packet(dataclasses.replace(self.object_only,material=b''),self.profile)
+        self.assertEqual(HEADER.unpack_from(legacy)[0],MAGIC)
         self.assertEqual(camera_point(self.profile,self.object_only.polygons[0],
             self.object_only.polygons[0].vertices[0]),(-.01,10/180/10,-1.))
         Path(sys.argv[2]).write_bytes(packet)

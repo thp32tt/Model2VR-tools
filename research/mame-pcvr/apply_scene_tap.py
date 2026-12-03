@@ -38,7 +38,7 @@ def instrument(original):
        'polygon *poly = &raster->poly_list[raster->poly_list_index++];\n\t\t\tpoly->model2vr_source = raster->model2vr_active_source;'),
       ('#include "model2.h"', '#include "model2.h"\n#include "model2vr_scene_tap.hpp"'),
       ('\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;',
-       '\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;\n\n\tmodel2vr_mame::SceneFrame model2vr_trace(m_screen->frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom());'),
+       '\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;\n\n\tmodel2vr_mame::SceneFrame model2vr_trace(m_screen->frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom());\n\tmodel2vr_trace.Materials(m_palram.get(), m_colorxlat.get(), m_lumaram.get(), m_gamma_table, m_textureram0.begin(), m_textureram0.bytes(), m_textureram1.begin(), m_textureram1.bytes());'),
       ('\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);',
        '\t\t\t\t\t\tmodel2vr_trace.PolygonBeforeProjection(*poly, z, window);\n\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);'),
       ('\tm_renderer->wait("End of frame");',
@@ -61,7 +61,7 @@ def main():
     original_header=driver_header.read_bytes()
     output=instrument(original)
     header_output=instrument_header(original_header)
-    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp")
+    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp")
     headers={target.with_name(n):Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise SystemExit("Refusing to overwrite existing scene tap headers")

@@ -12,9 +12,10 @@ import struct
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from scene_trace import read_frames
+from scene_trace import read_frames,MATERIAL_BYTES
 
 MAGIC=b"M2EYE001"
+MATERIAL_MAGIC=b"M2EYE002"
 HEADER=struct.Struct("<8sQIII")
 TRIANGLE=struct.Struct("<IHH4HIi30f")
 MAX_POLYGONS=32768
@@ -149,7 +150,9 @@ def build_packet(frame,profile):
         selected+=1
     if not selected or triangles>MAX_TRIANGLES:
         raise ValueError("no selected world geometry or excessive triangle count")
-    return HEADER.pack(MAGIC,frame.number,total,selected,triangles)+output
+    if frame.material and len(frame.material)!=MATERIAL_BYTES:
+        raise ValueError("invalid frame material")
+    return HEADER.pack(MATERIAL_MAGIC if frame.material else MAGIC,frame.number,total,selected,triangles)+output+frame.material
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)

@@ -27,6 +27,14 @@ int main(){
     }
     if(active.kind!=GeometryKind::Unknown)return 4;
     model2vr_mame::SceneFrame valid(42,0,0,0,0,495,383);
+    static std::uint16_t palette[PaletteBytes/2]{},colors[ColorBytes/2]{};
+    static std::uint8_t luma[LumaBytes]{},gamma[GammaBytes]{};
+    static std::uint32_t sheet0[SheetBytes/4]{},sheet1[SheetBytes/4]{};
+    palette[0x1000]=1|(2<<5)|(3<<10);
+    for(unsigned i=0;i<256;++i)gamma[i]=static_cast<std::uint8_t>(i);
+    colors[1*256+32]=17;colors[8192+2*256+32]=91;colors[16384+3*256+32]=203;
+    luma[0]=64;sheet0[0]=0x12345678;sheet1[0]=0xabcdef01;
+    valid.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
     valid.PolygonBeforeProjection(p,2,1);
     p.model2vr_source=GeometrySource::Direct();
     valid.PolygonBeforeProjection(p,3,1);

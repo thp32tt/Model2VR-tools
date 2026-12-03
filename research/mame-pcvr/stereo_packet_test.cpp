@@ -9,6 +9,8 @@ int main(int argc,char** argv){
     model2vr_mame::StereoPacket p;
     if(!model2vr_mame::ReadStereoPacket(bytes.data(),bytes.size(),p))return 2;
     if(p.frame!=42||p.total!=2||p.selected!=1||p.triangles.size()!=1)return 3;
+    std::array<std::uint8_t,4> color{};
+    if(!model2vr_mame::SolidColor(p.material,3,128,color)||color!=std::array<std::uint8_t,4>{17,91,203,255})return 8;
     const auto& t=p.triangles.front();
     if(t.polygon||t.bucket!=2||t.window!=1||t.texture[3]!=3||t.luma!=128||t.lod!=1||
        t.vertices[0].clip[0]==t.vertices[0].clip[1])return 4;
