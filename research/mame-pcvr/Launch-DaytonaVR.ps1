@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Local developer test launcher. No ROM download, inferred camera or motor output.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$RomPath,
+    [ValidateSet('Desktop','Capture','VR')][string]$Mode='Desktop',
+    [string]$CameraProfile,
+    [string]$WheelProfile,
+    [string]$NativeInputProfile,
+    [string]$CaptureDirectory,
+    [string]$WheelProbeId,
+    [ValidateRange(0,86400)][int]$DriveStartSeconds=0,
+    [switch]$Preclip,
+    [switch]$VerifyOnly
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference='Stop'
+
+function Get-LocalPath([string]$Path,[bool]$Directory) {
+    $item=Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($item.PSProvider.Name -ne 'FileSystem' -or $item.PSIsContainer -ne $Directory) {
+        throw "Not the required local file/directory: $Path"
+    }
+    return $item.FullName
+}
+$exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
+$roms=Get-LocalPath $RomPath $true
+if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, not both.' }
+if ($Mode -eq 'VR') {
+    if (!$CameraProfile) { throw 'VR requires an explicitly calibrated Daytona camera profile.' }
+    $CameraProfile=Get-LocalPath $CameraProfile $false
+    $null=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVRRenderer.dll') $false
+    $null=Get-LocalPath (Join-Path $PSScriptRoot 'openxr_loader.dll') $false
+} elseif ($CameraProfile -or $Preclip) {
+    throw 'Camera profile and preclip are VR options. Capture mode observes the original desktop game.'
+}
+if ($WheelProfile) { $WheelProfile=Get-LocalPath $WheelProfile $false }
+if ($NativeInputProfile) { $NativeInputProfile=Get-LocalPath $NativeInputProfile $false }
+if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
+if (($WheelProbeId -or $DriveStartSeconds) -and !$CaptureDirectory) {
+    throw 'Wheel probe and delayed drive capture require a new output directory.'
+}
+if ($WheelProbeId -and ($WheelProbeId.Length -gt 1024 -or $WheelProbeId -match '[\x00-\x1f\x7f]')) {
+    throw 'Use the exact single-line DirectInput device ID from the verbose log.'
+}
+if ($CaptureDirectory) {
+    $CaptureDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CaptureDirectory)
+    if (Test-Path -LiteralPath $CaptureDirectory) { throw 'Capture directory already exists; choose a new path.' }
+}
+
+# Isolate all owned environment variables from an earlier test. Restore them
+# even if ROM verification, launch, or the game itself fails.
+$managed=@(
+    'DAYTONAVR_PROFILE','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
+    'DAYTONAVR_WHEEL_PROBE','DAYTONAVR_WHEEL_PROBE_ID',
+    'MODEL2VR_DAYTONA_CAMERA_TRACE','MODEL2VR_DAYTONA_DRIVE_TIMELINE',
+    'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS','MODEL2VR_DAYTONA_DRIVE_IO_TRACE',
+    'MODEL2VR_DAYTONA_DRIVE_BUS_TRACE','MODEL2VR_DAYTONA_CABINET_TRACE',
+    'MODEL2VR_MAME_DRIVE_TRACE','MODEL2VR_MAME_SCENE_TRACE'
+)
+$saved=@{}
+foreach ($name in $managed) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
+function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
+    if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
+    else { [Environment]::SetEnvironmentVariable($Name,$Value,'Process') }
+}
+Push-Location $PSScriptRoot
+try {
+    foreach ($name in $managed) { Set-TestEnv $name $null }
+    & $exe -verifyroms daytona -rompath $roms
+    if ($LASTEXITCODE -ne 0) { throw "Original Daytona ROM audit failed ($LASTEXITCODE). No game or VR session started." }
+    if ($VerifyOnly) { return }
+
+    if ($Mode -eq 'VR') {
+        Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
+        if ($Preclip) { Set-TestEnv 'DAYTONAVR_PRECLIP' '1' }
+    }
+    if ($WheelProfile) { Set-TestEnv 'DAYTONAVR_WHEEL_PROFILE' $WheelProfile }
+    if ($NativeInputProfile) { Set-TestEnv 'DAYTONAVR_INPUT_PROFILE' $NativeInputProfile }
+
+    if ($CaptureDirectory) {
+        $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_TRACE' (Join-Path $CaptureDirectory 'camera.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE' (Join-Path $CaptureDirectory 'drive-timeline.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS' ([string]$DriveStartSeconds)
+        if ($WheelProbeId) {
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE_ID' $WheelProbeId
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE' (Join-Path $CaptureDirectory 'wheel.tsv')
+        }
+        Write-Host "Local capture: $CaptureDirectory (optional bounded evidence, not a torque trace)."
+    }
+    if ($Mode -eq 'VR') {
+        Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
+    }
+    Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
+    & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
+    if ($LASTEXITCODE -ne 0) { throw "Daytona exited with code $LASTEXITCODE." }
+} finally {
+    foreach ($name in $managed) { Set-TestEnv $name $saved[$name] }
+    Pop-Location
+}
