@@ -1,0 +1,33 @@
+name: MAME drive board research
+on:
+  push:
+    branches: [mame-pcvr-research]
+    paths:
+      - 'research/mame-pcvr/**'
+      - '.github/workflows/mame-drive-board-research.yml'
+jobs:
+  trace-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread research/mame-pcvr/drive_trace_test.cpp -o /tmp/m2drive
+          /tmp/m2drive
+          mkdir -p /tmp/mame/src/mame/sega
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/mame/sega/model2.cpp -o /tmp/mame/src/mame/sega/model2.cpp
+          python3 research/mame-pcvr/apply_drive_trace.py /tmp/mame
+          python3 research/mame-pcvr/apply_drive_trace.py /tmp/mame --apply
+          grep -F 'DriveSource::MainCommand' /tmp/mame/src/mame/sega/model2.cpp
+          grep -F 'DriveSource::BoardPortD' /tmp/mame/src/mame/sega/model2.cpp
+          grep -F 'm_drivecpu->set_input_line(0, HOLD_LINE);' /tmp/mame/src/mame/sega/model2.cpp
+  trace-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - shell: cmd
+        run: |
+          cl /nologo /std:c++17 /EHsc /W4 /WX /D_CRT_SECURE_NO_WARNINGS research\mame-pcvr\drive_trace_test.cpp /Fe:drive_trace_test.exe
+          drive_trace_test.exe
