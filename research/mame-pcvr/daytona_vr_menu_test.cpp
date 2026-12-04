@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_vr_menu.hpp"
+using namespace model2vr_mame;
+#define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+int main(){
+    DaytonaVrMenuState m;
+    CHECK(m.Poll(true,true,false,false)==DaytonaMenuAction::None);
+    m.Poll(true,false,false,false);
+    CHECK(m.Poll(true,true,false,false)==DaytonaMenuAction::Changed&&m.Visible());
+    CHECK(m.Poll(true,true,false,true)==DaytonaMenuAction::None&&!m.FlatTiles());
+    m.Poll(true,false,false,false);
+    CHECK(m.Poll(true,true,false,true)==DaytonaMenuAction::Changed&&m.FlatTiles());
+    m.Poll(true,false,false,false);
+    CHECK(m.Poll(true,true,true,false)==DaytonaMenuAction::Recenter&&m.Visible());
+    m.Poll(false,true,false,false);CHECK(!m.Visible()&&m.FlatTiles());
+    CHECK(m.Poll(true,true,false,false)==DaytonaMenuAction::None);
+    m.Poll(true,false,false,false);
+    CHECK(m.Poll(true,true,true,true)==DaytonaMenuAction::None&&!m.Visible());
+    auto off=BuildDaytonaMenuPixels(false),on=BuildDaytonaMenuPixels(true);
+    CHECK(off.size()==DaytonaMenuWidth*DaytonaMenuHeight*4&&off.size()==on.size()&&off!=on);
+    CHECK(off[0]==25&&off[1]==69&&off[2]==88&&off[3]==255);
+    unsigned light=0;
+    for(std::size_t i=0;i<off.size();i+=4){CHECK(off[i+3]==255&&on[i+3]==255);if(off[i]>200)++light;}
+    CHECK(light>1000);return 0;
+}

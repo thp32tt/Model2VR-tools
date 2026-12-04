@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_vr_menu.hpp"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+namespace model2vr_mame {
+struct DaytonaMenuXrCalls {
+    PFN_xrCreateSwapchain create=xrCreateSwapchain;
+    PFN_xrEnumerateSwapchainImages enumerate=xrEnumerateSwapchainImages;
+    PFN_xrDestroySwapchain destroy=xrDestroySwapchain;
+};
+enum class DaytonaMenuFrameResult { Unavailable, Ready, SessionError };
+// Separate head-locked settings layer. Only the XR owner accesses this object.
+class DaytonaXrMenu {
+    DaytonaMenuXrCalls calls_{};
+    XrSwapchain chain_=XR_NULL_HANDLE;
+    XrSpace view_=XR_NULL_HANDLE;
+    std::vector<XrSwapchainImageD3D11KHR> images_;
+    bool uploaded_=false,flat_=false;
+    void Describe(XrCompositionLayerQuad& layer) const noexcept {
+        layer={XR_TYPE_COMPOSITION_LAYER_QUAD};
+        layer.space=view_;layer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+        layer.subImage.swapchain=chain_;
+        layer.subImage.imageRect.extent={static_cast<int32_t>(DaytonaMenuWidth),static_cast<int32_t>(DaytonaMenuHeight)};
+        layer.pose.orientation.w=1;layer.pose.position.z=-1.4f;
+        layer.pose.position.y=0.15f;layer.size={1.15f,1.15f*DaytonaMenuHeight/DaytonaMenuWidth};
+    }
+public:
+    DaytonaXrMenu()=default;
+    DaytonaXrMenu(const DaytonaXrMenu&)=delete;
+    DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
+    bool Open(XrSession session,XrSpace view,DaytonaMenuXrCalls calls={}){
+        if(chain_||!session||!view||!calls.create||!calls.enumerate||!calls.destroy)return false;
+        calls_=calls;
+        try{
+            XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+            ci.format=DXGI_FORMAT_R8G8B8A8_UNORM;ci.sampleCount=1;
+            ci.width=DaytonaMenuWidth;ci.height=DaytonaMenuHeight;
+            ci.faceCount=ci.arraySize=ci.mipCount=1;
+            if(calls_.create(session,&ci,&chain_)!=XR_SUCCESS){Close();return false;}
+            std::uint32_t n=0;
+            if(calls_.enumerate(chain_,0,&n,nullptr)!=XR_SUCCESS||!n||n>64){Close();return false;}
+            images_.resize(n);for(auto& i:images_)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+            if(calls_.enumerate(chain_,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images_.data()))!=XR_SUCCESS||
+               !n||n>images_.size()){Close();return false;}
+            images_.resize(n);view_=view;return true;
+        }catch(...){Close();return false;}
+    }
+    DaytonaMenuFrameResult Prepare(ID3D11DeviceContext* context,bool flat,
+        PFN_xrAcquireSwapchainImage acquire,PFN_xrWaitSwapchainImage wait,
+        PFN_xrReleaseSwapchainImage release,XrCompositionLayerQuad& layer){
+        if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
+        if(uploaded_&&flat_==flat){Describe(layer);return DaytonaMenuFrameResult::Ready;}
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
+        context->GetDevice(device.GetAddressOf());
+        if(!device)return DaytonaMenuFrameResult::Unavailable;
+        try{
+            auto pixels=BuildDaytonaMenuPixels(flat);
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
+            desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA init{};init.pSysMem=pixels.data();init.SysMemPitch=DaytonaMenuWidth*4;
+            if(FAILED(device->CreateTexture2D(&desc,&init,src.GetAddressOf())))return DaytonaMenuFrameResult::Unavailable;
+        }catch(...){return DaytonaMenuFrameResult::Unavailable;}
+        std::uint32_t index=0;
+        XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        if(acquire(chain_,&ai,&index)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
+        XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
+        if(wait(chain_,&wi)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
+        bool ok=false;
+        if(index<images_.size()&&images_[index].texture){
+            auto* dst=images_[index].texture;
+            Microsoft::WRL::ComPtr<ID3D11Device> owner;dst->GetDevice(owner.GetAddressOf());
+            D3D11_TEXTURE2D_DESC desc{};dst->GetDesc(&desc);
+            ok=owner.Get()==device.Get()&&desc.Width==DaytonaMenuWidth&&desc.Height==DaytonaMenuHeight&&
+               desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
+               desc.Usage==D3D11_USAGE_DEFAULT&&
+               (desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM||desc.Format==DXGI_FORMAT_R8G8B8A8_TYPELESS);
+            if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
+        }
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
+        if(!ok)return DaytonaMenuFrameResult::SessionError;
+        uploaded_=true;flat_=flat;Describe(layer);return DaytonaMenuFrameResult::Ready;
+    }
+    void Close() noexcept {
+        if(chain_&&calls_.destroy)calls_.destroy(chain_);
+        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;
+    }
+};
+}

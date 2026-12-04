@@ -3,6 +3,7 @@
 #include "daytona_live_renderer.hpp"
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
+#include "daytona_xr_menu.hpp"
 namespace model2vr_mame {
 struct DaytonaXrCalls {
     PFN_xrWaitFrame wait_frame=xrWaitFrame;
@@ -69,7 +70,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
     const DaytonaViewProfile& profile,bool flat_tiles=false,
-    XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,bool* recenter_pending=nullptr){
+    XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,bool* recenter_pending=nullptr,
+    DaytonaXrMenu* menu=nullptr,bool show_menu=false){
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
     const auto w=targets[0].width,h=targets[0].height;
@@ -83,11 +85,18 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     std::array<XrCompositionLayerProjectionView,2> projection{};
-    const XrCompositionLayerBaseHeader* layers[]={reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
+    XrCompositionLayerQuad menu_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    bool menu_ready=false;
     auto end=[&](bool submit,DaytonaXrResult result){
         XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
         info.displayTime=state.predictedDisplayTime;info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        info.layerCount=submit?1u:0u;info.layers=submit?layers:nullptr;
+        const XrCompositionLayerBaseHeader* layers[2]{};
+        if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+        if(menu_ready&&result!=DaytonaXrResult::SessionError){
+            layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu_layer);
+            if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::Submitted;
+        }
+        info.layers=info.layerCount?layers:nullptr;
         return xr.end_frame(session,&info)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
     };
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
@@ -115,6 +124,11 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
     if(recenter_view){*recentered_anchor=anchor;*recenter_pending=false;}
+    if(show_menu&&menu){
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer);
+        if(result==DaytonaMenuFrameResult::SessionError)return end(false,DaytonaXrResult::SessionError);
+        menu_ready=result==DaytonaMenuFrameResult::Ready;
+    }
     PreviewEyePair pair;
     if(!live.Render(epoch,profile,eyes,w,h,pair,flat_tiles))return end(false,DaytonaXrResult::Empty);
     std::array<unsigned,2> index{};std::array<bool,2> waited{};

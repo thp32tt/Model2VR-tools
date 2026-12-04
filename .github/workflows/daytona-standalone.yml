@@ -17,6 +17,8 @@ jobs:
           /tmp/daytona-wheel
           g++ -std=c++17 -Wall -Wextra -Werror daytona_native_calibration_test.cpp -o /tmp/daytona-calibration
           /tmp/daytona-calibration
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_vr_menu_test.cpp -o /tmp/daytona-menu
+          /tmp/daytona-menu
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
@@ -63,6 +65,8 @@ jobs:
           & .\build\Release\daytona_wheel_input_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_native_calibration_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_vr_menu_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -4,6 +4,8 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static unsigned calls[16]{},count=0,submitted=0;
 static bool tracked=true,fail_right=false;
+static ID3D11Texture2D* menu_texture=nullptr;
+static XrSwapchain menu_chain=reinterpret_cast<XrSwapchain>(std::uintptr_t(5));
 static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
@@ -21,24 +23,46 @@ static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i
     }return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainImageAcquireInfo*,uint32_t* i){
-    calls[count++]=c==left?4:6;*i=0;return XR_SUCCESS;
+    calls[count++]=c==left?4:c==right?6:11;*i=0;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
-    calls[count++]=c==left?5:7;if(i->timeout!=XR_INFINITE_DURATION)return XR_ERROR_VALIDATION_FAILURE;
+    calls[count++]=c==left?5:c==right?7:12;if(i->timeout!=XR_INFINITE_DURATION)return XR_ERROR_VALIDATION_FAILURE;
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
-    calls[count++]=c==left?8:9;return XR_SUCCESS;
+    calls[count++]=c==left?8:c==right?9:13;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
     if(i->displayTime!=123)return XR_ERROR_VALIDATION_FAILURE;
-    if(i->layerCount){
-        auto* p=reinterpret_cast<const XrCompositionLayerProjection*>(i->layers[0]);
-        if(p->viewCount!=2||p->space!=space||p->views[0].pose.position.y!=1.5f||
-           p->views[1].subImage.swapchain!=right)return XR_ERROR_VALIDATION_FAILURE;
+    if(i->layerCount>2)return XR_ERROR_VALIDATION_FAILURE;
+    for(unsigned j=0;j<i->layerCount;++j){
+        if(i->layers[j]->type==XR_TYPE_COMPOSITION_LAYER_PROJECTION){
+            auto* p=reinterpret_cast<const XrCompositionLayerProjection*>(i->layers[j]);
+            if(j!=0||p->viewCount!=2||p->space!=space||p->views[0].pose.position.y!=1.5f||
+               p->views[1].subImage.swapchain!=right)return XR_ERROR_VALIDATION_FAILURE;
+        }else if(i->layers[j]->type==XR_TYPE_COMPOSITION_LAYER_QUAD){
+            auto* p=reinterpret_cast<const XrCompositionLayerQuad*>(i->layers[j]);
+            if(p->space!=space||p->subImage.swapchain!=menu_chain||p->eyeVisibility!=XR_EYE_VISIBILITY_BOTH||
+               p->subImage.imageRect.extent.width!=DaytonaMenuWidth||p->pose.position.z>=0)return XR_ERROR_VALIDATION_FAILURE;
+        }else return XR_ERROR_VALIDATION_FAILURE;
     }return XR_SUCCESS;
 }
+static XRAPI_ATTR XrResult XRAPI_CALL MenuCreate(XrSession,const XrSwapchainCreateInfo* i,XrSwapchain* c){
+    if(i->width!=DaytonaMenuWidth||i->height!=DaytonaMenuHeight||i->format!=DXGI_FORMAT_R8G8B8A8_UNORM)
+        return XR_ERROR_VALIDATION_FAILURE;
+    *c=menu_chain;return XR_SUCCESS;
+}
+static XRAPI_ATTR XrResult XRAPI_CALL MenuEnum(XrSwapchain c,uint32_t capacity,uint32_t* n,XrSwapchainImageBaseHeader* images){
+    if(c!=menu_chain)return XR_ERROR_VALIDATION_FAILURE;
+    *n=1;
+    if(capacity){
+        auto* image=reinterpret_cast<XrSwapchainImageD3D11KHR*>(images);
+        if(!image||image->type!=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR)return XR_ERROR_VALIDATION_FAILURE;
+        image->texture=menu_texture;
+    }return XR_SUCCESS;
+}
+static XRAPI_ATTR XrResult XRAPI_CALL MenuDestroy(XrSwapchain c){return c==menu_chain?XR_SUCCESS:XR_ERROR_VALIDATION_FAILURE;}
 int main(){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
@@ -97,5 +121,32 @@ int main(){
     tracked=true;fail_right=true;count=0;CHECK(fresh(3));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==9&&calls[7]==8&&calls[8]==10&&submitted==0);
-    return 0;
+    fail_right=false;
+    D3D11_TEXTURE2D_DESC menu_desc{};
+    menu_desc.Width=DaytonaMenuWidth;menu_desc.Height=DaytonaMenuHeight;
+    menu_desc.MipLevels=menu_desc.ArraySize=1;menu_desc.Format=DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    menu_desc.SampleDesc.Count=1;menu_desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> menu_gpu;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_gpu.GetAddressOf())));
+    menu_texture=menu_gpu.Get();
+    DaytonaXrMenu menu;
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    count=0;CHECK(fresh(4));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
+    CHECK(count==13&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[12]==10);
+    menu_desc.Usage=D3D11_USAGE_STAGING;menu_desc.BindFlags=0;menu_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> menu_readback;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_readback.GetAddressOf())));
+    c->CopyResource(menu_readback.Get(),menu_gpu.Get());D3D11_MAPPED_SUBRESOURCE map{};
+    CHECK(SUCCEEDED(c->Map(menu_readback.Get(),0,D3D11_MAP_READ,0,&map)));
+    const auto* pixel=static_cast<const std::uint8_t*>(map.pData);
+    const bool pixel_ok=pixel[0]==25&&pixel[1]==69&&pixel[2]==88&&pixel[3]==255;
+    c->Unmap(menu_readback.Get(),0);CHECK(pixel_ok);
+    // No valid scene: the settings quad still appears; no game eye is submitted.
+    box.Unsubscribe(epoch);count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
+    CHECK(count==4&&submitted==1&&calls[3]==10);
+    menu.Close();return 0;
 }

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <array>
+#include <cstdint>
+#include <string_view>
+#include <vector>
+namespace model2vr_mame {
+enum class DaytonaMenuAction { None, Changed, Recenter };
+// One physical F11 press yields at most one action, even if modifiers change
+// mid-press. Require release after focus loss. The menu itself closes on loss.
+class DaytonaVrMenuState {
+    bool armed_=false,visible_=false,flat_=false;
+public:
+    bool Visible() const noexcept {return visible_;}
+    bool FlatTiles() const noexcept {return flat_;}
+    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift) noexcept {
+        if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
+        if(!f11){armed_=true;return DaytonaMenuAction::None;}
+        if(!armed_)return DaytonaMenuAction::None;
+        armed_=false;
+        if(ctrl&&shift)return DaytonaMenuAction::None;
+        if(ctrl)return DaytonaMenuAction::Recenter;
+        if(shift){if(!visible_)return DaytonaMenuAction::None;flat_=!flat_;}
+        else visible_=!visible_;
+        return DaytonaMenuAction::Changed;
+    }
+};
+inline constexpr unsigned DaytonaMenuWidth=640,DaytonaMenuHeight=256;
+// Small independently authored 5x7 bitmap alphabet. No game/vendor assets.
+inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
+    constexpr std::array<std::array<std::uint8_t,7>,26> letters{{
+        {14,17,17,31,17,17,17},{30,17,17,30,17,17,30},{14,17,16,16,16,17,14},
+        {30,17,17,17,17,17,30},{31,16,16,30,16,16,31},{31,16,16,30,16,16,16},
+        {14,17,16,23,17,17,15},{17,17,17,31,17,17,17},{14,4,4,4,4,4,14},
+        {7,2,2,2,18,18,12},{17,18,20,24,20,18,17},{16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17},{17,25,21,19,17,17,17},{14,17,17,17,17,17,14},
+        {30,17,17,30,16,16,16},{14,17,17,17,21,18,13},{30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30},{31,4,4,4,4,4,4},{17,17,17,17,17,17,14},
+        {17,17,17,17,17,10,4},{17,17,17,21,21,21,10},{17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4},{31,1,2,4,8,16,31}
+    }};
+    if(ch>='A'&&ch<='Z')return letters[static_cast<unsigned>(ch-'A')];
+    if(ch=='1')return {4,12,4,4,4,4,14};
+    if(ch=='+')return {0,4,4,31,4,4,0};
+    if(ch==':')return {0,4,4,0,4,4,0};
+    if(ch=='-')return {0,0,0,31,0,0,0};
+    return {};
+}
+inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat){
+    using RGB=std::array<std::uint8_t,3>;
+    std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
+    const auto put=[&](unsigned x,unsigned y,RGB color){
+        if(x>=DaytonaMenuWidth||y>=DaytonaMenuHeight)return;
+        const auto i=(std::size_t(y)*DaytonaMenuWidth+x)*4;
+        pixels[i]=color[0];pixels[i+1]=color[1];pixels[i+2]=color[2];pixels[i+3]=255;
+    };
+    for(unsigned y=0;y<DaytonaMenuHeight;++y)
+        for(unsigned x=0;x<DaytonaMenuWidth;++x)put(x,y,y<62?RGB{25,69,88}:RGB{18,25,35});
+    const auto text=[&](std::string_view str,unsigned x,unsigned y,unsigned scale,RGB color){
+        for(char ch:str){
+            const auto glyph=DaytonaMenuGlyph(ch);
+            for(unsigned j=0;j<7;++j)for(unsigned i=0;i<5;++i)
+                if(glyph[j]&(1u<<(4-i)))
+                    for(unsigned dy=0;dy<scale;++dy)for(unsigned dx=0;dx<scale;++dx)
+                        put(x+i*scale+dx,y+j*scale+dy,color);
+            x+=6*scale;
+        }
+    };
+    text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
+    text("F11  CLOSE MENU",24,78,3,{240,244,249});
+    text("CTRL+F11  RECENTER",24,111,3,{240,244,249});
+    text(flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF",24,144,3,{144,224,237});
+    text("FFB: NOT ENABLED",24,191,3,{245,185,110});
+    text("CAMERA: EXPLICIT PROFILE",24,226,2,{185,195,208});
+    return pixels;
+}
+}

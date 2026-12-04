@@ -34,6 +34,7 @@ class DaytonaXrRuntime {
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
     DaytonaViewProfile profile_{};
     std::array<DaytonaXrTarget,2> targets_{};
+    DaytonaXrMenu menu_;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
@@ -178,6 +179,13 @@ public:
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&local_)))return Fail();
             ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_))||!CreateTargets())return Fail();
+            // Optional additional compositor layer; failure preserves game projection.
+            XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
+            if(xrGetSystemProperties(instance_,system_,&props)==XR_SUCCESS&&
+               props.graphicsProperties.maxLayerCount>=2&&
+               props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
+               props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight)
+                menu_.Open(session_,view_);
             renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
             if(!renderer_->Initialize())return Fail();
             live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
@@ -194,13 +202,14 @@ public:
         if(XR_FAILED(xrRequestExitSession(session_)))return Fail();
         return true;
     }
-    DaytonaRuntimeTick Tick(bool flat_tiles=false){
+    DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false){
         if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(!running_)return DaytonaRuntimeTick::Idle;
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
-            *live_,context_.Get(),epoch_,profile_,flat_tiles,recenter_?view_:XR_NULL_HANDLE,&anchor_,&recenter_);
+            *live_,context_.Get(),epoch_,profile_,flat_tiles,recenter_?view_:XR_NULL_HANDLE,&anchor_,&recenter_,
+            &menu_,show_menu&&Focused());
         if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
         return result==DaytonaXrResult::Submitted?DaytonaRuntimeTick::Frame:DaytonaRuntimeTick::Empty;
     }
@@ -210,6 +219,7 @@ public:
         if(!Owner())return;
         if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}
         live_.reset();renderer_.reset();
+        menu_.Close();
         if(context_)context_->ClearState();
         for(auto& t:targets_){if(t.chain)xrDestroySwapchain(t.chain);t={};}
         if(view_)xrDestroySpace(view_);

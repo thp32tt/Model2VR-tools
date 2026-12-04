@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_bridge_convert.hpp"
 #include "daytona_xr_runtime.hpp"
-#include "daytona_cabinet_controls.hpp"
+#include "daytona_vr_menu.hpp"
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -25,7 +25,7 @@ void Run(DaytonaViewProfile profile) noexcept {
         if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
         status.store(DAYTONA_BRIDGE_RUNNING);
         bool exiting=false;
-        DaytonaRecenterKey recenter_key;
+        DaytonaVrMenuState menu;
         auto deadline=std::chrono::steady_clock::time_point::max();
         while(true){
             if(stop_requested.load()&&!exiting){
@@ -33,15 +33,15 @@ void Run(DaytonaViewProfile profile) noexcept {
                 if(!runtime.RequestExit())break;
             }
             if(exiting&&std::chrono::steady_clock::now()>=deadline)break;
-            // Interim shortcut, not the final in-headset F11 menu. Preserve
-            // MAME's normal F11 and never act on another foreground process.
+            // The XR owner alone changes settings. Preserve MAME's desktop
+            // input bindings; no control actions while unfocused.
             DWORD foreground_pid=0;
             GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
-            const bool chord=(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0 &&
-                             (GetAsyncKeyState(VK_F11)&0x8000)!=0;
-            if(recenter_key.Poll(!exiting&&foreground_pid==GetCurrentProcessId()&&runtime.Focused(),chord))
-                runtime.RequestRecenter();
-            const auto tick=runtime.Tick(false);
+            const auto action=menu.Poll(!exiting&&foreground_pid==GetCurrentProcessId()&&runtime.Focused(),
+                (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
+                (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
+            if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
+            const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible());
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){status.store(DAYTONA_BRIDGE_ERROR);return;}
             if(tick==DaytonaRuntimeTick::Idle)std::this_thread::sleep_for(std::chrono::milliseconds(5));

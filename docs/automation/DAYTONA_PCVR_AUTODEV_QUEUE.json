@@ -56,18 +56,19 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Inspect new exact game build once; obtain real scene/camera and drive-board trace from legal ROM, implement explicit device identity and loss handling, actual F11 menu; no torque until protocol verified.",
+    "next_source_action": "Check new game build gate once; actual legal ROM scene and original drive bus correlation; explicit wheel device identity and disconnect handling, camera profile and correct spatial HUD, persistent F11 settings. No force until verified.",
     "iteration": 2,
     "base_head": "4ad4a1cae319244f320cf8337d86d8f7c277a1be",
     "implementation": [
       "Normalize Windows checkout CRLF only before exact pinned upstream blob gates; preserve original bytes on rollback",
       "Native MAME Daytona analog ADC callbacks use calibrated steering/gas/brake optional profile; default launch selects MAME dinput provider; existing MAME bindings and H-pattern preserved",
-      "Native fixture and CRLF integration checks added; whole-game CI triggers on production changes"
+      "Native fixture and CRLF integration checks added; whole-game CI triggers on production changes",
+      "F11 XR owner state, optional actual separate OpenXR quad menu with D3D11 pixels and settings actions; atomic projection unaffected, menu-only on no scene"
     ],
-    "reference_status": "Reused iteration 1 reference handoff and pinned public MAME driver/input_dinput source; no identical binary reanalysis. Exact private camera/torque semantics still unknown.",
+    "reference_status": "Directly read authorized private reference handoffs (APK v0.2.5; PC v0.1.14 incomplete static probe), reused public pinned MAME. No binary reanalysis; no proprietary code/asset copied.",
     "hardware": "HMD/FFB UNTESTED",
-    "ci": "Previous exact SHA public and native integration PASS, game build FAIL before compilation (47357896409). New exact SHA CI pending.",
-    "prior_material_sha": "4ad4a1cae319244f320cf8337d86d8f7c277a1be"
+    "ci": "7f575844 exact public/native CI PASS (47366321037/47366321047); full game 47366321284 in progress at observation. New exact SHA pending.",
+    "prior_material_sha": "7f57584405c0dbd8819d65f3f8fe51e13169ba27"
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -139,6 +140,21 @@
       "hardware": "HMD/FFB UNTESTED",
       "ci": "Both portable control and drive bus fixtures passed locally. First material SHA public CI success; native/game CI in progress at observation. Latest material SHA requires exact CI.",
       "prior_material_sha": "f06e8edbb09b6f3b3eb39e71d464c7b172199b6a"
+    },
+    {
+      "runtime_validation": "UNTESTED",
+      "next_source_action": "Inspect new exact game build once; obtain real scene/camera and drive-board trace from legal ROM, implement explicit device identity and loss handling, actual F11 menu; no torque until protocol verified.",
+      "iteration": 2,
+      "base_head": "4ad4a1cae319244f320cf8337d86d8f7c277a1be",
+      "implementation": [
+        "Normalize Windows checkout CRLF only before exact pinned upstream blob gates; preserve original bytes on rollback",
+        "Native MAME Daytona analog ADC callbacks use calibrated steering/gas/brake optional profile; default launch selects MAME dinput provider; existing MAME bindings and H-pattern preserved",
+        "Native fixture and CRLF integration checks added; whole-game CI triggers on production changes"
+      ],
+      "reference_status": "Reused iteration 1 reference handoff and pinned public MAME driver/input_dinput source; no identical binary reanalysis. Exact private camera/torque semantics still unknown.",
+      "hardware": "HMD/FFB UNTESTED",
+      "ci": "Previous exact SHA public and native integration PASS, game build FAIL before compilation (47357896409). New exact SHA CI pending.",
+      "prior_material_sha": "4ad4a1cae319244f320cf8337d86d8f7c277a1be"
     }
   ]
 }
