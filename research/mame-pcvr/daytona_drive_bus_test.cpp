@@ -24,5 +24,24 @@ int main(){
         "2\t3\t0\tR\t128\t1\n","3\t3\t0\tR\t128\t1\n","4\t3\t1\tR\t128\t0\n"};
     for(const auto* row:io_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 11;
     if(std::fgets(line,sizeof(line),f))return 12;
+    std::fclose(f);f=std::tmpfile();if(!f)return 13;
+    DaytonaDriveTimeline all(f);
+    if(!all.Record('A',0,128,2,4,0)||!all.Record('C',0,42,0,4,0)||
+       !all.Record('W',0x23,7,0,4,0)||!all.Record('P',0,7,0,4,0)||
+       !all.Record('R',0x80,1,0,4,0)||!all.Record('R',0x80,1,0,4,0)||
+       !all.Record('A',0,128,2,4,1)||!all.Record('A',0,128,3,4,2))return 14;
+    // A duplicate cabinet read advances time but not sequence; a rewind
+    // fails closed, and no later event may reopen the evidence stream.
+    if(!all.Record('A',0,128,3,4,3)||all.Record('C',0,1,0,4,2)||
+       all.Record('W',0x23,1,0,5,0))return 15;
+    std::rewind(f);
+    const char* timeline[]={"M2DRIVETIMELINE1\tdaytona\n","1\t4\t0\tA\t0\t128\t2\n",
+        "2\t4\t0\tC\t0\t42\t0\n","3\t4\t0\tW\t35\t7\t0\n","4\t4\t0\tP\t0\t7\t0\n",
+        "5\t4\t0\tR\t128\t1\t0\n","6\t4\t0\tR\t128\t1\t0\n","7\t4\t2\tA\t0\t128\t3\n"};
+    for(const auto* row:timeline)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 16;
+    if(std::fgets(line,sizeof(line),f))return 17;
+    std::fclose(f);f=std::tmpfile();if(!f)return 18;
+    DaytonaDriveTimeline invalid(f);
+    if(invalid.Record('P',1,0,0,0,0)||invalid.Record('C',0,0,0,0,1))return 19;
     std::fclose(f);return 0;
 }
