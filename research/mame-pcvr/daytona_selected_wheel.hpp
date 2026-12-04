@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <locale>
@@ -103,6 +104,83 @@ public:
         return sample_;
     }
 };
+// Read-only calibration of an explicitly selected existing DirectInput device.
+// Records native normalized axes, capability bits and first 32 buttons. No
+// device acquisition, force effects or automatic assignment of axis semantics.
+class DaytonaWheelProbe {
+public:
+    using Clock=std::chrono::steady_clock;
+    static bool ValidId(std::string_view id) noexcept {
+        if(id.empty()||id.size()>1024)return false;
+        for(unsigned char c:id)if(c<32||c==127)return false;
+        return true;
+    }
+private:
+    std::FILE* file_;
+    const std::string id_;
+    std::mutex mutex_;
+    std::array<std::int32_t,8> axes_{};
+    std::uint8_t available_=0;
+    std::uint32_t buttons_=0;
+    unsigned button_count_=0,count_=0;
+    Clock::time_point origin_{},observed_{},written_{};
+    bool seen_=false,live_=false,stopped_=false;
+    bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
+                std::uint32_t buttons,unsigned button_count,Clock::time_point now){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(stopped_||count_>=8192)return false;
+        if(seen_&&now<observed_){stopped_=true;return false;}
+        if(!seen_)origin_=now;
+        seen_=true;observed_=now;
+        if(count_&&live==live_){
+            if(!live)return true;
+            if(axes==axes_&&available==available_&&buttons==buttons_&&button_count==button_count_)return true;
+            if(now-written_<std::chrono::milliseconds(50))return true;
+        }
+        if(!count_&&std::fprintf(file_,"M2WHEELPROBE1\t%s\n",id_.c_str())<0){stopped_=true;return false;}
+        const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
+        if(std::fprintf(file_,"%u\t%lld\t%c\t%u\t%u\t%u",
+             count_+1,static_cast<long long>(ms),live?'S':'L',unsigned(available),
+             button_count,static_cast<unsigned>(buttons))<0){stopped_=true;return false;}
+        for(const auto axis:axes)if(std::fprintf(file_,"\t%d",static_cast<int>(axis))<0){
+            stopped_=true;return false;
+        }
+        if(std::fputc('\n',file_)==EOF||std::fflush(file_)!=0){stopped_=true;return false;}
+        ++count_;written_=now;live_=live;axes_=axes;available_=available;
+        buttons_=buttons;button_count_=button_count;return true;
+    }
+public:
+    DaytonaWheelProbe(std::FILE* file,std::string id):file_(file),id_(std::move(id)){}
+    bool Matches(std::string_view id)const noexcept{return file_&&ValidId(id_)&&id==id_;}
+    bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
+                 std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
+        if(!Matches(id))return false;
+        const unsigned count=button_count<32?button_count:32;
+        const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
+        return Record(true,axes,available,buttons&mask,count,now);
+    }
+    bool Lost(std::string_view id,Clock::time_point now=Clock::now()){
+        return Matches(id)&&Record(false,{},0,0,0,now);
+    }
+};
+inline DaytonaWheelProbe& DaytonaWheelProbeState(){
+    struct Sink {
+        std::string id;
+        std::FILE* file;
+        DaytonaWheelProbe probe;
+        static std::string ReadId(){
+            const char* value=std::getenv("DAYTONAVR_WHEEL_PROBE_ID");
+            return value?value:"";
+        }
+        static std::FILE* Open(std::string_view id){
+            const char* path=std::getenv("DAYTONAVR_WHEEL_PROBE");
+            return path&&*path&&DaytonaWheelProbe::ValidId(id)?std::fopen(path,"wx"):nullptr;
+        }
+        Sink():id(ReadId()),file(Open(id)),probe(file,id){}
+        ~Sink(){if(file)std::fclose(file);}
+    };
+    static Sink sink;return sink.probe;
+}
 inline SelectedWheelState& SelectedDaytonaWheel(){
     static SelectedWheelState state([]{
         const char* path=std::getenv("DAYTONAVR_WHEEL_PROFILE");
