@@ -40,6 +40,27 @@ jobs:
             git make
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
+      - name: Verify WASAPI SDK GUID link on the actual game toolchain
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,"research/mame-pcvr")
+          from prepare_daytona_build import AUDIO_COMPAT
+          patched = Path("mame-src/src/osd/modules/sound/mmdevice_helpers.cpp").read_text()
+          assert AUDIO_COMPAT in patched
+          Path("daytona-audio-guid.cpp").write_text(
+              "#include <windows.h>\n#include <propsys.h>\n#include <mmdeviceapi.h>\n#include <mmreg.h>\n" + AUDIO_COMPAT)
+          Path("daytona-audio-guid-probe.cpp").write_text(
+              "#include <windows.h>\n#include <propsys.h>\n#include <mmdeviceapi.h>\n#include <mmreg.h>\n"
+              "int main(){return PKEY_AudioEngine_DeviceFormat.fmtid.Data1==0xf19f064d && "
+              "PKEY_AudioEndpoint_PhysicalSpeakers.pid==3 && KSDATAFORMAT_SUBTYPE_PCM.Data1==1?0:1;}\n")
+          PY
+          g++ -std=c++17 -c daytona-audio-guid.cpp -o daytona-audio-guid.o
+          g++ -std=c++17 daytona-audio-guid-probe.cpp daytona-audio-guid.o -lole32 -luuid -o daytona-audio-guid-probe.exe
+          ./daytona-audio-guid-probe.exe
       - name: Compile actual restricted MAME Windows x64 executable
         shell: msys2 {0}
         run: |
@@ -60,7 +81,7 @@ jobs:
           for lib in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
             if [[ -f "/ucrt64/bin/$lib" ]]; then cp "/ucrt64/bin/$lib" ../stage-daytona/; fi
           done
-          "./$exe" -listxml > ../stage-daytona/driver-list.xml
+          (cd ../stage-daytona && ./DaytonaVR.exe -listxml > driver-list.xml)
           python -c 'import xml.etree.ElementTree as E; root=E.parse("../stage-daytona/driver-list.xml").getroot(); names={m.attrib["name"] for m in root.findall("machine") if m.attrib.get("isdevice")!="yes" and m.attrib.get("name")!="___empty"}; print(names); assert names=={"daytona"}, names'
           git rev-parse HEAD > ../stage-daytona/mame-revision.txt
       - name: Collect developer test package and exact integration sources
@@ -71,6 +92,13 @@ jobs:
           Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
           git rev-parse HEAD | Set-Content stage-daytona/integration-revision.txt
           Copy-Item mame-src/src/mame/daytonavr.flt stage-daytona/
+          # Preserve the actual patched audio source and deterministic recipe.
+          Copy-Item mame-src/src/osd/modules/sound/mmdevice_helpers.cpp stage-daytona/integration-source/mmdevice_helpers.patched.cpp
+          Push-Location stage-daytona
+          try {
+            & .\DaytonaVR.exe -showconfig | Set-Content effective-defaults.txt
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally { Pop-Location }
           'Developer test build only. Supply your own Daytona ROMs. No calibrated camera profile included. Full corresponding MAME source and notices required for further distribution.' | Set-Content stage-daytona/READ-ME.txt
           Get-ChildItem stage-daytona -File | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content stage-daytona/SHA256.txt
       - uses: actions/upload-artifact@v4
