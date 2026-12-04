@@ -6,23 +6,25 @@
   "enabled": true,
   "active_work_id": "DAYTONA-PCVR-001",
   "cadence_kst_minutes": [
-    15,
-    45
+    30
   ],
-  "objective": "Standalone Windows x64 DaytonaVR.exe using MAME 0.289 Daytona USA engine, native D3D11/OpenXR, Quest 3 + VDXR, 6DoF/IPD, 120 Hz target, MOZA R3 and original drive-board FFB, VR F11 settings.",
+  "objective": "Port-first standalone Windows x64 DaytonaVR.exe, MAME 0.289, Quest 3 + VDXR native OpenXR, 6DoF/IPD, MOZA R3 original drive-board FFB, VR F11, 120Hz target after playable baseline. Keep D3D11; evaluate Vulkan compatibility and measured migration cost separately.",
   "baseline": "70570732be76c62665ea38e8e0e75d58f07060b5",
   "policy": {
     "target_implementation_minutes": 20,
     "implementation_budget_percent": 85,
     "followups_max": 3,
-    "first_action": "Read actual latest daytona-pcvr HEAD and newest implementation handoff; immediately implement missing production functionality.",
+    "first_action": "Read latest HEAD and prior APK/PC reference handoff; select missing production interface, reuse verified compatible public code, implement actual caller and next independent porting feature.",
     "constraints": [
       "No Model 2 Emulator injection/hooks or legacy Model2 automation; Sega Rally deferred.",
-      "Use MAME public source and independent implementation; Port0r APK observations are reference only; do not copy private implementation or distribute ROMs/assets. Respect source licenses.",
       "Use GitHub and local work environment first; N100 private inputs/light work only.",
       "No repetitive same-SHA validation; code and actual callers first, focused tests once per feature batch, retain automatic CI and exact-SHA integration/package gates.",
       "Do not claim physical HMD or FFB pass without hardware evidence; hardware tests remain WAITING_USER_HARDWARE.",
-      "Preserve all queue policy, work records, existing evidence and same task ID; write concise handoff with material SHA and next implementation. Stop only on actual resource/input limits or completed software scope, not first patch/test/commit."
+      "Preserve all queue policy, work records, existing evidence and same task ID; write concise handoff with material SHA and next implementation. Stop only on actual resource/input limits or completed software scope, not first patch/test/commit.",
+      "Use legally obtained APK/Windows binaries as behavioral references; no proprietary code, ROM or asset publication. Reuse public compatible code, interfaces/math and permitted components; independently implement private behavior.",
+      "Sega Rally PCVR is reference only; do not launch a Sega Rally development project.",
+      "Preserve D3D11 baseline, evaluate Vulkan in separate path only against evidence; don't restart existing implementation.",
+      "Hourly scheduled B at :30 KST only, separate Daytona ChatGPT project, bounded same-batch continuations. Preserve porting_pipeline, cadence and prior evidence in queue updates."
     ]
   },
   "milestones": [
@@ -54,6 +56,48 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Continue from live scene and native per-eye renderer commits; connect production MAME executable/game-loop ownership and D3D11/OpenXR consumers; parallel independent input/FFB integration rather than repeated synthetic preview checks."
+    "next_source_action": "Use existing private APK analysis and check lawful Sega Rally Windows reference availability; map actual scene/camera/FFB contracts to latest daytona-pcvr source, then wire real MAME game loop/native OpenXR and independent input/FFB. Existing D3D11 is baseline; compare Vulkan without replacing it prematurely."
+  },
+  "porting_pipeline": {
+    "revision": "20261204-PORT-FIRST",
+    "reference_inputs": [
+      {
+        "name": "Daytona USA Port0r Quest3 APK v0.2.5",
+        "status": "PRIOR_ANALYSIS_AVAILABLE_REUSE",
+        "rule": "Use existing authorized private analysis, identify source SHA and observations; only inspect new unanswered functions."
+      },
+      {
+        "name": "Sega Rally Port0r Windows PCVR",
+        "status": "INPUT_AVAILABILITY_UNVERIFIED",
+        "rule": "Locate legitimately available user-owned/public release binary and official docs. Analyze architecture, Windows OpenXR/Vulkan, input and drive-board FFB. Do not assume the PC binary has been obtained or analyzed. If unavailable continue from existing APK and public MAME."
+      }
+    ],
+    "stages": [
+      {
+        "id": "P0",
+        "deliverable": "Recover existing analysis and fingerprint authorized binaries once; separate public MAME/common math and private Port0r additions. Map observed interfaces to target source and missing production callers."
+      },
+      {
+        "id": "P1",
+        "deliverable": "Port Scene Begin/End/Acquire, BuildFrame/CommitFrame, CameraDelta/RenderImmersive, HudZones/CreateEyeTargets/UploadTextures, cockpit/depth/motion observations into real MAME frame ownership; license-compatible source reuse, independently implement private behavior."
+      },
+      {
+        "id": "P2",
+        "deliverable": "Compare D3D11 existing path versus Vulkan reference using actual shader portability, swapchain/interop, texture format/order and build integration. Keep D3D11 baseline until alternative proven; implement only necessary Vulkan backend separately."
+      },
+      {
+        "id": "P3",
+        "deliverable": "Map Windows OpenXR lifecycle, frame timing, 6DoF/IPD, camera axes, HUD and cockpit. Native scene rendering through actual game loop, not synthetic-only previews."
+      },
+      {
+        "id": "P4",
+        "deliverable": "Analyze original Daytona MAME drive-board and PC reference input/FFB. Reuse compatible public DirectInput/DD components, implement steering/pedal/shifter torque with calibrated signal and safe zero."
+      },
+      {
+        "id": "P5",
+        "deliverable": "Build standalone DaytonaVR.exe and integrated package without ROMs or proprietary binaries; real game input/audio, F11, VR and FFB, physical Quest/MOZA user tests, then 120Hz tuning."
+      }
+    ],
+    "execution_rule": "Every batch must turn an unanswered observation into a concrete source change or advance another independent production feature. No repeated whole-binary disassembly or analysis-only loops; don't wait for all analysis before coding. Record reference SHA, observed contract, reusable source license and actual implementation path. Do not copy unpublished proprietary implementation or assets without permission."
   }
 }
