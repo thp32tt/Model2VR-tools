@@ -21,6 +21,8 @@ jobs:
           /tmp/daytona-menu
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_preclip_test.cpp -o /tmp/daytona-preclip
           /tmp/daytona-preclip
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_selected_wheel_test.cpp -o /tmp/daytona-selected-wheel
+          /tmp/daytona-selected-wheel
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
@@ -39,15 +41,18 @@ jobs:
           python3 research/mame-pcvr/apply_drive_trace.py /tmp/mame --apply
           grep -F 'std::string_view(machine().system().name) == "daytona"' /tmp/mame/src/mame/sega/model2_v.cpp
           test -f /tmp/mame/src/mame/sega/daytona_scene_mailbox.hpp
-          mkdir -p /tmp/daytona-mame/src/mame/sega /tmp/daytona-mame/src/osd/windows
+          mkdir -p /tmp/daytona-mame/src/mame/sega /tmp/daytona-mame/src/osd/windows /tmp/daytona-mame/src/osd/modules/input
           for f in model2_v.cpp model2.h model2.cpp; do
             curl -fLsS "https://raw.githubusercontent.com/mamedev/mame/mame0289/src/mame/sega/$f" -o "/tmp/daytona-mame/src/mame/sega/$f"
           done
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/windows/winmain.cpp -o /tmp/daytona-mame/src/osd/windows/winmain.cpp
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/modules/input/input_dinput.cpp -o /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           python3 -c 'from pathlib import Path; root=Path("/tmp/daytona-mame"); [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.cpp")]; [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.h")]'
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
           grep -F 'ioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r))' /tmp/daytona-mame/src/mame/sega/model2.cpp
-          grep -F 'NativeDaytonaCalibration().Apply(s,g,b).gas' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'RecordDaytonaCabinet(1,input.gas,source' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'selected.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_trace.UsePreclip(raster->model2vr_preclip)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
@@ -75,6 +80,8 @@ jobs:
           & .\build\Release\daytona_vr_menu_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_preclip_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_selected_wheel_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

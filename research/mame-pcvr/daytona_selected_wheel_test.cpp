@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_selected_wheel.hpp"
+#include "daytona_cabinet_trace.hpp"
+#include <sstream>
+#include <cstring>
+using namespace model2vr_mame;
+#define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
+int main(){
+    auto p=Parse("MOZA R3 exact ID\r\n0 2 3 -60000 0 60000 0 60000 -60000 -60000 60000 0 1 2 3 4 5 6");
+    CHECK(p.mode==SelectedWheelMode::Explicit&&p.GearOverride());
+    SelectedWheelState s(p);auto now=SelectedWheelState::Clock::now();
+    CHECK(s.Read(now).mode==SelectedWheelMode::Explicit&&!s.Read(now).fresh);
+    std::array<std::int32_t,8> axes{};axes[0]=-60000;axes[2]=-60000;axes[3]=60000;
+    CHECK(!s.Publish("Other device",axes,13,2,7,now)&&!s.Read(now).fresh);
+    CHECK(s.Publish(p.id,axes,13,2,7,now));auto a=s.Read(now);
+    CHECK(a.fresh&&a.cabinet.steering==32&&a.cabinet.gas==224&&a.cabinet.brake==224&&a.gear_bits==2);
+    CHECK(!s.Read(now+std::chrono::milliseconds(251)).fresh);
+    CHECK(s.Publish(p.id,axes,13,64,7,now+std::chrono::seconds(1)));
+    s.Lost("Other device");CHECK(s.Read(now+std::chrono::seconds(1)).fresh);
+    s.Lost(p.id);a=s.Read(now+std::chrono::seconds(1));
+    CHECK(!a.fresh&&a.cabinet.steering==128&&a.cabinet.gas==32&&a.cabinet.brake==32);
+    CHECK(!s.Publish(p.id,axes,5,64,7,now+std::chrono::seconds(2)));
+    CHECK(!s.Publish(p.id,axes,13,64,6,now+std::chrono::seconds(2)));
+    auto fallback=Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
+    CHECK(fallback.mode==SelectedWheelMode::Explicit&&!fallback.GearOverride());
+    CHECK(Parse("ID\n0 0 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);
+    CHECK(Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 0 0 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);
+    CHECK(SelectedWheelState{}.Read().mode==SelectedWheelMode::Native);
+    auto* f=std::tmpfile();CHECK(f);
+    DaytonaCabinetTrace trace(f);
+    CHECK(trace.Record(0,128,0,0,0)&&trace.Record(0,128,0,0,1)&&trace.Record(0,128,3,0,2));
+    CHECK(trace.Record(3,2,2,1,0)&&!trace.Record(3,2,2,0,0)&&!trace.Record(0,32,0,2,0));
+    std::rewind(f);char line[128]{};
+    for(const char* row:{"M2CABINET1\tdaytona\n","1\t0\t0\t0\t128\t0\n","2\t0\t2\t0\t128\t3\n","3\t1\t0\t3\t2\t2\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    return 0;
+}

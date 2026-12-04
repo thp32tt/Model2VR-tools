@@ -6,6 +6,7 @@ from pathlib import Path
 from apply_scene_tap import instrument, instrument_header, git_blob
 from apply_drive_trace import instrument as instrument_drive
 WINMAIN_BLOB="6d2b493a515d54a9d71287728ef3d790a23995e1"
+DINPUT_BLOB="87df7b8f9979fe4652404c2c1dab6440af797365"
 def replace_once(text,old,new):
     if text.count(old)!=1:
         raise ValueError("Daytona bridge anchor mismatch")
@@ -19,6 +20,39 @@ def patch_winmain(original):
     return replace_once(s,"std::vector<std::string> args = osd_get_command_line(argc, argv);",
         'std::vector<std::string> args = osd_get_command_line(argc, argv);\n'
         '\tif (args.size()==1) { args.emplace_back("daytona"); args.emplace_back("-joystick"); args.emplace_back("-joystickprovider"); args.emplace_back("dinput"); }\n\tmodel2vr_mame::DaytonaBridgeScope daytona_vr(args.size()>1 && args[1]=="daytona");').encode()
+def patch_dinput(original):
+    if git_blob(original)!=DINPUT_BLOB:
+        raise ValueError("Expected exact MAME 0.289 input_dinput.cpp")
+    s=original.decode("utf-8")
+    s=replace_once(s,'#include "input_dinput.h"',
+        '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"')
+    s=replace_once(s,"void dinput_joystick_device::reset()\n{",
+        "void dinput_joystick_device::reset()\n{\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());")
+    start=s.index("void dinput_joystick_device::poll(bool relative_reset)")
+    end=s.index("void dinput_joystick_device::configure(input_device &device)",start)
+    segment=s[start:end]
+    segment=replace_once(segment,"\t\t}\n\t}\n}\n\n",
+        "\t\t}\n"
+        "\t\tauto &selected = model2vr_mame::SelectedDaytonaWheel();\n"
+        "\t\tif (selected.Matches(id())) {\n"
+        "\t\t\tstd::array<std::int32_t,8> axes{};\n"
+        "\t\t\tstd::uint8_t available=0;\n"
+        "\t\t\tfor (unsigned a=0;a<8;++a) {\n"
+        "\t\t\t\taxes[a]=static_cast<std::int32_t>((&m_joystick.state.lX)[a]);\n"
+        "\t\t\t\tif (m_joystick.rangemax[a]>m_joystick.rangemin[a]) available|=std::uint8_t(1u<<a);\n"
+        "\t\t\t}\n"
+        "\t\t\tconst auto count=std::min<unsigned>(m_caps.dwButtons, sizeof(m_joystick.state.rgbButtons));\n"
+        "\t\t\tstd::uint32_t buttons=0;\n"
+        "\t\t\tfor (unsigned b=0;b<count&&b<32;++b) if (m_joystick.state.rgbButtons[b]&0x80) buttons|=std::uint32_t(1)<<b;\n"
+        "\t\t\tselected.Publish(id(),axes,available,buttons,count);\n"
+        "\t\t}\n"
+        "\t} else model2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "}\n\n")
+    s=s[:start]+segment+s[end:]
+    return replace_once(s,"void dinput_joystick_device::configure(input_device &device)\n{",
+        "void dinput_joystick_device::configure(input_device &device)\n{\n"
+        '\tosd_printf_verbose("DaytonaVR wheel candidate: %s\\n", id().c_str());').encode()
 def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',
@@ -76,7 +110,7 @@ def patch_header(original):
 def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
-        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include <string_view>')
+        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include "daytona_selected_wheel.hpp"\n#include "daytona_cabinet_trace.hpp"\n#include <string_view>')
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
         "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
@@ -88,7 +122,18 @@ def patch_driver(original):
     s=replace_once(s,"\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };",
         "\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tconst auto selected = model2vr_mame::SelectedDaytonaWheel().Read();\n"
+        "\t\tunsigned source = 0;\n"
+        "\t\tif (selected.mode != model2vr_mame::SelectedWheelMode::Native) {\n"
+        "\t\t\tif (!selected.fresh) {\n"
+        "\t\t\t\tm_gearsel=0; m_daytona_paddle_previous=0x60;\n"
+        "\t\t\t\tconst auto t=machine().time();\n"
+        "\t\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,0,3,t.seconds(),t.attoseconds());\n"
+        "\t\t\t\treturn 0;\n\t\t\t}\n"
+        "\t\t\tif (selected.gear_override) { res=selected.gear_bits; source=2; }\n\t\t}\n"
         "\t\tm_gearsel = model2vr_mame::DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous);\n"
+        "\t\tconst auto t=machine().time();\n"
+        "\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[m_gearsel],source,t.seconds(),t.attoseconds());\n"
         "\t\treturn gearvalue[m_gearsel];\n\t}")
     s=replace_once(s,"static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)",
         "static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)\n"
@@ -98,13 +143,23 @@ def patch_driver(original):
     # Original Daytona Model 1 I/O board ADC callbacks. Read native MAME
     # ports, preserving binding, input ownership and default analog behavior.
     analog=""
-    for name,field in (("steer","steering"),("accel","gas"),("brake","brake")):
+    for channel,(name,field,port) in enumerate((("steer","steering","STEER"),("accel","gas","ACCEL"),("brake","brake","BRAKE"))):
         analog+=(f"u8 model2o_state::daytona_{name}_r()\n{{\n"
-            "\tconst auto s = u8(ioport(\"STEER\")->read());\n"
-            "\tconst auto g = u8(ioport(\"ACCEL\")->read());\n"
-            "\tconst auto b = u8(ioport(\"BRAKE\")->read());\n"
-            f"\tif (std::string_view(machine().system().name) != \"daytona\") return { {'steer':'s','accel':'g','brake':'b'}[name] };\n"
-            f"\treturn model2vr_mame::NativeDaytonaCalibration().Apply(s,g,b).{field};\n"
+            f"\tif (std::string_view(machine().system().name) != \"daytona\") return u8(ioport(\"{port}\")->read());\n"
+            "\tconst auto selected = model2vr_mame::SelectedDaytonaWheel().Read();\n"
+            "\tmodel2vr_mame::DaytonaCabinetInput input;\n"
+            "\tunsigned source=0;\n"
+            "\tif (selected.mode != model2vr_mame::SelectedWheelMode::Native) { input=selected.cabinet; source=selected.fresh?2:3; }\n"
+            "\telse {\n"
+            "\t\tconst auto s=u8(ioport(\"STEER\")->read()), g=u8(ioport(\"ACCEL\")->read()), b=u8(ioport(\"BRAKE\")->read());\n"
+            "\t\tconst auto &profile=model2vr_mame::NativeDaytonaCalibration();\n"
+            "\t\tinput=profile.Apply(s,g,b);\n"
+            "\t\tsource=profile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Native?0:\n"
+            "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
+            "\t}\n"
+            "\tconst auto t=machine().time();\n"
+            f"\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            f"\treturn input.{field};\n"
             "}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
     s=replace_once(s,
@@ -145,8 +200,9 @@ def main():
     a=ap.parse_args()
     sega=a.mame_root/"src/mame/sega"
     win=a.mame_root/"src/osd/windows/winmain.cpp"
+    dinput=a.mame_root/"src/osd/modules/input/input_dinput.cpp"
     source={sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
-            sega/"model2.cpp":patch_driver,win:patch_winmain}
+            sega/"model2.cpp":patch_driver,win:patch_winmain,dinput:patch_dinput}
     original={p:p.read_bytes() for p in source}
     # Windows Git may materialize CRLF. Each patch function still validates
     # the exact upstream Git blob after line-ending normalization; no fuzzy patch.
@@ -154,7 +210,8 @@ def main():
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
            "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
-           "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp")
+           "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp",
+           "daytona_selected_wheel.hpp","daytona_cabinet_trace.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")
