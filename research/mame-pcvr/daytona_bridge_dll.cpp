@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_bridge_convert.hpp"
+#include "daytona_xr_runtime.hpp"
+#include <atomic>
+#include <mutex>
+#include <thread>
+using namespace model2vr_mame;
+namespace {
+std::mutex lifecycle;
+DaytonaSceneMailbox box;
+std::thread worker;
+std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
+std::atomic<bool> stop_requested{false};
+DaytonaViewProfile ConvertProfile(const DaytonaBridgeProfile& p){
+    DaytonaViewProfile out;
+    out.window=p.window;std::copy_n(p.viewport,4,out.viewport.begin());
+    std::copy_n(p.center,2,out.center.begin());std::copy_n(p.focus,2,out.focus.begin());
+    std::copy_n(p.axes,3,out.axes.begin());out.units_per_m=p.units_per_m;
+    out.near_m=p.near_m;out.far_m=p.far_m;return out;
+}
+void Run(DaytonaViewProfile profile) noexcept {
+    try{
+        DaytonaXrRuntime runtime(box);
+        if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
+        status.store(DAYTONA_BRIDGE_RUNNING);
+        bool exiting=false;
+        auto deadline=std::chrono::steady_clock::time_point::max();
+        while(true){
+            if(stop_requested.load()&&!exiting){
+                exiting=true;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+                if(!runtime.RequestExit())break;
+            }
+            if(exiting&&std::chrono::steady_clock::now()>=deadline)break;
+            const auto tick=runtime.Tick(false);
+            if(tick==DaytonaRuntimeTick::Exit)break;
+            if(tick==DaytonaRuntimeTick::Error){status.store(DAYTONA_BRIDGE_ERROR);return;}
+            if(tick==DaytonaRuntimeTick::Idle)std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        runtime.Close();status.store(DAYTONA_BRIDGE_STOPPED);
+    }catch(...){status.store(DAYTONA_BRIDGE_ERROR);}
+}
+}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const DaytonaBridgeProfile* p){
+    if(!p||p->size!=sizeof(*p)||p->version!=DAYTONA_BRIDGE_VERSION)return 0;
+    const auto profile=ConvertProfile(*p);
+    if(!ValidateView(profile))return 0;
+    std::lock_guard<std::mutex> guard(lifecycle);
+    if(worker.joinable())return 0;
+    stop_requested.store(false);status.store(DAYTONA_BRIDGE_STARTING);
+    try{worker=std::thread(Run,profile);return 1;}
+    catch(...){status.store(DAYTONA_BRIDGE_ERROR);return 0;}
+}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const DaytonaBridgeFrame* f){
+    if(status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load())return 0;
+    const auto epoch=box.ProducerEpoch();if(!epoch)return 0;
+    auto scene=ImportBridgeFrame(f);
+    if(!scene||stop_requested.load())return 0;
+    try{return box.Publish(epoch,std::move(scene))?1:0;}catch(...){return 0;}
+}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStatus(){return status.load();}
+extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRStop(){
+    std::lock_guard<std::mutex> guard(lifecycle);
+    stop_requested.store(true);
+    if(worker.joinable())worker.join();
+    status.store(DAYTONA_BRIDGE_STOPPED);
+}

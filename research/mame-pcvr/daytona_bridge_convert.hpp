@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_bridge_abi.h"
+#include "daytona_scene_mailbox.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <type_traits>
+namespace model2vr_mame {
+static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
+static_assert(sizeof(int)==4&&sizeof(unsigned)==4);
+inline bool BridgeFrameShape(const DaytonaBridgeFrame& f){
+    if(f.size!=sizeof(f)||f.version!=DAYTONA_BRIDGE_VERSION||f.reserved||
+       !f.polygon_count||f.polygon_count>32768||!f.polygons||
+       !f.material||f.material_bytes!=MaterialBytes||!f.background||!f.foreground)return false;
+    const auto* c=f.clip;
+    if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
+    return f.plane_bytes==static_cast<uint32_t>((c[2]-c[0]+1)*(c[3]-c[1]+1)*4);
+}
+inline bool BridgePolygonValid(const DaytonaBridgePolygon& p){
+    if(p.bucket<0||p.bucket>65535||p.window<0||p.window>255||
+       p.luma>255||p.corners<3||p.corners>8||p.kind>2)return false;
+    for(auto t:p.texture)if(t>65535)return false;
+    for(auto x:p.focus)if(!std::isfinite(x))return false;
+    for(auto x:p.matrix)if(!std::isfinite(x))return false;
+    if(p.kind==1&&(p.focus[0]==0||p.focus[1]==0))return false;
+    if(p.kind!=1){
+        for(auto x:p.focus)if(x!=0)return false;
+        for(auto x:p.matrix)if(x!=0)return false;
+    }
+    for(unsigned j=0;j<p.corners;++j)
+        for(float x:p.vertices[j])if(!std::isfinite(x)||std::abs(x)>1e12f)return false;
+    return true;
+}
+inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
+    if(!publish||s.polygons.empty()||s.polygons.size()>32768||
+       s.material.size()!=MaterialBytes||s.background.size()>512u*512u*4u||
+       s.foreground.size()!=s.background.size())return false;
+    try{
+        std::vector<DaytonaBridgePolygon> polys(s.polygons.size());
+        for(std::size_t i=0;i<s.polygons.size();++i){
+            const auto& p=s.polygons[i];auto& d=polys[i];
+            if(p.corners<3||p.corners>8)return false;
+            d.bucket=p.bucket;d.window=p.window;d.lod=p.lod;d.luma=p.luma;d.corners=p.corners;
+            std::copy(p.texture.begin(),p.texture.end(),d.texture);
+            std::copy(p.viewport.begin(),p.viewport.end(),d.viewport);
+            std::copy(p.center.begin(),p.center.end(),d.center);
+            d.kind=static_cast<uint32_t>(p.source.kind);d.focus[0]=p.source.focus_x;d.focus[1]=p.source.focus_y;
+            std::copy(p.source.matrix.begin(),p.source.matrix.end(),d.matrix);
+            for(unsigned j=0;j<p.corners;++j){
+                const auto& v=p.vertices[j];auto* q=d.vertices[j];
+                q[0]=v.x;q[1]=v.y;q[2]=v.z;q[3]=v.u;q[4]=v.v;
+            }
+            if(!BridgePolygonValid(d))return false;
+        }
+        DaytonaBridgeFrame f{};
+        f.size=sizeof(f);f.version=DAYTONA_BRIDGE_VERSION;f.frame=s.frame;
+        std::copy(s.crtc.begin(),s.crtc.end(),f.crtc);std::copy(s.clip.begin(),s.clip.end(),f.clip);
+        f.polygon_count=static_cast<uint32_t>(polys.size());f.material_bytes=static_cast<uint32_t>(s.material.size());
+        f.plane_bytes=static_cast<uint32_t>(s.background.size());
+        f.polygons=polys.data();f.material=s.material.data();f.background=s.background.data();f.foreground=s.foreground.data();
+        return BridgeFrameShape(f)&&publish(&f)==1;
+    }catch(...){return false;}
+}
+inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f){
+    if(!f||!BridgeFrameShape(*f))return {};
+    try{
+        auto s=std::make_unique<LiveScene>();s->frame=f->frame;
+        std::copy_n(f->crtc,2,s->crtc.begin());std::copy_n(f->clip,4,s->clip.begin());
+        s->polygons.reserve(f->polygon_count);
+        for(unsigned i=0;i<f->polygon_count;++i){
+            const auto& p=f->polygons[i];
+            if(!BridgePolygonValid(p))return {};
+            if(i&&(p.window>f->polygons[i-1].window||
+                (p.window==f->polygons[i-1].window&&p.bucket<f->polygons[i-1].bucket)))return {};
+            LivePolygon d;d.bucket=p.bucket;d.window=p.window;d.lod=p.lod;d.luma=p.luma;d.corners=p.corners;
+            std::copy_n(p.texture,4,d.texture.begin());std::copy_n(p.viewport,4,d.viewport.begin());
+            std::copy_n(p.center,2,d.center.begin());d.source.kind=static_cast<GeometryKind>(p.kind);
+            d.source.focus_x=p.focus[0];d.source.focus_y=p.focus[1];
+            std::copy_n(p.matrix,12,d.source.matrix.begin());
+            for(unsigned j=0;j<p.corners;++j){
+                const auto* v=p.vertices[j];d.vertices[j]={v[0],v[1],v[2],v[3],v[4]};
+            }
+            s->polygons.push_back(d);
+        }
+        for(std::size_t i=3;i<f->plane_bytes;i+=4)
+            if(f->background[i]!=255||(f->foreground[i]!=0&&f->foreground[i]!=255))return {};
+        s->material.assign(f->material,f->material+f->material_bytes);
+        s->background.assign(f->background,f->background+f->plane_bytes);
+        s->foreground.assign(f->foreground,f->foreground+f->plane_bytes);
+        return s;
+    }catch(...){return {};}
+}
+}

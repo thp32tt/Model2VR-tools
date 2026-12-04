@@ -1,0 +1,56 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * DaytonaVR local process ABI v1. No STL, allocator or borrowed lifetime crosses
+ * the boundary. All pointers are caller-owned and valid only until return.
+ * This is NOT the private Port0r ABI. Windows x64 only for DLL transport.
+ */
+#ifndef DAYTONA_BRIDGE_ABI_H
+#define DAYTONA_BRIDGE_ABI_H
+#include <stdint.h>
+#define DAYTONA_BRIDGE_VERSION 1u
+#ifdef _WIN32
+#define DAYTONA_BRIDGE_CALL __cdecl
+#else
+#define DAYTONA_BRIDGE_CALL
+#endif
+#ifdef __cplusplus
+extern "C" {
+#endif
+typedef struct DaytonaBridgeProfile {
+    uint32_t size,version;
+    int32_t window,viewport[4],center[2];
+    float focus[2];
+    int32_t axes[3];
+    double units_per_m,near_m,far_m;
+} DaytonaBridgeProfile;
+typedef struct DaytonaBridgePolygon {
+    int32_t bucket,window,lod;
+    uint32_t luma,corners,texture[4];
+    int32_t viewport[4],center[2];
+    uint32_t kind;
+    float focus[2],matrix[12],vertices[8][5];
+} DaytonaBridgePolygon;
+typedef struct DaytonaBridgeFrame {
+    uint32_t size,version;
+    uint64_t frame;
+    int32_t crtc[2],clip[4];
+    uint32_t polygon_count,material_bytes,plane_bytes,reserved;
+    const DaytonaBridgePolygon* polygons;
+    const uint8_t* material;
+    const uint8_t* background;
+    const uint8_t* foreground;
+} DaytonaBridgeFrame;
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStart)(const DaytonaBridgeProfile*);
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublish)(const DaytonaBridgeFrame*);
+typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeStop)(void);
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStatus)(void);
+enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNING=2,
+       DAYTONA_BRIDGE_ERROR=-1 };
+#ifdef __cplusplus
+}
+static_assert(sizeof(DaytonaBridgeProfile)==80);
+static_assert(sizeof(DaytonaBridgePolygon)==280);
+#if INTPTR_MAX==INT64_MAX
+static_assert(sizeof(DaytonaBridgeFrame)==88);
+#endif
+#endif
+#endif
