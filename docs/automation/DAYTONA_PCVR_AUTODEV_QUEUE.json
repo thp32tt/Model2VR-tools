@@ -55,20 +55,22 @@
     }
   ],
   "handoff": {
-    "iteration": 3,
-    "base_head": "7761622e14bf5987a83e304e292eca37d0043d62",
-    "prior_material_sha": "ad59a3d42673f9c921c59060640aef9fe8349987",
+    "iteration": 4,
+    "base_head": "a4ecc39221146ea7cbeeac4979a178cbe22a8032",
+    "prior_material_sha": "0eb69e60e42f0d8714593c177a89f1e6220b3131",
     "runtime_validation": "UNTESTED",
     "implementation": [
-      "Fix production MAME 0.289 vertex contract: depth and UV use p[0..2] rather than translation-unit-local pz/pu/pv macros. Scene, preclip and camera probe fixtures use actual array layout, including fourth-parameter sentinel.",
-      "Selected DirectInput poll accepts nonzero reversed ranges used by native MAME dual/triple pedal normalization; explicitly copy DIJOYSTATE2 axes and sliders, no extra device owner.",
-      "Actual Z80 read handlers for both 315-5296 chips and MSM6253 ADC preserve the original read result and one serial shift, exclude debugger reads, and record interleaved read/write sequence including repeated ADC bits in optional MODEL2VR_DAYTONA_DRIVE_IO_TRACE. Existing write trace format unchanged."
+      "Repair remaining live stereo fixture Vertex layout to actual MAME 0.289 p[0..3]; old exact CI had p member errors in portable and Windows tests.",
+      "Repair actual MAME UCRT64 WASAPI link using three public SDK GUID/PROPERTYKEY definitions in pinned mmdevice_helpers.cpp; exact blob/CRLF checks, transactional rollback, independent two-TU UCRT64 preflight; no audio provider disabled.",
+      "Single optional M2DRIVETIMELINE1 chronology joins original main drive command, board port D, Z80 read/write callbacks and actual cabinet ADC/gear values with ordered same-time events; repeated ADC bits retained, duplicate cabinet state suppressed, bounded 65536 records, exclusive file, invalid/rewind fails closed and emulated-time arm. No force.",
+      "Actual DirectInput poll/reset captures explicit selected-device normalized eight axes, capability mask, first 32 buttons and immediate loss/reconnect independent of configured wheel profile; bounded 8192 records, exclusive file, 50 ms changed-sample cadence, no extra device acquisition or torque.",
+      "Standalone developer package stages ROM-audited Launch-DaytonaVR.ps1 with Desktop/Capture/VR modes, explicit camera/optional wheel profile, fresh evidence paths and environment restoration; staged executable listxml/showconfig and SHA256 manifest, launcher parser gate. Existing D3D11/OpenXR and legacy isolation maintained."
     ],
-    "reference_status": "Reused prior authorized APK/PC analysis handoff; no binary reanalysis. Verified public MAME 0.289 model2.h, model2_v.cpp, poly.h and input_dinput.cpp. No private code or assets copied.",
-    "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required. Intermediate ad59a3d Public 47380216831 PASS; native 47380216875 and full game 47380216918 running at observation. Final exact SHA pending.",
+    "reference_status": "Reused ITER3 and prior authorized APK/PC handoff (PC v0.1.14 archive fingerprint, exact private camera/motor semantics unresolved). Public pinned MAME mame0289 model2.cpp, mmdevice_helpers.cpp blob 6f4bd043f5070c9fc97b99644f1817fa4507ca77, and public mingw-w64 mmdeviceapi.h / libsrc/ksuser.c Windows ABI constants checked. No private binary reanalysis or proprietary code/assets copied.",
+    "ci": "Input a4ecc392 exact Public 47380586168 PASS; native 47380586175 FAIL (old live Vertex fixture) and full game 47380586155 FAIL (three WASAPI symbols at final executable link). Exact local g++ -std=c++17 -Wall -Wextra -Werror drive bus/timeline test exit 0; Git blobs 2e06eb382f1132b42f41e6df046708df0cb7edb7 and a356b656cd996b0e89929c9a303da61359fa43cc matched. Final material SHA 0eb69e60e42f0d8714593c177a89f1e6220b3131 push CI not yet registered at observation; no final Windows/native/package success claim.",
     "hardware": "HMD/FFB UNTESTED",
-    "next_source_action": "Check final exact full game build and artifact. Collect bounded raw Z80 I/O trace and camera candidates from legitimate ROM, correlate cabinet and original drive command before any torque; validate physical Quest3/MOZA. If CI fails, repair actual caller.",
-    "batch_stop": "BLOCKED: final native/game CI, legitimate ROM runtime evidence, calibrated camera and motor protocol, physical HMD/FFB pending."
+    "next_source_action": "Observe final material exact public/native/game CI once when available, repair any actual compile/link/packaging failure. Once developer ZIP exists, run Launch-DaytonaVR.ps1 with legal original ROMs in Capture mode, use verbose exact MOZA candidate ID and wheel.tsv to create a measured profile; collect camera.tsv and race-window drive-timeline.tsv. Validate spatial view/scale and original drive protocol before enabling any torque, then Quest3/VDXR + MOZA hardware acceptance. No legacy/Sega Rally changes.",
+    "batch_stop": "BLOCKED: exact final Windows integration/game/package result not yet available; local Windows compiler/runtime and legitimate ROM evidence absent; actual camera calibration, motor protocol and HMD/FFB hardware still pending."
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -264,6 +266,22 @@
       "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required.",
       "hardware": "HMD/FFB UNTESTED",
       "next_source_action": "Check exact game artifact and compilation gate; capture legitimate ROM camera and drive-board observations; validate MOZA profile and original motor semantics before any torque. Continue independent production features if build blocked."
+    },
+    {
+      "iteration": 3,
+      "base_head": "7761622e14bf5987a83e304e292eca37d0043d62",
+      "prior_material_sha": "ad59a3d42673f9c921c59060640aef9fe8349987",
+      "runtime_validation": "UNTESTED",
+      "implementation": [
+        "Fix production MAME 0.289 vertex contract: depth and UV use p[0..2] rather than translation-unit-local pz/pu/pv macros. Scene, preclip and camera probe fixtures use actual array layout, including fourth-parameter sentinel.",
+        "Selected DirectInput poll accepts nonzero reversed ranges used by native MAME dual/triple pedal normalization; explicitly copy DIJOYSTATE2 axes and sliders, no extra device owner.",
+        "Actual Z80 read handlers for both 315-5296 chips and MSM6253 ADC preserve the original read result and one serial shift, exclude debugger reads, and record interleaved read/write sequence including repeated ADC bits in optional MODEL2VR_DAYTONA_DRIVE_IO_TRACE. Existing write trace format unchanged."
+      ],
+      "reference_status": "Reused prior authorized APK/PC analysis handoff; no binary reanalysis. Verified public MAME 0.289 model2.h, model2_v.cpp, poly.h and input_dinput.cpp. No private code or assets copied.",
+      "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required. Intermediate ad59a3d Public 47380216831 PASS; native 47380216875 and full game 47380216918 running at observation. Final exact SHA pending.",
+      "hardware": "HMD/FFB UNTESTED",
+      "next_source_action": "Check final exact full game build and artifact. Collect bounded raw Z80 I/O trace and camera candidates from legitimate ROM, correlate cabinet and original drive command before any torque; validate physical Quest3/MOZA. If CI fails, repair actual caller.",
+      "batch_stop": "BLOCKED: final native/game CI, legitimate ROM runtime evidence, calibrated camera and motor protocol, physical HMD/FFB pending."
     }
   ]
 }
