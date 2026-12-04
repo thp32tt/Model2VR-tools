@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 namespace model2vr_mame {
 // Read-only trace of original drive Z80 I/O writes. Addresses identify a
 // device/register, not motor direction, PWM, or torque. Separate from M2DRIVE1.
@@ -62,12 +63,14 @@ public:
 // retain their actual call order even when emulated timestamps are equal.
 class DaytonaDriveTimeline {
     std::FILE* file_;
+    std::int64_t start_sec_;
     std::uint64_t count_=0;
     std::int64_t seconds_=0,attoseconds_=0;
     std::array<unsigned,4> cabinet_{{1024,1024,1024,1024}};
     bool observed_=false,stopped_=false;
 public:
-    explicit DaytonaDriveTimeline(std::FILE* file) noexcept:file_(file){}
+    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0) noexcept
+        :file_(file),start_sec_(start_sec),stopped_(start_sec<0){}
     DaytonaDriveTimeline(const DaytonaDriveTimeline&)=delete;
     DaytonaDriveTimeline& operator=(const DaytonaDriveTimeline&)=delete;
     bool Record(char kind,unsigned channel,unsigned value,unsigned source,
@@ -82,6 +85,9 @@ public:
            (observed_&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_)))){
             stopped_=true;return false;
         }
+        // Arm on emulated time, not wall time. This permits a bounded
+        // race-only capture without exhausting the trace during boot.
+        if(sec<start_sec_)return true;
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;
@@ -95,16 +101,29 @@ public:
         ++count_;return true;
     }
 };
+inline std::int64_t DaytonaTimelineStart(const char* value) noexcept {
+    if(!value||!*value)return 0;
+    std::int64_t seconds=0;
+    for(;*value;++value){
+        if(*value<'0'||*value>'9')return -1;
+        const auto digit=*value-'0';
+        if(seconds>(std::numeric_limits<std::int64_t>::max()-digit)/10)return -1;
+        seconds=seconds*10+digit;
+    }
+    return seconds;
+}
 inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsigned source,
                                   std::int64_t sec,std::int64_t atto) noexcept {
     struct Sink {
+        std::int64_t start;
         std::FILE* file;
         DaytonaDriveTimeline trace;
-        static std::FILE* Open() noexcept {
+        static std::FILE* Open(std::int64_t start) noexcept {
             const char* p=std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE");
-            return p&&*p?std::fopen(p,"wx"):nullptr;
+            return start>=0&&p&&*p?std::fopen(p,"wx"):nullptr;
         }
-        Sink():file(Open()),trace(file){}
+        Sink():start(DaytonaTimelineStart(std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS"))),
+            file(Open(start)),trace(file,start){}
         ~Sink(){if(file)std::fclose(file);}
     };
     static Sink sink;
