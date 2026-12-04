@@ -43,5 +43,17 @@ int main(){
     std::fclose(f);f=std::tmpfile();if(!f)return 18;
     DaytonaDriveTimeline invalid(f);
     if(invalid.Record('P',1,0,0,0,0)||invalid.Record('C',0,0,0,0,1))return 19;
+    std::fclose(f);f=std::tmpfile();if(!f)return 20;
+    DaytonaDriveTimeline armed(f,30);
+    if(!armed.Record('A',0,128,2,29,999999999999999999LL)||
+       !armed.Record('A',0,128,2,30,0)||!armed.Record('W',0x40,255,0,30,0))return 21;
+    std::rewind(f);
+    const char* armed_rows[]={"M2DRIVETIMELINE1\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n","2\t30\t0\tW\t64\t255\t0\n"};
+    for(const auto* row:armed_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 22;
+    if(std::fgets(line,sizeof(line),f)||armed.Record('W',0x40,1,0,29,0))return 23;
+    if(DaytonaTimelineStart(nullptr)!=0||DaytonaTimelineStart("")!=0||
+       DaytonaTimelineStart("30")!=30||DaytonaTimelineStart("9223372036854775807")!=9223372036854775807LL||
+       DaytonaTimelineStart("9223372036854775808")!=-1||DaytonaTimelineStart("-1")!=-1||
+       DaytonaTimelineStart("12s")!=-1||DaytonaTimelineStart(" 1")!=-1)return 24;
     std::fclose(f);return 0;
 }
