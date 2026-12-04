@@ -142,6 +142,8 @@ jobs:
           Run DaytonaWheelCalibrate.exe without arguments for explicit axis/row/button syntax.
           See integration-source/WHEEL-CALIBRATION.md for the measured profile workflow; pass -WheelProfile to the launcher.
           VR: add -Mode VR -CameraProfile <verified-profile-file>; optional -Preclip.
+          Optional -VrSettings C:\daytona\vr-settings.txt saves only the F11 flat HUD toggle in an explicit local file.
+          F11 open/close; Ctrl+F11 recenter; Shift+F11 toggle flat HUD while menu is open. No torque settings.
           No calibrated camera profile included. XR fallback and physical wheel/HMD are unverified.
           Full corresponding MAME source and notices required for further distribution.
           '@ | Set-Content stage-daytona/READ-ME.txt

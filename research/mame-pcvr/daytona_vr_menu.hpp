@@ -11,6 +11,7 @@ enum class DaytonaMenuAction { None, Changed, Recenter };
 class DaytonaVrMenuState {
     bool armed_=false,visible_=false,flat_=false;
 public:
+    explicit DaytonaVrMenuState(bool initial_flat=false) noexcept:flat_(initial_flat){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift) noexcept {

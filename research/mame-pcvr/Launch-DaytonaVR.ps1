@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory=$true)][string]$RomPath,
     [ValidateSet('Desktop','Capture','VR')][string]$Mode='Desktop',
     [string]$CameraProfile,
+    [string]$VrSettings,
     [string]$WheelProfile,
     [string]$NativeInputProfile,
     [string]$CaptureDirectory,
@@ -31,8 +32,13 @@ if ($Mode -eq 'VR') {
     $CameraProfile=Get-LocalPath $CameraProfile $false
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVRRenderer.dll') $false
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'openxr_loader.dll') $false
-} elseif ($CameraProfile -or $Preclip) {
-    throw 'Camera profile and preclip are VR options. Capture mode observes the original desktop game.'
+    if ($VrSettings) {
+        $VrSettings=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VrSettings)
+        $null=Get-LocalPath (Split-Path -Parent $VrSettings) $true
+        if (Test-Path -LiteralPath $VrSettings -PathType Container) { throw 'VR settings must be a local file path.' }
+    }
+} elseif ($CameraProfile -or $Preclip -or $VrSettings) {
+    throw 'Camera profile, preclip and VR settings are VR options. Capture mode observes the original desktop game.'
 }
 if ($WheelProfile) {
     $WheelProfile=Get-LocalPath $WheelProfile $false
@@ -56,7 +62,7 @@ if ($CaptureDirectory) {
 # Isolate all owned environment variables from an earlier test. Restore them
 # even if ROM verification, launch, or the game itself fails.
 $managed=@(
-    'DAYTONAVR_PROFILE','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
+    'DAYTONAVR_PROFILE','DAYTONAVR_SETTINGS','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
     'DAYTONAVR_WHEEL_PROBE','DAYTONAVR_WHEEL_PROBE_ID',
     'MODEL2VR_DAYTONA_CAMERA_TRACE','MODEL2VR_DAYTONA_DRIVE_TIMELINE',
     'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS','MODEL2VR_DAYTONA_DRIVE_IO_TRACE',
@@ -78,6 +84,7 @@ try {
 
     if ($Mode -eq 'VR') {
         Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
         if ($Preclip) { Set-TestEnv 'DAYTONAVR_PRECLIP' '1' }
     }
     if ($WheelProfile) { Set-TestEnv 'DAYTONAVR_WHEEL_PROFILE' $WheelProfile }

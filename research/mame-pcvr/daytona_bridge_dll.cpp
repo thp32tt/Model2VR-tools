@@ -2,6 +2,8 @@
 #include "daytona_bridge_convert.hpp"
 #include "daytona_xr_runtime.hpp"
 #include "daytona_vr_menu.hpp"
+#include "daytona_vr_settings.hpp"
+#include <iostream>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -25,7 +27,10 @@ void Run(DaytonaViewProfile profile) noexcept {
         if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
         status.store(DAYTONA_BRIDGE_RUNNING);
         bool exiting=false;
-        DaytonaVrMenuState menu;
+        auto settings=DaytonaVrSettingsStore::FromEnvironment();
+        if(settings.Explicit()&&!settings.Enabled())
+            std::cerr<<"DaytonaVR: invalid settings file; HUD settings remain session-local\n";
+        DaytonaVrMenuState menu(settings.FlatTiles());
         auto deadline=std::chrono::steady_clock::time_point::max();
         while(true){
             if(stop_requested.load()&&!exiting){
@@ -37,10 +42,13 @@ void Run(DaytonaViewProfile profile) noexcept {
             // input bindings; no control actions while unfocused.
             DWORD foreground_pid=0;
             GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
+            const bool old_flat=menu.FlatTiles();
             const auto action=menu.Poll(!exiting&&foreground_pid==GetCurrentProcessId()&&runtime.Focused(),
                 (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                 (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
             if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
+            if(old_flat!=menu.FlatTiles()&&settings.Enabled()&&!settings.Save(menu.FlatTiles()))
+                std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
             const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible());
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){status.store(DAYTONA_BRIDGE_ERROR);return;}

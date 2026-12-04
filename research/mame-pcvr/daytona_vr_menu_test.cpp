@@ -3,6 +3,8 @@
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
+    DaytonaVrMenuState persisted(true);
+    CHECK(persisted.FlatTiles()&&!persisted.Visible());
     DaytonaVrMenuState m;
     CHECK(m.Poll(true,true,false,false)==DaytonaMenuAction::None);
     m.Poll(true,false,false,false);
