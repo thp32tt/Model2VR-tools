@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +56,60 @@ public:
         ++count_;seconds_=sec;attoseconds_=atto;return true;
     }
 };
+// Optional single chronology for real original callbacks. No inferred motor
+// meaning: C=main command, P=board port D, R/W=Z80 bus, A=cabinet ADC/gear.
+// Record before bus writes and after original reads; nested port callbacks
+// retain their actual call order even when emulated timestamps are equal.
+class DaytonaDriveTimeline {
+    std::FILE* file_;
+    std::uint64_t count_=0;
+    std::int64_t seconds_=0,attoseconds_=0;
+    std::array<unsigned,4> cabinet_{{1024,1024,1024,1024}};
+    bool observed_=false,stopped_=false;
+public:
+    explicit DaytonaDriveTimeline(std::FILE* file) noexcept:file_(file){}
+    DaytonaDriveTimeline(const DaytonaDriveTimeline&)=delete;
+    DaytonaDriveTimeline& operator=(const DaytonaDriveTimeline&)=delete;
+    bool Record(char kind,unsigned channel,unsigned value,unsigned source,
+                std::int64_t sec,std::int64_t atto) noexcept {
+        if(!file_||stopped_||count_>=DaytonaDriveBusTrace::Limit)return false;
+        const bool bus=(channel>=0x20&&channel<=0x2f)||(channel>=0x40&&channel<=0x4f)||
+                       (channel>=0x80&&channel<=0x83);
+        const bool valid=((kind=='C'||kind=='P')&&channel==0&&source==0)||
+                         ((kind=='R'||kind=='W')&&bus&&source==0)||
+                         (kind=='A'&&channel<4&&source<4);
+        if(!valid||value>255||sec<0||atto<0||atto>=1000000000000000000LL||
+           (observed_&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_)))){
+            stopped_=true;return false;
+        }
+        observed_=true;seconds_=sec;attoseconds_=atto;
+        const unsigned code=value+256*source;
+        if(kind=='A'&&cabinet_[channel]==code)return true;
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE1\tdaytona\n")<0){stopped_=true;return false;}
+        if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
+           static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
+           static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
+            stopped_=true;return false;
+        }
+        if(kind=='A')cabinet_[channel]=code;
+        ++count_;return true;
+    }
+};
+inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsigned source,
+                                  std::int64_t sec,std::int64_t atto) noexcept {
+    struct Sink {
+        std::FILE* file;
+        DaytonaDriveTimeline trace;
+        static std::FILE* Open() noexcept {
+            const char* p=std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE");
+            return p&&*p?std::fopen(p,"wx"):nullptr;
+        }
+        Sink():file(Open()),trace(file){}
+        ~Sink(){if(file)std::fclose(file);}
+    };
+    static Sink sink;
+    sink.trace.Record(kind,channel,value,source,sec,atto);
+}
 inline void RecordDaytonaDriveTransaction(bool write,unsigned address,unsigned data,std::int64_t sec,std::int64_t atto) noexcept {
     struct Sink {
         std::FILE* file;
@@ -68,6 +123,7 @@ inline void RecordDaytonaDriveTransaction(bool write,unsigned address,unsigned d
     };
     static Sink sink;
     sink.trace.Record(write,address,data,sec,atto);
+    RecordDaytonaTimeline(write?'W':'R',address,data,0,sec,atto);
 }
 // Only the emulation thread writes. Exclusive creation preserves prior traces.
 inline void RecordDaytonaBusWrite(unsigned address,unsigned data,std::int64_t sec,std::int64_t atto) noexcept {
