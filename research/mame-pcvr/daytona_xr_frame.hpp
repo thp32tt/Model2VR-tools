@@ -74,7 +74,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
     const DaytonaViewProfile& profile,bool flat_tiles=false,
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
-    DaytonaXrMenu* menu=nullptr,bool show_menu=false){
+    DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr){
+    if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
     const auto w=targets[0].width,h=targets[0].height;
@@ -128,13 +129,15 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
+    PreviewEyePair pair;
+    const auto scene_status=live.RenderDetailed(epoch,profile,eyes,w,h,pair,flat_tiles);
+    if(observation)*observation=scene_status;
     if(show_menu&&menu){
-        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer);
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,scene_status);
         if(result==DaytonaMenuFrameResult::SessionError)return end(false,DaytonaXrResult::SessionError);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
     }
-    PreviewEyePair pair;
-    if(!live.Render(epoch,profile,eyes,w,h,pair,flat_tiles))return end(false,DaytonaXrResult::Empty);
+    if(scene_status!=DaytonaSceneStatus::Ready)return end(false,DaytonaXrResult::Empty);
     std::array<unsigned,2> index{};std::array<bool,2> waited{};
     bool ok=true;
     // Both images must be acquired and waited before copying either eye.

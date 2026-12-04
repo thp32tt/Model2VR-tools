@@ -19,6 +19,7 @@ class DaytonaXrMenu {
     XrSpace view_=XR_NULL_HANDLE;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
+    DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
     void Describe(XrCompositionLayerQuad& layer) const noexcept {
         layer={XR_TYPE_COMPOSITION_LAYER_QUAD};
         layer.space=view_;layer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
@@ -51,15 +52,16 @@ public:
     }
     DaytonaMenuFrameResult Prepare(ID3D11DeviceContext* context,bool flat,
         PFN_xrAcquireSwapchainImage acquire,PFN_xrWaitSwapchainImage wait,
-        PFN_xrReleaseSwapchainImage release,XrCompositionLayerQuad& layer){
+        PFN_xrReleaseSwapchainImage release,XrCompositionLayerQuad& layer,
+        DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
-        if(uploaded_&&flat_==flat){Describe(layer);return DaytonaMenuFrameResult::Ready;}
+        if(uploaded_&&flat_==flat&&scene_status_==status){Describe(layer);return DaytonaMenuFrameResult::Ready;}
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         context->GetDevice(device.GetAddressOf());
         if(!device)return DaytonaMenuFrameResult::Unavailable;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat);
+            auto pixels=BuildDaytonaMenuPixels(flat,status);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -86,7 +88,7 @@ public:
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok)return DaytonaMenuFrameResult::SessionError;
-        uploaded_=true;flat_=flat;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;flat_=flat;scene_status_=status;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);

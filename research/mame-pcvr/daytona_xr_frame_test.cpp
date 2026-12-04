@@ -140,8 +140,10 @@ int main(){
     DaytonaXrMenu menu;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;CHECK(fresh(4));
+    DaytonaSceneStatus observation{};
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::Submitted);
+    CHECK(observation==DaytonaSceneStatus::Ready);
     CHECK(count==13&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[12]==10);
     menu_desc.Usage=D3D11_USAGE_STAGING;menu_desc.BindFlags=0;menu_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> menu_readback;
@@ -154,7 +156,13 @@ int main(){
     // No valid scene: the settings quad still appears; no game eye is submitted.
     box.Unsubscribe(epoch);count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::MenuOnly);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::NoSnapshot);
+    // Changed scene status refreshes the quad once, even when flat HUD is unchanged.
+    CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();
     // Future change must not move the anchor at the earlier predicted time.

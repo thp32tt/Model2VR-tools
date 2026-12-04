@@ -34,7 +34,9 @@ void Run(DaytonaViewProfile profile) noexcept {
         while(true){
             if(stop_requested.load()&&!exiting){
                 exiting=true;deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
-                if(!runtime.RequestExit())break;
+                if(!runtime.RequestExit()){
+                    report("exit request failed");status.store(DAYTONA_BRIDGE_ERROR);return;
+                }
             }
             if(exiting&&std::chrono::steady_clock::now()>=deadline)break;
             // The XR owner alone changes settings. Preserve MAME's desktop

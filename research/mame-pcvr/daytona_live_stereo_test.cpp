@@ -91,7 +91,10 @@ int main(){
         CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
     }
     CHECK(pixels[0]!=pixels[1]);
-    auto prior=pair.colors[0];CHECK(!live.Render(epoch,profile,invalid,128,128,pair)&&pair.colors[0].Get()==prior.Get());
+    auto prior=pair.colors[0];
+    auto newest=std::make_unique<LiveScene>(*source);newest->frame=22;CHECK(box.Publish(epoch,std::move(newest)));
+    CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
+    CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
 #endif
     box.Unsubscribe(epoch);CHECK(!box.Acquire(epoch));
     return 0;

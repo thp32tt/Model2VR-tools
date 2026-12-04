@@ -37,6 +37,7 @@ class DaytonaXrRuntime {
     DaytonaViewProfile profile_{};
     std::array<DaytonaXrTarget,2> targets_{};
     DaytonaXrMenu menu_;
+    DaytonaSceneStatus last_scene_status_=DaytonaSceneStatus::NotEvaluated;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
@@ -215,9 +216,14 @@ public:
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(!running_)return DaytonaRuntimeTick::Idle;
+        DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-            &menu_,show_menu&&Focused());
+            &menu_,show_menu&&Focused(),&observation);
+        if(observation!=DaytonaSceneStatus::NotEvaluated&&observation!=last_scene_status_){
+            last_scene_status_=observation;
+            std::cerr<<"DaytonaVR: "<<DaytonaSceneStatusLabel(observation)<<"; software evidence only\n";
+        }
         if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
         if(result==DaytonaXrResult::Submitted)return DaytonaRuntimeTick::Frame;
         if(result==DaytonaXrResult::MenuOnly)return DaytonaRuntimeTick::MenuOnly;

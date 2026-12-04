@@ -23,5 +23,12 @@ int main(){
     CHECK(off[0]==25&&off[1]==69&&off[2]==88&&off[3]==255);
     unsigned light=0;
     for(std::size_t i=0;i<off.size();i+=4){CHECK(off[i+3]==255&&on[i+3]==255);if(off[i]>200)++light;}
-    CHECK(light>1000);return 0;
+    CHECK(light>1000);
+    const auto waiting=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::NoSnapshot);
+    const auto rejected=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Rejected);
+    const auto failed=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::RenderError);
+    const auto ready=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready);
+    CHECK(waiting!=rejected&&rejected!=failed&&failed!=ready&&waiting!=ready);
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Ready)=="SCENE: BOTH EYES READY");
+    return 0;
 }

@@ -5,6 +5,17 @@
 #include <string_view>
 #include <vector>
 namespace model2vr_mame {
+// Render status describes software evidence only, not physical headset output.
+enum class DaytonaSceneStatus {NotEvaluated,NoSnapshot,Rejected,RenderError,Ready};
+inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) noexcept {
+    switch(s){
+    case DaytonaSceneStatus::NoSnapshot:return "SCENE: WAITING FOR GAME";
+    case DaytonaSceneStatus::Rejected:return "SCENE: PROFILE OR DATA REJECTED";
+    case DaytonaSceneStatus::RenderError:return "SCENE: D3D11 RENDER FAILED";
+    case DaytonaSceneStatus::Ready:return "SCENE: BOTH EYES READY";
+    default:return "SCENE: NOT EVALUATED";
+    }
+}
 enum class DaytonaMenuAction { None, Changed, Recenter };
 // One physical F11 press yields at most one action, even if modifiers change
 // mid-press. Require release after focus loss. The menu itself closes on loss.
@@ -42,12 +53,13 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
     }};
     if(ch>='A'&&ch<='Z')return letters[static_cast<unsigned>(ch-'A')];
     if(ch=='1')return {4,12,4,4,4,4,14};
+    if(ch=='3')return {30,1,1,14,1,1,30};
     if(ch=='+')return {0,4,4,31,4,4,0};
     if(ch==':')return {0,4,4,0,4,4,0};
     if(ch=='-')return {0,0,0,31,0,0,0};
     return {};
 }
-inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat){
+inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -72,7 +84,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat){
     text("CTRL+F11  RECENTER",24,111,3,{240,244,249});
     text(flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF",24,144,3,{144,224,237});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
-    text("CAMERA: EXPLICIT PROFILE",24,226,2,{185,195,208});
+    text(DaytonaSceneStatusLabel(status),24,226,2,{185,195,208});
     return pixels;
 }
 }
