@@ -22,6 +22,16 @@ int main(){
     CHECK(!a.fresh&&a.cabinet.steering==128&&a.cabinet.gas==32&&a.cabinet.brake==32);
     CHECK(!s.Publish(p.id,axes,5,64,7,now+std::chrono::seconds(2)));
     CHECK(!s.Publish(p.id,axes,13,64,6,now+std::chrono::seconds(2)));
+    // Loss and reacquisition can occur between original gear reads.
+    SelectedWheelState reconnect(p);
+    CHECK(reconnect.Publish(p.id,axes,13,64,7,now));
+    auto first=reconnect.Read(now);
+    reconnect.Lost(p.id);reconnect.Lost(p.id);
+    CHECK(reconnect.Publish(p.id,axes,13,64,7,now+std::chrono::milliseconds(1)));
+    auto second=reconnect.Read(now+std::chrono::milliseconds(1));
+    CHECK(second.fresh&&second.generation==first.generation+1);
+    CHECK(reconnect.Publish(p.id,axes,13,64,7,now+std::chrono::seconds(1)));
+    CHECK(reconnect.Read(now+std::chrono::seconds(1)).generation==second.generation+1);
     auto fallback=Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
     CHECK(fallback.mode==SelectedWheelMode::Explicit&&!fallback.GearOverride());
     CHECK(Parse("ID\n0 0 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);

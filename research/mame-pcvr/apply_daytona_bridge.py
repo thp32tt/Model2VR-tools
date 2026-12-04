@@ -105,7 +105,7 @@ def patch_header(original):
     s=replace_once(s,"\tvoid render_frame_start();",
         "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
-        "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;")
+        "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
         "\tu8 daytona_steer_r();\n\tu8 daytona_accel_r();\n\tu8 daytona_brake_r();\n\tvoid daytona_output_w(u8 data);")
     return replace_once(s,"\tvoid driveio_port_w(u8 data);",
@@ -131,6 +131,9 @@ def patch_driver(original):
         "\t\tconst auto selected = model2vr_mame::SelectedDaytonaWheel().Read();\n"
         "\t\tunsigned source = 0;\n"
         "\t\tif (selected.mode != model2vr_mame::SelectedWheelMode::Native) {\n"
+        "\t\t\tif (m_daytona_wheel_generation != selected.generation) {\n"
+        "\t\t\t\tm_daytona_wheel_generation=selected.generation; m_gearsel=0; m_daytona_paddle_previous=0x60;\n"
+        "\t\t\t}\n"
         "\t\t\tif (!selected.fresh) {\n"
         "\t\t\t\tm_gearsel=0; m_daytona_paddle_previous=0x60;\n"
         "\t\t\t\tconst auto t=machine().time();\n"
