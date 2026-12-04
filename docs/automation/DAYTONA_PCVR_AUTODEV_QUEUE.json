@@ -56,18 +56,18 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Verify latest material SHA native/game CI once; capture real Daytona drive bus with legitimate ROM and correlate original command/board timestamps, identify actual motor outputs and steering ADC channel before any force; explicit DirectInput selection/calibration and real camera profile, F11 in-headset settings.",
-    "iteration": 1,
-    "base_head": "061e73c4eb264b5c78520ddf0d7955d2dcb7add6",
+    "next_source_action": "Inspect new exact game build once; obtain real scene/camera and drive-board trace from legal ROM, implement explicit device identity and loss handling, actual F11 menu; no torque until protocol verified.",
+    "iteration": 2,
+    "base_head": "4ad4a1cae319244f320cf8337d86d8f7c277a1be",
     "implementation": [
-      "Pinned MAME actual daytona_gearbox_r caller: optional native paddle ports, original H-pattern priority and arcade gearbox encoding; reset/save state",
-      "XR owner thread foreground Ctrl+F11 edge to tracked recenter; not final F11 menu",
-      "Actual Z80 drive I/O map wrappers: preserve original handlers; opt-in address/data/time recording for both 315-5296 chips and MSM6253 ADC selection, no force."
+      "Normalize Windows checkout CRLF only before exact pinned upstream blob gates; preserve original bytes on rollback",
+      "Native MAME Daytona analog ADC callbacks use calibrated steering/gas/brake optional profile; default launch selects MAME dinput provider; existing MAME bindings and H-pattern preserved",
+      "Native fixture and CRLF integration checks added; whole-game CI triggers on production changes"
     ],
-    "reference_status": "Read existing authorized private APK and Windows reference handoffs; no binary reanalysis. Exact torque/camera semantics still unknown.",
+    "reference_status": "Reused iteration 1 reference handoff and pinned public MAME driver/input_dinput source; no identical binary reanalysis. Exact private camera/torque semantics still unknown.",
     "hardware": "HMD/FFB UNTESTED",
-    "ci": "Both portable control and drive bus fixtures passed locally. First material SHA public CI success; native/game CI in progress at observation. Latest material SHA requires exact CI.",
-    "prior_material_sha": "f06e8edbb09b6f3b3eb39e71d464c7b172199b6a"
+    "ci": "Previous exact SHA public and native integration PASS, game build FAIL before compilation (47357896409). New exact SHA CI pending.",
+    "prior_material_sha": "4ad4a1cae319244f320cf8337d86d8f7c277a1be"
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -123,5 +123,22 @@
       }
     ],
     "execution_rule": "Every batch must turn an unanswered observation into a concrete source change or advance another independent production feature. No repeated whole-binary disassembly or analysis-only loops; don't wait for all analysis before coding. Record reference SHA, observed contract, reusable source license and actual implementation path. Do not copy unpublished proprietary implementation or assets without permission."
-  }
+  },
+  "handoff_history": [
+    {
+      "runtime_validation": "UNTESTED",
+      "next_source_action": "Verify latest material SHA native/game CI once; capture real Daytona drive bus with legitimate ROM and correlate original command/board timestamps, identify actual motor outputs and steering ADC channel before any force; explicit DirectInput selection/calibration and real camera profile, F11 in-headset settings.",
+      "iteration": 1,
+      "base_head": "061e73c4eb264b5c78520ddf0d7955d2dcb7add6",
+      "implementation": [
+        "Pinned MAME actual daytona_gearbox_r caller: optional native paddle ports, original H-pattern priority and arcade gearbox encoding; reset/save state",
+        "XR owner thread foreground Ctrl+F11 edge to tracked recenter; not final F11 menu",
+        "Actual Z80 drive I/O map wrappers: preserve original handlers; opt-in address/data/time recording for both 315-5296 chips and MSM6253 ADC selection, no force."
+      ],
+      "reference_status": "Read existing authorized private APK and Windows reference handoffs; no binary reanalysis. Exact torque/camera semantics still unknown.",
+      "hardware": "HMD/FFB UNTESTED",
+      "ci": "Both portable control and drive bus fixtures passed locally. First material SHA public CI success; native/game CI in progress at observation. Latest material SHA requires exact CI.",
+      "prior_material_sha": "f06e8edbb09b6f3b3eb39e71d464c7b172199b6a"
+    }
+  ]
 }

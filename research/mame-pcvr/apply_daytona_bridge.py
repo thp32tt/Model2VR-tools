@@ -18,7 +18,7 @@ def patch_winmain(original):
         '#include "../../mame/sega/daytona_bridge_client.hpp"\n\nint main(int argc, char *argv[])\n{')
     return replace_once(s,"std::vector<std::string> args = osd_get_command_line(argc, argv);",
         'std::vector<std::string> args = osd_get_command_line(argc, argv);\n'
-        '\tif (args.size()==1) { args.emplace_back("daytona"); args.emplace_back("-joystick"); }\n\tmodel2vr_mame::DaytonaBridgeScope daytona_vr(args.size()>1 && args[1]=="daytona");').encode()
+        '\tif (args.size()==1) { args.emplace_back("daytona"); args.emplace_back("-joystick"); args.emplace_back("-joystickprovider"); args.emplace_back("dinput"); }\n\tmodel2vr_mame::DaytonaBridgeScope daytona_vr(args.size()>1 && args[1]=="daytona");').encode()
 def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',
@@ -31,6 +31,8 @@ def patch_header(original):
     s=instrument_header(original).decode()
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;")
+    s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
+        "\tu8 daytona_steer_r();\n\tu8 daytona_accel_r();\n\tu8 daytona_brake_r();\n\tvoid daytona_output_w(u8 data);")
     return replace_once(s,"\tvoid driveio_port_w(u8 data);",
         "\tvoid driveio_port_w(u8 data);\n"
         "\tvoid daytona_driveio1_w(offs_t offset, u8 data);\n"
@@ -39,7 +41,7 @@ def patch_header(original):
 def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
-        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include <string_view>')
+        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include <string_view>')
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
         "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
@@ -57,6 +59,27 @@ def patch_driver(original):
         "\n\tPORT_MODIFY(\"GEARS\")\n"
         "\tPORT_BIT(0x20, IP_ACTIVE_HIGH, IPT_BUTTON10) PORT_NAME(\"Shift Down (Paddle)\")\n"
         "\tPORT_BIT(0x40, IP_ACTIVE_HIGH, IPT_BUTTON11) PORT_NAME(\"Shift Up (Paddle)\")")
+    # Original Daytona Model 1 I/O board ADC callbacks. Read native MAME
+    # ports, preserving binding, input ownership and default analog behavior.
+    analog=""
+    for name,field in (("steer","steering"),("accel","gas"),("brake","brake")):
+        analog+=(f"u8 model2o_state::daytona_{name}_r()\n{{\n"
+            "\tconst auto s = u8(ioport(\"STEER\")->read());\n"
+            "\tconst auto g = u8(ioport(\"ACCEL\")->read());\n"
+            "\tconst auto b = u8(ioport(\"BRAKE\")->read());\n"
+            f"\tif (std::string_view(machine().system().name) != \"daytona\") return { {'steer':'s','accel':'g','brake':'b'}[name] };\n"
+            f"\treturn model2vr_mame::NativeDaytonaCalibration().Apply(s,g,b).{field};\n"
+            "}\n\n")
+    s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
+    s=replace_once(s,
+        '\tioboard.drive_write_callback().set(FUNC(model2o_state::drive_board_w));\n'
+        '\tioboard.an_callback<0>().set_ioport("STEER");\n'
+        '\tioboard.an_callback<1>().set_ioport("ACCEL");\n'
+        '\tioboard.an_callback<2>().set_ioport("BRAKE");',
+        '\tioboard.drive_write_callback().set(FUNC(model2o_state::drive_board_w));\n'
+        '\tioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r));\n'
+        '\tioboard.an_callback<1>().set(FUNC(model2o_state::daytona_accel_r));\n'
+        '\tioboard.an_callback<2>().set(FUNC(model2o_state::daytona_brake_r));')
     # The original driveio1/2 register writes and ADC selection are preserved.
     # Board port D is a communication callback, not proof of torque.
     wrappers=""
@@ -89,10 +112,13 @@ def main():
     source={sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
             sega/"model2.cpp":patch_driver,win:patch_winmain}
     original={p:p.read_bytes() for p in source}
-    patched={p:fn(original[p]) for p,fn in source.items()}
+    # Windows Git may materialize CRLF. Each patch function still validates
+    # the exact upstream Git blob after line-ending normalization; no fuzzy patch.
+    patched={p:fn(original[p].replace(b"\r\n",b"\n")) for p,fn in source.items()}
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
-           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp")
+           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
+           "daytona_wheel_input.hpp","daytona_native_calibration.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

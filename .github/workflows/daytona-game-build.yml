@@ -5,8 +5,7 @@ on:
     branches: [daytona-pcvr]
     paths:
       - '.github/workflows/daytona-game-build.yml'
-      - 'research/mame-pcvr/prepare_daytona_build.py'
-      - 'research/mame-pcvr/apply_daytona_bridge.py'
+      - 'research/mame-pcvr/**'
 permissions:
   contents: read
 jobs:

@@ -15,6 +15,8 @@ jobs:
           /tmp/daytona-live
           g++ -std=c++17 -Wall -Wextra -Werror daytona_wheel_input_test.cpp -o /tmp/daytona-wheel
           /tmp/daytona-wheel
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_native_calibration_test.cpp -o /tmp/daytona-calibration
+          /tmp/daytona-calibration
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
@@ -38,7 +40,10 @@ jobs:
             curl -fLsS "https://raw.githubusercontent.com/mamedev/mame/mame0289/src/mame/sega/$f" -o "/tmp/daytona-mame/src/mame/sega/$f"
           done
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/windows/winmain.cpp -o /tmp/daytona-mame/src/osd/windows/winmain.cpp
+          python3 -c 'from pathlib import Path; root=Path("/tmp/daytona-mame"); [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.cpp")]; [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.h")]'
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
+          grep -F 'ioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r))' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'NativeDaytonaCalibration().Apply(s,g,b).gas' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().Forward(screen.frame_number())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaBridgeScope daytona_vr' /tmp/daytona-mame/src/osd/windows/winmain.cpp
           grep -F 'DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous)' /tmp/daytona-mame/src/mame/sega/model2.cpp
@@ -56,6 +61,8 @@ jobs:
           & .\build\Release\daytona_bridge_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_wheel_input_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_native_calibration_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

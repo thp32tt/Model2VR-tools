@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_wheel_input.hpp"
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <locale>
+namespace model2vr_mame {
+// Values from native MAME ports, not raw DirectInput units.
+struct DaytonaNativeCalibration {
+    enum class Mode { Native, Calibrated, Invalid };
+    Mode mode=Mode::Native;
+    DaytonaAxisCalibration steering{};
+    DaytonaPedalCalibration gas{},brake{};
+    static DaytonaNativeCalibration Parse(std::istream& in) {
+        DaytonaNativeCalibration p;
+        p.mode=Mode::Invalid;
+        int invert=-1;
+        if(!(in>>p.steering.minimum>>p.steering.center>>p.steering.maximum>>invert
+            >>p.gas.released>>p.gas.pressed>>p.brake.released>>p.brake.pressed))return p;
+        in>>std::ws;
+        if(!in.eof()||(invert!=0&&invert!=1))return p;
+        for(double v:{p.steering.minimum,p.steering.center,p.steering.maximum,
+                      p.gas.released,p.gas.pressed,p.brake.released,p.brake.pressed})
+            if(!std::isfinite(v)||v<32||v>224)return p;
+        p.steering.invert=invert!=0;
+        DaytonaCabinetInput check;
+        if(!MapDaytonaWheel({128,32,32,0,true},p.steering,p.gas,p.brake,check))return p;
+        p.mode=Mode::Calibrated;
+        return p;
+    }
+    DaytonaCabinetInput Apply(std::uint8_t s,std::uint8_t g,std::uint8_t b) const {
+        if(mode==Mode::Native)return {s,g,b,0};
+        DaytonaCabinetInput out;
+        if(mode==Mode::Calibrated)
+            MapDaytonaWheel({double(s),double(g),double(b),0,true},steering,gas,brake,out);
+        return out;
+    }
+};
+inline const DaytonaNativeCalibration& NativeDaytonaCalibration(){
+    static const auto profile=[]{
+        const char* path=std::getenv("DAYTONAVR_INPUT_PROFILE");
+        if(!path)return DaytonaNativeCalibration{};
+        std::ifstream in(path);
+        in.imbue(std::locale::classic());
+        auto p=DaytonaNativeCalibration::Parse(in);
+        if(p.mode==DaytonaNativeCalibration::Mode::Invalid)
+            std::cerr<<"DAYTONAVR_INPUT_PROFILE invalid; steering centered and pedals released\n";
+        return p;
+    }();
+    return profile;
+}
+}
