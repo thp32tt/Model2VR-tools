@@ -45,5 +45,26 @@ int main(){
     for(const char* row:{"M2CABINET1\tdaytona\n","1\t0\t0\t0\t128\t0\n","2\t0\t2\t0\t128\t3\n","3\t1\t0\t3\t2\t2\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe probe(f,"MOZA exact id");
+    CHECK(!DaytonaWheelProbe::ValidId("bad\tid")&&!DaytonaWheelProbe::ValidId(""));
+    CHECK(!probe.Publish("Other device",axes,13,2,7,now));
+    CHECK(probe.Publish("MOZA exact id",axes,13,2,7,now));
+    axes[0]=60000;
+    CHECK(probe.Publish("MOZA exact id",axes,13,0xffffffffu,7,now+std::chrono::milliseconds(10)));
+    CHECK(probe.Publish("MOZA exact id",axes,13,0xffffffffu,7,now+std::chrono::milliseconds(50)));
+    CHECK(probe.Lost("MOZA exact id",now+std::chrono::milliseconds(51)));
+    CHECK(probe.Lost("MOZA exact id",now+std::chrono::milliseconds(52)));
+    CHECK(probe.Publish("MOZA exact id",axes,13,64,7,now+std::chrono::milliseconds(53)));
+    CHECK(!probe.Lost("MOZA exact id",now+std::chrono::milliseconds(52)));
+    CHECK(!probe.Publish("MOZA exact id",axes,13,64,7,now+std::chrono::milliseconds(54)));
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tMOZA exact id\n",
+        "1\t0\tS\t13\t7\t2\t-60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t50\tS\t13\t7\t127\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "3\t51\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "4\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     return 0;
 }
