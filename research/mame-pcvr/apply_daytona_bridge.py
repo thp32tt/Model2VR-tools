@@ -28,14 +28,16 @@ def patch_dinput(original):
         '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"')
     s=replace_once(s,"void dinput_joystick_device::reset()\n{",
         "void dinput_joystick_device::reset()\n{\n"
-        "\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());")
+        "\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());")
     start=s.index("void dinput_joystick_device::poll(bool relative_reset)")
     end=s.index("void dinput_joystick_device::configure(input_device &device)",start)
     segment=s[start:end]
     segment=replace_once(segment,"\t\t}\n\t}\n}\n\n",
         "\t\t}\n"
         "\t\tauto &selected = model2vr_mame::SelectedDaytonaWheel();\n"
-        "\t\tif (selected.Matches(id())) {\n"
+        "\t\tauto &probe = model2vr_mame::DaytonaWheelProbeState();\n"
+        "\t\tif (selected.Matches(id()) || probe.Matches(id())) {\n"
         "\t\t\tconst auto &js=m_joystick.state;\n"
         "\t\t\tconst std::array<std::int32_t,8> axes{js.lX,js.lY,js.lZ,js.lRx,js.lRy,js.lRz,js.rglSlider[0],js.rglSlider[1]};\n"
         "\t\t\tstd::uint8_t available=0;\n"
@@ -46,8 +48,12 @@ def patch_dinput(original):
         "\t\t\tstd::uint32_t buttons=0;\n"
         "\t\t\tfor (unsigned b=0;b<count&&b<32;++b) if (m_joystick.state.rgbButtons[b]&0x80) buttons|=std::uint32_t(1)<<b;\n"
         "\t\t\tselected.Publish(id(),axes,available,buttons,count);\n"
+        "\t\t\tprobe.Publish(id(),axes,available,buttons,count);\n"
         "\t\t}\n"
-        "\t} else model2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "\t} else {\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t}\n"
         "}\n\n")
     s=s[:start]+segment+s[end:]
     return replace_once(s,"void dinput_joystick_device::configure(input_device &device)\n{",
