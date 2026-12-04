@@ -29,7 +29,7 @@ if(WIN32 AND DAYTONA_OPENXR)
   FetchContent_MakeAvailable(openxr)
   add_library(DaytonaVRRenderer SHARED daytona_bridge_dll.cpp)
   target_compile_definitions(DaytonaVRRenderer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11)
-  target_link_libraries(DaytonaVRRenderer PRIVATE OpenXR::openxr_loader d3d11 d3dcompiler dxgi)
+  target_link_libraries(DaytonaVRRenderer PRIVATE OpenXR::openxr_loader d3d11 d3dcompiler dxgi user32)
   add_custom_command(TARGET DaytonaVRRenderer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenXR::openxr_loader> $<TARGET_FILE_DIR:DaytonaVRRenderer>)
   add_dependencies(daytona_bridge_test DaytonaVRRenderer)

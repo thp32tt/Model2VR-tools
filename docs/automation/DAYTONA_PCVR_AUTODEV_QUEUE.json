@@ -56,7 +56,16 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Connect DaytonaXrRuntime to real MAME OSD/game loop; calibrate actual game camera; connect cabinet input mapper to device and driver ports; decode original drive-board commands before physical torque. No proprietary implementation reuse without permission."
+    "next_source_action": "Check exact-SHA game build and native CI once available; connect actual calibrated steering/pedals and enumerate DirectInput device, capture drive-board outputs; implement in-headset F11 settings and real camera profile from original scene evidence.",
+    "iteration": 1,
+    "base_head": "061e73c4eb264b5c78520ddf0d7955d2dcb7add6",
+    "implementation": [
+      "Pinned MAME actual daytona_gearbox_r caller: optional native paddle ports, original H-pattern priority and arcade gearbox encoding; reset/save state",
+      "XR owner thread foreground Ctrl+F11 edge to tracked recenter; not final F11 menu"
+    ],
+    "reference_status": "Read existing authorized private APK and Windows reference handoffs; no binary reanalysis. Exact torque/camera semantics still unknown.",
+    "hardware": "HMD/FFB UNTESTED",
+    "ci": "PENDING exact material commit CI; portable control fixture passed locally"
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",

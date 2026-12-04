@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_wheel_input.hpp"
+#include "daytona_cabinet_controls.hpp"
 #include <limits>
 using namespace model2vr_mame;
 int main(){
@@ -13,5 +14,15 @@ int main(){
     if(MapDaytonaWheel({0,100,0,4,false},steer,gas,brake,out)||out.steering!=128||out.gas!=32||out.brake!=32||out.gear)return 4;
     if(MapDaytonaWheel({0,0,std::numeric_limits<double>::infinity(),1,true},steer,gas,brake,out))return 5;
     if(MapDaytonaWheel({0,0,0,1,true},steer,gas,{0,0},out)||out.steering!=128)return 6;
+    std::uint8_t prev=0x60,g=0;
+    auto step=[&](std::uint8_t bits){g=DaytonaGearStep(bits,g,prev);return g;};
+    if(step(0x40)!=0||step(0)!=0||step(0x40)!=1||step(0x40)!=1)return 7;
+    if(step(0)!=1||step(0x60)!=1||step(0x20)!=1||step(0)!=1||step(0x20)!=0)return 8;
+    if(step(0x50)!=4||step(0x40)!=4||step(0)!=4||step(0x40)!=4)return 9;
+    if(step(0x03)!=0||step(0x20)!=0||step(0)!=0||step(0x08)!=3)return 10;
+    g=255;if(step(0)!=0)return 11;
+    DaytonaRecenterKey key;
+    if(key.Poll(true,true)||key.Poll(true,false)||!key.Poll(true,true)||key.Poll(true,true))return 12;
+    if(key.Poll(false,false)||key.Poll(true,true)||key.Poll(true,false)||!key.Poll(true,true))return 13;
     return 0;
 }

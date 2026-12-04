@@ -27,19 +27,45 @@ def patch_video(original):
         '\tmodel2vr_trace.Finish();\n#ifdef _WIN32\n'
         '\tif (std::string_view(machine().system().name) == "daytona")\n'
         '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number());\n#endif').encode()
+def patch_header(original):
+    s=instrument_header(original).decode()
+    return replace_once(s,"\tu8 m_gearsel = 0;",
+        "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;").encode()
+def patch_driver(original):
+    s=instrument_drive(original).decode()
+    s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
+        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include <string_view>')
+    s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
+        "\tsave_item(NAME(m_ctrlmode));\n"
+        "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
+    s=replace_once(s,"void model2_state::machine_reset()\n{",
+        "void model2_state::machine_reset()\n{\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n\t}")
+    s=replace_once(s,"\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };",
+        "\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tm_gearsel = model2vr_mame::DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous);\n"
+        "\t\treturn gearvalue[m_gearsel];\n\t}")
+    s=replace_once(s,"static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)",
+        "static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)\n"
+        "\n\tPORT_MODIFY(\"GEARS\")\n"
+        "\tPORT_BIT(0x20, IP_ACTIVE_HIGH, IPT_BUTTON10) PORT_NAME(\"Shift Down (Paddle)\")\n"
+        "\tPORT_BIT(0x40, IP_ACTIVE_HIGH, IPT_BUTTON11) PORT_NAME(\"Shift Up (Paddle)\")")
+    return s.encode()
 def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("mame_root",type=Path);ap.add_argument("--apply",action="store_true")
     a=ap.parse_args()
     sega=a.mame_root/"src/mame/sega"
     win=a.mame_root/"src/osd/windows/winmain.cpp"
-    source={sega/"model2_v.cpp":patch_video,sega/"model2.h":instrument_header,
-            sega/"model2.cpp":instrument_drive,win:patch_winmain}
+    source={sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
+            sega/"model2.cpp":patch_driver,win:patch_winmain}
     original={p:p.read_bytes() for p in source}
     patched={p:fn(original[p]) for p,fn in source.items()}
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
-           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp")
+           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

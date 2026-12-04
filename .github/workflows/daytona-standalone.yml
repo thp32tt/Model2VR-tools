@@ -39,6 +39,9 @@ jobs:
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
           grep -F 'DaytonaBridge().Forward(screen.frame_number())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaBridgeScope daytona_vr' /tmp/daytona-mame/src/osd/windows/winmain.cpp
+          grep -F 'DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'save_item(NAME(m_daytona_paddle_previous))' /tmp/daytona-mame/src/mame/sega/model2.cpp
   windows-native:
     runs-on: windows-latest
     steps:
