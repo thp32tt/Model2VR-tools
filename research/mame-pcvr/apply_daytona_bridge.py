@@ -120,6 +120,12 @@ def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
         '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include "daytona_selected_wheel.hpp"\n#include "daytona_cabinet_trace.hpp"\n#include <string_view>')
+    # Join the actual main/board callbacks with Z80 bus read/write chronology.
+    for source,kind in (("MainCommand","C"),("BoardPortD","P")):
+        anchor=(f"\tmodel2vr_mame::RecordDriveEvent(machine().system().name, model2vr_mame::DriveSource::{source}, data, model2vr_time.seconds(), model2vr_time.attoseconds());")
+        s=replace_once(s,anchor,anchor+
+            "\n\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\")"
+            f" model2vr_mame::RecordDaytonaTimeline('{kind}',0,data,0,model2vr_time.seconds(),model2vr_time.attoseconds());")
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
         "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
@@ -140,12 +146,12 @@ def patch_driver(original):
         "\t\t\tif (!selected.fresh) {\n"
         "\t\t\t\tm_gearsel=0; m_daytona_paddle_previous=0x60;\n"
         "\t\t\t\tconst auto t=machine().time();\n"
-        "\t\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,0,3,t.seconds(),t.attoseconds());\n"
+        "\t\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,0,3,t.seconds(),t.attoseconds()); if (!machine().side_effects_disabled()) model2vr_mame::RecordDaytonaTimeline('A',3,0,3,t.seconds(),t.attoseconds());\n"
         "\t\t\t\treturn 0;\n\t\t\t}\n"
         "\t\t\tif (selected.gear_override) { res=selected.gear_bits; source=2; }\n\t\t}\n"
         "\t\tm_gearsel = model2vr_mame::DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous);\n"
         "\t\tconst auto t=machine().time();\n"
-        "\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[m_gearsel],source,t.seconds(),t.attoseconds());\n"
+        "\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[m_gearsel],source,t.seconds(),t.attoseconds()); if (!machine().side_effects_disabled()) model2vr_mame::RecordDaytonaTimeline('A',3,gearvalue[m_gearsel],source,t.seconds(),t.attoseconds());\n"
         "\t\treturn gearvalue[m_gearsel];\n\t}")
     s=replace_once(s,"static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)",
         "static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)\n"
@@ -170,7 +176,7 @@ def patch_driver(original):
             "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
             "\t}\n"
             "\tconst auto t=machine().time();\n"
-            f"\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            f"\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); if (!machine().side_effects_disabled()) model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds());\n"
             f"\treturn input.{field};\n"
             "}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
