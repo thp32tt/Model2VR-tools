@@ -4,6 +4,7 @@
 #include "model2vr_geometry_source.hpp"
 #include "model2vr_material.hpp"
 #include "daytona_scene_mailbox.hpp"
+#include "daytona_preclip_stage.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -40,6 +41,11 @@ public:
         }catch(...){rows_.reset();}
     }
     SceneFrame(const SceneFrame&)=delete;
+    bool UsePreclip(DaytonaPreclipStage& stage) noexcept {
+        if(!live_||live_preclip_)return false;
+        live_preclip_=stage.Transfer(live_epoch_,live_->polygons);
+        return live_preclip_;
+    }
     void Materials(const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
         const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
         const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
@@ -74,7 +80,7 @@ public:
                !std::isfinite(v.pu)||!std::isfinite(v.pv)){Invalidate();return;}
         }
         try{
-            if(live_){
+            if(live_&&!live_preclip_){
                 LivePolygon poly;
                 poly.bucket=bucket;poly.window=window;poly.lod=p.texlod;poly.luma=p.luma;
                 poly.corners=p.num_vertices;poly.source=p.model2vr_source;
@@ -106,10 +112,10 @@ public:
         }catch(...){Invalidate();}
     }
     void Finish() noexcept {
-        if(!Active()||!count_)return;
+        if(!Active()||(!count_&&(!live_||live_->polygons.empty())))return;
         if(background_.empty()!=foreground_.empty()||
            (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty())))return;
-        if(rows_)try{
+        if(rows_&&count_)try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.
             static constexpr char hex[]="0123456789abcdef";
@@ -147,6 +153,7 @@ private:
     bool Active()const noexcept{return bool(rows_)||bool(live_);}
     void Invalidate()noexcept{rows_.reset();live_.reset();}
     std::uint64_t live_epoch_=0;
+    bool live_preclip_=false;
     std::unique_ptr<LiveScene> live_;
     inline static thread_local unsigned attempts_=0;
     unsigned count_=0;

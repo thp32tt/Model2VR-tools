@@ -68,7 +68,7 @@ def main():
     original_header=driver_header.read_bytes()
     output=instrument(original)
     header_output=instrument_header(original_header)
-    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp","daytona_scene_mailbox.hpp")
+    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp","daytona_scene_mailbox.hpp","daytona_preclip_stage.hpp")
     headers={target.with_name(n):Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise SystemExit("Refusing to overwrite existing scene tap headers")

@@ -23,12 +23,47 @@ def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',
         '#include "model2vr_scene_tap.hpp"\n#ifdef _WIN32\n#include "daytona_bridge_client.hpp"\n#endif')
+    # Capture original rasterizer input before the four arcade view planes.
+    # Geometry parsing and the original desktop polygon list remain intact.
+    s=replace_once(s,"\tif (cull == false)\n\t{",
+        "\tif (cull == false)\n\t{\n"
+        "\t\tif (raster->model2vr_preclip.Active())\n"
+        "\t\t\traster->model2vr_preclip.Capture(object, NumVerts, float_to_zval(zvalue, raster->z_adjust),\n"
+        "\t\t\t\traster->cur_window, raster->viewport, raster->center[raster->center_sel], raster->model2vr_active_source);")
+    s=replace_once(s,"void model2_state::render_frame_start()\n{",
+        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) m_raster->model2vr_preclip.Invalidate();\n}\n\n"
+        "void model2_state::render_frame_start()\n{")
+    s=replace_once(s,"\t/* reset the polygon list index */",
+        "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
+        "\t\tmodel2vr_mame::DaytonaPreclipEnabled() ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
+        "\t/* reset the polygon list index */")
+    s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
+        "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"
+        "\tm_raster->model2vr_preclip.Seal(end_code);\n}")
+    s=replace_once(s,"\tm_raster = std::make_unique<raster_state>();",
+        "\tm_raster = std::make_unique<raster_state>();\n"
+        "\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_preclip_invalidate), this));")
+    s=replace_once(s,"\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;",
+        "\tconst bool preclip = model2vr_trace.UsePreclip(raster->model2vr_preclip);\n"
+        "\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0 && !preclip)\n\t\treturn;")
+    s=replace_once(s,"\tm_renderer->destmap().fill(0x00000000, cliprect);",
+        "\tif (raster->poly_list_index == 0)\n\t\treturn; // preclip-only: keep the original desktop behavior\n"
+        "\tm_renderer->destmap().fill(0x00000000, cliprect);")
+    s=replace_once(s,"!m_render_done && m_raster->poly_list_index != 0,",
+        "!m_render_done && (m_raster->poly_list_index != 0 || m_raster->model2vr_preclip.HasSealed()),")
     return replace_once(s,"\tmodel2vr_trace.Finish();",
         '\tmodel2vr_trace.Finish();\n#ifdef _WIN32\n'
         '\tif (std::string_view(machine().system().name) == "daytona")\n'
         '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number());\n#endif').encode()
 def patch_header(original):
     s=instrument_header(original).decode()
+    s=replace_once(s,'#include "model2vr_geometry_source.hpp"',
+        '#include "model2vr_geometry_source.hpp"\n#include "daytona_preclip_stage.hpp"')
+    s=replace_once(s,"\tmodel2vr_mame::GeometrySource model2vr_active_source{};",
+        "\tmodel2vr_mame::GeometrySource model2vr_active_source{};\n"
+        "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;")
+    s=replace_once(s,"\tvoid render_frame_start();",
+        "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
@@ -48,7 +83,8 @@ def patch_driver(original):
     s=replace_once(s,"void model2_state::machine_reset()\n{",
         "void model2_state::machine_reset()\n{\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
-        "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n\t}")
+        "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"
+        "\t\tdaytona_preclip_invalidate();\n\t}")
     s=replace_once(s,"\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };",
         "\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
@@ -118,7 +154,7 @@ def main():
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
            "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
-           "daytona_wheel_input.hpp","daytona_native_calibration.hpp")
+           "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

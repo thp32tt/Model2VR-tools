@@ -19,6 +19,8 @@ jobs:
           /tmp/daytona-calibration
           g++ -std=c++17 -Wall -Wextra -Werror daytona_vr_menu_test.cpp -o /tmp/daytona-menu
           /tmp/daytona-menu
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_preclip_test.cpp -o /tmp/daytona-preclip
+          /tmp/daytona-preclip
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
@@ -46,6 +48,10 @@ jobs:
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
           grep -F 'ioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'NativeDaytonaCalibration().Apply(s,g,b).gas' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'model2vr_trace.UsePreclip(raster->model2vr_preclip)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'daytona_preclip_invalidate' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().Forward(screen.frame_number())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaBridgeScope daytona_vr' /tmp/daytona-mame/src/osd/windows/winmain.cpp
           grep -F 'DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous)' /tmp/daytona-mame/src/mame/sega/model2.cpp
@@ -67,6 +73,8 @@ jobs:
           & .\build\Release\daytona_native_calibration_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_vr_menu_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_preclip_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
