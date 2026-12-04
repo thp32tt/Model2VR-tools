@@ -25,7 +25,18 @@ jobs:
         run: |
           cmake -S research/mame-pcvr -B build-daytona -A x64 -DDAYTONA_OPENXR=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-daytona --config Release --target DaytonaVRRenderer --parallel
+          cmake --build build-daytona --config Release --target DaytonaVRRenderer daytona_bridge_test --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Preflight actual renderer and shared loader before lengthy MAME build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          foreach ($file in @("DaytonaVRRenderer.dll","openxr_loader.dll","daytona_bridge_test.exe")) {
+            if (!(Test-Path -LiteralPath (Join-Path build-daytona/Release $file) -PathType Leaf)) {
+              throw "Missing required x64 renderer component: $file"
+            }
+          }
+          & .\build-daytona\Release\daytona_bridge_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare pinned MAME source and Daytona-only driver filter
         shell: pwsh
@@ -89,6 +100,18 @@ jobs:
         run: |
           Copy-Item build-daytona/Release/DaytonaVRRenderer.dll stage-daytona/
           Copy-Item build-daytona/Release/openxr_loader.dll stage-daytona/
+          Copy-Item build-daytona/_deps/openxr-src/LICENSE stage-daytona/OpenXR-LICENSE.txt
+          Copy-Item build-daytona/_deps/openxr-src/src/external/jsoncpp/LICENSE stage-daytona/JsonCpp-LICENSE.txt
+          # Load the staged renderer with the actual staged dependency, not the build tree.
+          Copy-Item build-daytona/Release/daytona_bridge_test.exe stage-daytona/
+          Push-Location stage-daytona
+          try {
+            & .\daytona_bridge_test.exe
+            if ($LASTEXITCODE -ne 0) { throw "Staged renderer ABI smoke failed ($LASTEXITCODE)" }
+          } finally {
+            Pop-Location
+            Remove-Item -LiteralPath stage-daytona/daytona_bridge_test.exe
+          }
           Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
           Copy-Item research/mame-pcvr/Launch-DaytonaVR.ps1 stage-daytona/
           $tokens=$null; $parseErrors=$null
@@ -124,4 +147,5 @@ jobs:
         with:
           name: DaytonaVR-Windows-x64-developer-test
           path: stage-daytona/
+          if-no-files-found: error
           retention-days: 7

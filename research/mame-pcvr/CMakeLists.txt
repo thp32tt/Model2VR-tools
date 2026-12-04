@@ -30,9 +30,16 @@ if(WIN32 AND DAYTONA_OPENXR)
   set(BUILD_CONFORMANCE_TESTS OFF CACHE BOOL "" FORCE)
   set(BUILD_ALL_EXTENSIONS OFF CACHE BOOL "" FORCE)
   set(BUILD_WITH_SYSTEM_JSONCPP OFF CACHE BOOL "" FORCE)
+  # OpenXR-SDK defaults to a static loader on Windows. The standalone
+  # launcher/package deliberately requires the shared runtime loader.
+  set(DYNAMIC_LOADER ON CACHE BOOL "Build OpenXR shared loader" FORCE)
   FetchContent_Declare(openxr GIT_REPOSITORY https://github.com/KhronosGroup/OpenXR-SDK.git
     GIT_TAG release-1.1.65 GIT_SHALLOW TRUE)
   FetchContent_MakeAvailable(openxr)
+  get_target_property(daytona_loader_type OpenXR::openxr_loader TYPE)
+  if(NOT daytona_loader_type STREQUAL "SHARED_LIBRARY")
+    message(FATAL_ERROR "Daytona package requires the shared OpenXR loader")
+  endif()
   add_library(DaytonaVRRenderer SHARED daytona_bridge_dll.cpp)
   target_compile_definitions(DaytonaVRRenderer PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11)
   target_link_libraries(DaytonaVRRenderer PRIVATE OpenXR::openxr_loader d3d11 d3dcompiler dxgi user32)
