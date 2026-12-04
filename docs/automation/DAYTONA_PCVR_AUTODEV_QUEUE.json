@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "repository": "thp32tt/Model2VR-tools",
+  "target_branch": "daytona-pcvr",
+  "owner_slot": "B",
+  "enabled": true,
+  "active_work_id": "DAYTONA-PCVR-001",
+  "cadence_kst_minutes": [
+    15,
+    45
+  ],
+  "objective": "Standalone Windows x64 DaytonaVR.exe using MAME 0.289 Daytona USA engine, native D3D11/OpenXR, Quest 3 + VDXR, 6DoF/IPD, 120 Hz target, MOZA R3 and original drive-board FFB, VR F11 settings.",
+  "baseline": "70570732be76c62665ea38e8e0e75d58f07060b5",
+  "policy": {
+    "target_implementation_minutes": 20,
+    "implementation_budget_percent": 85,
+    "followups_max": 3,
+    "first_action": "Read actual latest daytona-pcvr HEAD and newest implementation handoff; immediately implement missing production functionality.",
+    "constraints": [
+      "No Model 2 Emulator injection/hooks or legacy Model2 automation; Sega Rally deferred.",
+      "Use MAME public source and independent implementation; Port0r APK observations are reference only; do not copy private implementation or distribute ROMs/assets. Respect source licenses.",
+      "Use GitHub and local work environment first; N100 private inputs/light work only.",
+      "No repetitive same-SHA validation; code and actual callers first, focused tests once per feature batch, retain automatic CI and exact-SHA integration/package gates.",
+      "Do not claim physical HMD or FFB pass without hardware evidence; hardware tests remain WAITING_USER_HARDWARE.",
+      "Preserve all queue policy, work records, existing evidence and same task ID; write concise handoff with material SHA and next implementation. Stop only on actual resource/input limits or completed software scope, not first patch/test/commit."
+    ]
+  },
+  "milestones": [
+    {
+      "id": "D1",
+      "status": "IN_PROGRESS",
+      "target": "Standalone MAME 0.289 Daytona-only Windows x64 host/game executable: actual MAME game loop, ROM selection/validation, input/audio and live unbounded scene handoff; build DaytonaVR.exe and prove original game runs, not synthetic geometry only."
+    },
+    {
+      "id": "D2",
+      "status": "PENDING",
+      "target": "Production D3D11 per-eye rendering and native OpenXR session/swapchains, calibrated camera/6DoF/IPD, atomic frame tickets, texture/UV/material/order, cockpit/background/depth/HUD separation; live scene rendering, fallback and lifecycle."
+    },
+    {
+      "id": "D3",
+      "status": "PENDING",
+      "target": "MOZA R3 wheel steering/pedals/paddles/4-speed H-pattern and original MAME Daytona drive-board FFB mapping, DirectInput device lifecycle, force limit and safe zero on pause/loss/exit; no speculative torque."
+    },
+    {
+      "id": "D4",
+      "status": "PENDING",
+      "target": "In-VR F11 menu for recenter, graphics, input calibration, steering rotation, force strength, telemetry; real game audio and service options."
+    },
+    {
+      "id": "D5",
+      "status": "PENDING",
+      "target": "Windows standalone build and isolated package with ROMs excluded; exact build and regression, actionable real Quest3 VDXR + MOZA test instructions. 120Hz frame pacing/optimization after functional integration; hardware acceptance separate."
+    }
+  ],
+  "handoff": {
+    "runtime_validation": "UNTESTED",
+    "next_source_action": "Continue from live scene and native per-eye renderer commits; connect production MAME executable/game-loop ownership and D3D11/OpenXR consumers; parallel independent input/FFB integration rather than repeated synthetic preview checks."
+  }
+}
