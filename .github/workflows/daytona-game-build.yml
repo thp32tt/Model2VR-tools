@@ -1,0 +1,81 @@
+name: Daytona standalone Windows game build
+on:
+  workflow_dispatch:
+  push:
+    branches: [daytona-pcvr]
+    paths:
+      - '.github/workflows/daytona-game-build.yml'
+      - 'research/mame-pcvr/prepare_daytona_build.py'
+      - 'research/mame-pcvr/apply_daytona_bridge.py'
+permissions:
+  contents: read
+jobs:
+  windows-game:
+    runs-on: windows-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: mamedev/mame
+          ref: mame0289
+          path: mame-src
+          fetch-depth: 1
+      - name: Build native renderer with MSVC
+        shell: pwsh
+        run: |
+          cmake -S research/mame-pcvr -B build-daytona -A x64 -DDAYTONA_OPENXR=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-daytona --config Release --target DaytonaVRRenderer --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare pinned MAME source and Daytona-only driver filter
+        shell: pwsh
+        run: |
+          python research/mame-pcvr/prepare_daytona_build.py mame-src --apply
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-python
+      - name: Compile actual restricted MAME Windows x64 executable
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd mame-src
+          make -j4 SUBTARGET=daytonavr SOURCEFILTER=src/mame/daytonavr.flt REGENIE=1 USE_QTDEBUG=0 NO_USE_PORTAUDIO=1 USE_PCAP=0 USE_TAPTUN=0 NOWERROR=1
+          test -f daytonavr.exe || test -f mamedaytonavr.exe
+      - name: Verify real executable and restrict driver list
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cd mame-src
+          exe=daytonavr.exe
+          if [[ ! -f "$exe" ]]; then exe=mamedaytonavr.exe; fi
+          mkdir -p ../stage-daytona
+          cp "$exe" ../stage-daytona/DaytonaVR.exe
+          cp COPYING ../stage-daytona/MAME-COPYING.txt
+          for lib in libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll; do
+            if [[ -f "/ucrt64/bin/$lib" ]]; then cp "/ucrt64/bin/$lib" ../stage-daytona/; fi
+          done
+          "./$exe" -listxml > ../stage-daytona/driver-list.xml
+          python -c 'import xml.etree.ElementTree as E; root=E.parse("../stage-daytona/driver-list.xml").getroot(); names={m.attrib["name"] for m in root.findall("machine") if m.attrib.get("isdevice")!="yes" and m.attrib.get("name")!="___empty"}; print(names); assert names=={"daytona"}, names'
+          git rev-parse HEAD > ../stage-daytona/mame-revision.txt
+      - name: Collect developer test package and exact integration sources
+        shell: pwsh
+        run: |
+          Copy-Item build-daytona/Release/DaytonaVRRenderer.dll stage-daytona/
+          Copy-Item build-daytona/Release/openxr_loader.dll stage-daytona/
+          Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
+          git rev-parse HEAD | Set-Content stage-daytona/integration-revision.txt
+          Copy-Item mame-src/src/mame/daytonavr.flt stage-daytona/
+          'Developer test build only. Supply your own Daytona ROMs. No calibrated camera profile included. Full corresponding MAME source and notices required for further distribution.' | Set-Content stage-daytona/READ-ME.txt
+          Get-ChildItem stage-daytona -File | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content stage-daytona/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DaytonaVR-Windows-x64-developer-test
+          path: stage-daytona/
+          retention-days: 7

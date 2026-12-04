@@ -18,7 +18,7 @@ def patch_winmain(original):
         '#include "../../mame/sega/daytona_bridge_client.hpp"\n\nint main(int argc, char *argv[])\n{')
     return replace_once(s,"std::vector<std::string> args = osd_get_command_line(argc, argv);",
         'std::vector<std::string> args = osd_get_command_line(argc, argv);\n'
-        '\tmodel2vr_mame::DaytonaBridgeScope daytona_vr(args.size()>1 && args[1]=="daytona");').encode()
+        '\tif (args.size()==1) { args.emplace_back("daytona"); args.emplace_back("-joystick"); }\n\tmodel2vr_mame::DaytonaBridgeScope daytona_vr(args.size()>1 && args[1]=="daytona");').encode()
 def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',
