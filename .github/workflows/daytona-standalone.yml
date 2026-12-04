@@ -57,6 +57,11 @@ jobs:
           grep -F 'js.rglSlider[0],js.rglSlider[1]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'selected.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'probe.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'DaytonaWheelProbeState().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F "RecordDaytonaTimeline('C',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F "RecordDaytonaTimeline('P',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F "RecordDaytonaTimeline('A',3,gearvalue" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'm_daytona_wheel_generation != selected.generation' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaCameraObservations().Seal(end_code' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
@@ -72,6 +77,21 @@ jobs:
           grep -F 'subdevice<msm6253_device>("driveadc")->d0_r(space)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaDriveTransaction(false,0x80 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'subdevice<msm6253_device>("driveadc")->address_w(offset, data)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/modules/sound/mmdevice_helpers.cpp -o /tmp/daytona-audio-helper.cpp
+          PYTHONPATH=research/mame-pcvr python3 - <<'PY'
+          from pathlib import Path
+          from prepare_daytona_build import patch_audio_helper, AUDIO_COMPAT
+          original = Path("/tmp/daytona-audio-helper.cpp").read_bytes()
+          patched = patch_audio_helper(original)
+          assert patch_audio_helper(original.replace(b"\n",b"\r\n")) == patched
+          assert patched.count(AUDIO_COMPAT.encode()) == 1
+          try:
+              patch_audio_helper(original + b"\n")
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("wrong upstream blob accepted")
+          PY
   windows-native:
     runs-on: windows-latest
     steps:
