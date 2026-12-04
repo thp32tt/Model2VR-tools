@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_live_stereo.hpp"
+#include "model2vr_scene_tap.hpp"
+#ifdef _WIN32
+#include "daytona_live_renderer.hpp"
+#endif
+using namespace model2vr_mame;
+#define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+struct Vertex {float x,y,pz,pu,pv;};
+struct PolygonFixture {
+    unsigned num_vertices=4,luma=128;
+    int texlod=0;
+    unsigned texheader[4]{};
+    int viewport[4]={0,0,496,384},center[2]={248,192};
+    GeometrySource model2vr_source{};
+    Vertex v[8]={{-100,-100,1,0,0},{100,-100,1,8,0},{100,100,1,8,8},{-100,100,1,0,8}};
+};
+struct BitmapFixture {
+    bool fg=false;
+    int width()const{return 2;}int height()const{return 2;}
+    std::uint32_t pix(int,int)const{return fg?0:0xff112233;}
+};
+int main(){
+    auto& box=DaytonaScenes();const auto epoch=box.Subscribe();CHECK(epoch);
+    SceneFrame frame(20,0,0,0,0,1,1,true,true);
+    static std::uint16_t palette[PaletteBytes/2]{},colors[ColorBytes/2]{};
+    static std::uint8_t luma[LumaBytes]{},gamma[GammaBytes]{};
+    static std::uint32_t sheet[SheetBytes/4]{};
+    palette[0x1000]=1|(2<<5)|(3<<10);
+    for(unsigned i=0;i<256;++i)gamma[i]=static_cast<std::uint8_t>(i);
+    colors[256+32]=17;colors[8192+512+32]=91;colors[16384+768+32]=203;
+    frame.Plane(BitmapFixture{},false);
+    frame.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+    PolygonFixture poly;
+    float matrix[12]={1,0,0,0,1,0,0,0,1,0,0,0};
+    poly.model2vr_source=GeometrySource::Object(200,200,matrix);
+    frame.PolygonBeforeProjection(poly,0,1);
+    poly.model2vr_source=GeometrySource::Direct();
+    frame.PolygonBeforeProjection(poly,1,0);
+    frame.Plane(BitmapFixture{true},true);frame.Finish();
+    auto source=box.Acquire(epoch,std::chrono::seconds(5));CHECK(source);
+    DaytonaViewProfile profile{1,{0,0,496,384},{248,192},{200,200},{1,2,-3},1,.01,100};
+    std::array<DaytonaEye,2> eyes{};
+    for(unsigned e=0;e<2;++e){
+        eyes[e].position_m={e==0?-.032:.032,0,0};
+        eyes[e].orientation_xyzw={0,0,0,1};eyes[e].fov_tangents={-1,1,-1,1};
+    }
+    StereoPacket packet;CHECK(BuildLiveStereo(*source,profile,eyes,packet));
+    CHECK(packet.frame==20&&packet.selected==1&&packet.total==2&&packet.triangles.size()==2);
+    const auto v=packet.triangles[0].vertices[0];
+    CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);
+    CHECK(v.clip[0][3]==1&&v.source_z==1&&packet.triangles[1].vertices[1].uv[0]==8);
+    CHECK(packet.background[0]==0x11&&packet.foreground[3]==0);
+    auto moved=eyes;for(auto& e:moved)e.position_m[2]=.2;
+    CHECK(BuildLiveStereo(*source,profile,moved,packet));
+    CHECK(std::abs(packet.triangles[0].vertices[0].clip[0][3]-1.2f)<1e-6f);
+    auto rotated=eyes;
+    for(auto& e:rotated)e.orientation_xyzw={0,std::sin(.1),0,std::cos(.1)};
+    CHECK(BuildLiveStereo(*source,profile,rotated,packet));
+    CHECK(packet.triangles[0].vertices[0].clip[0][0]!=v.clip[0][0]);
+    auto invalid=eyes;invalid[1].orientation_xyzw={0,0,0,0};
+    CHECK(!BuildLiveStereo(*source,profile,invalid,packet)&&packet.frame==20);
+    auto bad=profile;bad.axes={1,1,-3};CHECK(!BuildLiveStereo(*source,bad,eyes,packet));
+    bad=profile;bad.window=0;CHECK(!BuildLiveStereo(*source,bad,eyes,packet));
+    auto broken=*source;broken.foreground.pop_back();CHECK(!BuildLiveStereo(broken,profile,eyes,packet));
+    broken=*source;broken.polygons[0].vertices[0].z=std::numeric_limits<float>::infinity();
+    CHECK(!BuildLiveStereo(broken,profile,eyes,packet));
+#ifdef _WIN32
+    ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+        D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
+    DiagnosticD3D11Renderer renderer(d.Get(),c.Get());CHECK(renderer.Initialize());
+    DaytonaLiveRenderer live(box,renderer);
+    auto fresh=std::make_unique<LiveScene>(*source);fresh->frame=21;CHECK(box.Publish(epoch,std::move(fresh)));
+    PreviewEyePair pair;CHECK(live.Render(epoch,profile,eyes,128,128,pair,true));
+    CHECK(pair.frame==21&&pair.colors[0].Get()!=pair.colors[1].Get());
+    std::array<std::vector<std::uint8_t>,2> pixels;
+    for(unsigned e=0;e<2;++e){
+        D3D11_TEXTURE2D_DESC desc{};pair.colors[e]->GetDesc(&desc);
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        CHECK(SUCCEEDED(d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())));
+        c->CopyResource(staging.Get(),pair.colors[e].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};CHECK(SUCCEEDED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)));
+        pixels[e].resize(128*128*4);
+        for(unsigned y=0;y<128;++y)std::memcpy(pixels[e].data()+y*512,
+            static_cast<const std::uint8_t*>(map.pData)+std::size_t(y)*map.RowPitch,512);
+        c->Unmap(staging.Get(),0);
+        CHECK(pixels[e][0]==17&&pixels[e][1]==34&&pixels[e][2]==51);
+        const unsigned mid=(64*128+64)*4;
+        CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
+    }
+    CHECK(pixels[0]!=pixels[1]);
+    auto prior=pair.colors[0];CHECK(!live.Render(epoch,profile,invalid,128,128,pair)&&pair.colors[0].Get()==prior.Get());
+#endif
+    box.Unsubscribe(epoch);CHECK(!box.Acquire(epoch));
+    return 0;
+}

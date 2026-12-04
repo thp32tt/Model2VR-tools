@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_scene_mailbox.hpp"
+#include "stereo_packet.hpp"
+#include <algorithm>
+namespace model2vr_mame {
+// All calibration parameters are explicit. Do not promote a synthetic
+// profile to a real Daytona camera or assume arcade units are metres.
+struct DaytonaViewProfile {
+    int window=-1;
+    std::array<int,4> viewport{};
+    std::array<int,2> center{};
+    std::array<float,2> focus{};
+    std::array<int,3> axes{};
+    double units_per_m=0,near_m=0,far_m=0;
+};
+struct DaytonaEye {
+    std::array<double,3> position_m{};
+    std::array<double,4> orientation_xyzw{};
+    std::array<double,4> fov_tangents{}; // left,right,down,up
+};
+inline bool Bounded(double x){return std::isfinite(x)&&std::abs(x)<=1e12;}
+inline bool ValidateView(const DaytonaViewProfile& p){
+    if(p.window<0||p.window>255||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
+       std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6||
+       !std::isfinite(p.units_per_m)||p.units_per_m<1e-6||p.units_per_m>1e9||
+       !std::isfinite(p.near_m)||!std::isfinite(p.far_m)||
+       p.near_m<.001||p.far_m<=p.near_m||p.far_m>1e6||p.far_m/p.near_m>1e8)return false;
+    unsigned mask=0;
+    for(int a:p.axes){
+        if(a==0||a< -3||a>3)return false;
+        const unsigned bit=1u<<(std::abs(a)-1);
+        if(mask&bit)return false;
+        mask|=bit;
+    }
+    return mask==7;
+}
+inline bool NormalizeEye(DaytonaEye& e){
+    double norm=0;
+    for(double x:e.position_m)if(!Bounded(x))return false;
+    for(double x:e.orientation_xyzw){if(!Bounded(x))return false;norm+=x*x;}
+    if(std::abs(norm-1)>1e-4)return false;
+    for(auto& x:e.orientation_xyzw)x/=std::sqrt(norm);
+    const auto& f=e.fov_tangents;
+    for(double x:f)if(!std::isfinite(x)||std::abs(x)>100)return false;
+    return f[0]<0&&f[1]>0&&f[2]<0&&f[3]>0&&f[1]-f[0]>=1e-4&&f[3]-f[2]>=1e-4;
+}
+inline std::array<double,3> Cross(const std::array<double,3>& a,const std::array<double,3>& b){
+    return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};
+}
+inline bool ProjectDaytonaEye(const DaytonaEye& e,const std::array<double,3>& p,
+    double near_m,double far_m,std::array<float,4>& result){
+    const auto& q=e.orientation_xyzw;
+    const std::array<double,3> u{-q[0],-q[1],-q[2]};
+    std::array<double,3> v{};
+    for(unsigned i=0;i<3;++i)v[i]=p[i]-e.position_m[i];
+    auto t=Cross(u,v);for(auto& x:t)x*=2;
+    const auto c=Cross(u,t);
+    for(unsigned i=0;i<3;++i)v[i]+=q[3]*t[i]+c[i];
+    const double d=-v[2];
+    const auto& f=e.fov_tangents;
+    const std::array<double,4> clip{(2*v[0]-(f[1]+f[0])*d)/(f[1]-f[0]),
+        (2*v[1]-(f[3]+f[2])*d)/(f[3]-f[2]),far_m/(far_m-near_m)*(d-near_m),d};
+    for(unsigned i=0;i<4;++i){if(!Bounded(clip[i]))return false;result[i]=static_cast<float>(clip[i]);}
+    return true;
+}
+// Source -> both eyes in a single temporary packet. Original bucket/window
+// traversal remains untouched. Unclassified views are omitted, not called HUD.
+inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
+                            std::array<DaytonaEye,2> eyes,StereoPacket& out){
+    if(!ValidateView(p)||!NormalizeEye(eyes[0])||!NormalizeEye(eyes[1])||
+       s.polygons.empty()||s.polygons.size()>32768||s.material.size()!=MaterialBytes)return false;
+    double baseline2=0;
+    for(unsigned i=0;i<3;++i){const double d=eyes[0].position_m[i]-eyes[1].position_m[i];baseline2+=d*d;}
+    if(baseline2<.01*.01||baseline2>.12*.12)return false;
+    const auto& c=s.clip;
+    if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
+    StereoPacket next;
+    next.frame=s.frame;next.total=static_cast<std::uint32_t>(s.polygons.size());next.source_depth=true;
+    next.layer_left=static_cast<unsigned>(c[0]);next.layer_top=static_cast<unsigned>(c[1]);
+    next.layer_width=static_cast<unsigned>(c[2]-c[0]+1);next.layer_height=static_cast<unsigned>(c[3]-c[1]+1);
+    const auto bytes=std::size_t(next.layer_width)*next.layer_height*4;
+    if(s.background.size()!=bytes||s.foreground.size()!=bytes)return false;
+    for(std::size_t i=3;i<bytes;i+=4)
+        if(s.background[i]!=255||(s.foreground[i]!=0&&s.foreground[i]!=255))return false;
+    try{
+        for(std::uint32_t idx=0;idx<next.total;++idx){
+            const auto& poly=s.polygons[idx];
+            if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
+               poly.corners<3||poly.corners>8||poly.luma>255)return false;
+            if(idx){
+                const auto& prev=s.polygons[idx-1];
+                if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return false;
+            }
+            if(poly.window!=p.window||poly.viewport!=p.viewport||poly.center!=p.center)continue;
+            if(poly.source.kind!=GeometryKind::Object||poly.source.focus_x!=p.focus[0]||
+                poly.source.focus_y!=p.focus[1])return false;
+            for(float x:poly.source.matrix)if(!std::isfinite(x))return false;
+            Triangle t;
+            t.polygon=idx;t.bucket=static_cast<std::uint16_t>(poly.bucket);
+            t.window=static_cast<std::uint16_t>(poly.window);t.luma=poly.luma;t.lod=poly.lod;
+            for(unsigned j=0;j<4;++j){
+                if(poly.texture[j]>65535)return false;
+                t.texture[j]=static_cast<std::uint16_t>(poly.texture[j]);
+            }
+            std::array<EyeVertex,8> projected{};
+            for(unsigned j=0;j<poly.corners;++j){
+                const auto& v=poly.vertices[j];
+                if(!Bounded(v.x)||!Bounded(v.y)||!Bounded(v.z)||!Bounded(v.u)||!Bounded(v.v))return false;
+                // x/y are already focus-scaled; object matrix is already applied.
+                const std::array<double,3> raw{double(v.x)/p.focus[0],double(v.y)/p.focus[1],v.z};
+                std::array<double,3> point{};
+                for(unsigned k=0;k<3;++k){
+                    const int a=p.axes[k];point[k]=raw[std::abs(a)-1]*(a>0?1:-1)/p.units_per_m;
+                }
+                auto& dest=projected[j];
+                for(unsigned e=0;e<2;++e)
+                    if(!ProjectDaytonaEye(eyes[e],point,p.near_m,p.far_m,dest.clip[e]))return false;
+                dest.uv={v.u,v.v};dest.source_z=v.z;
+            }
+            for(unsigned j=1;j+1<poly.corners;++j){
+                t.vertices={projected[0],projected[j],projected[j+1]};next.triangles.push_back(t);
+            }
+            ++next.selected;
+        }
+        if(!next.selected)return false;
+        next.material=s.material;next.background=s.background;next.foreground=s.foreground;
+    }catch(...){return false;}
+    out=std::move(next);return true;
+}
+}
