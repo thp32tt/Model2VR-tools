@@ -14,5 +14,15 @@ int main(){
     std::fclose(f);f=std::tmpfile();if(!f)return 6;
     DaytonaDriveBusTrace bad(f);
     if(!bad.Record(0x20,1,2,0)||bad.Record(0x20,2,1,0)||bad.Record(0x20,3,3,0))return 7;
+    std::fclose(f);f=std::tmpfile();if(!f)return 8;
+    DaytonaDriveTransactionTrace io(f);
+    if(!io.Record(true,0x80,0,3,0)||!io.Record(false,0x80,1,3,0)||
+       !io.Record(false,0x80,1,3,0)||!io.Record(false,0x80,0,3,1))return 9;
+    if(io.Record(false,0x20,1,2,0)||io.Record(true,0x20,1,4,0))return 10;
+    std::rewind(f);
+    const char* io_rows[]={"M2DRIVEIO1\tdaytona\n","1\t3\t0\tW\t128\t0\n",
+        "2\t3\t0\tR\t128\t1\n","3\t3\t0\tR\t128\t1\n","4\t3\t1\tR\t128\t0\n"};
+    for(const auto* row:io_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 11;
+    if(std::fgets(line,sizeof(line),f))return 12;
     std::fclose(f);return 0;
 }

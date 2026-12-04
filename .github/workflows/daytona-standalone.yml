@@ -69,6 +69,8 @@ jobs:
           grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'save_item(NAME(m_daytona_paddle_previous))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaBusWrite(0x40 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'subdevice<msm6253_device>("driveadc")->d0_r(space)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'RecordDaytonaDriveTransaction(false,0x80 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'subdevice<msm6253_device>("driveadc")->address_w(offset, data)' /tmp/daytona-mame/src/mame/sega/model2.cpp
   windows-native:
     runs-on: windows-latest

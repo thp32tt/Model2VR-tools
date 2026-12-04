@@ -112,7 +112,10 @@ def patch_header(original):
         "\tvoid driveio_port_w(u8 data);\n"
         "\tvoid daytona_driveio1_w(offs_t offset, u8 data);\n"
         "\tvoid daytona_driveio2_w(offs_t offset, u8 data);\n"
-        "\tvoid daytona_driveadc_w(offs_t offset, u8 data);").encode()
+        "\tvoid daytona_driveadc_w(offs_t offset, u8 data);\n"
+        "\tu8 daytona_driveio1_r(offs_t offset);\n"
+        "\tu8 daytona_driveio2_r(offs_t offset);\n"
+        "\tu8 daytona_driveadc_r(address_space &space, offs_t offset);").encode()
 def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
@@ -195,13 +198,26 @@ def patch_driver(original):
             "\t}\n"
             f"\tsubdevice<{device}>(\"{tag}\")->{handler}(offset, data);\n"
             "}\n\n")
+    # Preserve exactly one original read, including MSM6253 serial shifting.
+    # Debugger/non-side-effect reads must not become game chronology.
+    for name,base,device,tag,args,call in (
+        ("daytona_driveio1_r",0x20,"sega_315_5296_device","driveio1","offs_t offset","read(offset)"),
+        ("daytona_driveio2_r",0x40,"sega_315_5296_device","driveio2","offs_t offset","read(offset)"),
+        ("daytona_driveadc_r",0x80,"msm6253_device","driveadc","address_space &space, offs_t offset","d0_r(space)")):
+        wrappers+=(
+            f"u8 model2_state::{name}({args})\n{{\n"
+            f"\tconst u8 data=subdevice<{device}>(\"{tag}\")->{call};\n"
+            "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
+            "\t\tconst auto t=machine().time();\n"
+            f"\t\tmodel2vr_mame::RecordDaytonaDriveTransaction(false,0x{base:02x} + offset,data,t.seconds(),t.attoseconds());\n"
+            "\t}\n\treturn data;\n}\n\n")
     s=replace_once(s,"void model2_state::drive_io_map(address_map &map)",wrappers+"void model2_state::drive_io_map(address_map &map)")
-    for tag,reader,writer,wrapper in (
-        ("driveio1","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio1_w"),
-        ("driveio2","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio2_w"),
-        ("driveadc","msm6253_device::d0_r","msm6253_device::address_w","daytona_driveadc_w")):
+    for tag,reader,writer,read_wrapper,write_wrapper in (
+        ("driveio1","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio1_r","daytona_driveio1_w"),
+        ("driveio2","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio2_r","daytona_driveio2_w"),
+        ("driveadc","msm6253_device::d0_r","msm6253_device::address_w","daytona_driveadc_r","daytona_driveadc_w")):
         s=replace_once(s,f'.rw("{tag}", FUNC({reader}), FUNC({writer}));',
-            f'.r("{tag}", FUNC({reader})).w(FUNC(model2_state::{wrapper}));')
+            f'.r(FUNC(model2_state::{read_wrapper})).w(FUNC(model2_state::{write_wrapper}));')
     return s.encode()
 def main():
     ap=argparse.ArgumentParser()

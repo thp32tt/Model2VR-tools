@@ -57,16 +57,18 @@
   "handoff": {
     "iteration": 3,
     "base_head": "7761622e14bf5987a83e304e292eca37d0043d62",
-    "prior_material_sha": "7761622e14bf5987a83e304e292eca37d0043d62",
+    "prior_material_sha": "ad59a3d42673f9c921c59060640aef9fe8349987",
     "runtime_validation": "UNTESTED",
     "implementation": [
       "Fix production MAME 0.289 vertex contract: depth and UV use p[0..2] rather than translation-unit-local pz/pu/pv macros. Scene, preclip and camera probe fixtures use actual array layout, including fourth-parameter sentinel.",
-      "Selected DirectInput poll accepts nonzero reversed ranges used by native MAME dual/triple pedal normalization; explicitly copy DIJOYSTATE2 axes and sliders, no extra device owner."
+      "Selected DirectInput poll accepts nonzero reversed ranges used by native MAME dual/triple pedal normalization; explicitly copy DIJOYSTATE2 axes and sliders, no extra device owner.",
+      "Actual Z80 read handlers for both 315-5296 chips and MSM6253 ADC preserve the original read result and one serial shift, exclude debugger reads, and record interleaved read/write sequence including repeated ADC bits in optional MODEL2VR_DAYTONA_DRIVE_IO_TRACE. Existing write trace format unchanged."
     ],
     "reference_status": "Reused prior authorized APK/PC analysis handoff; no binary reanalysis. Verified public MAME 0.289 model2.h, model2_v.cpp, poly.h and input_dinput.cpp. No private code or assets copied.",
-    "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required.",
+    "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required. Intermediate ad59a3d Public 47380216831 PASS; native 47380216875 and full game 47380216918 running at observation. Final exact SHA pending.",
     "hardware": "HMD/FFB UNTESTED",
-    "next_source_action": "Check exact game artifact and compilation gate; capture legitimate ROM camera and drive-board observations; validate MOZA profile and original motor semantics before any torque. Continue independent production features if build blocked."
+    "next_source_action": "Check final exact full game build and artifact. Collect bounded raw Z80 I/O trace and camera candidates from legitimate ROM, correlate cabinet and original drive command before any torque; validate physical Quest3/MOZA. If CI fails, repair actual caller.",
+    "batch_stop": "BLOCKED: final native/game CI, legitimate ROM runtime evidence, calibrated camera and motor protocol, physical HMD/FFB pending."
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -248,6 +250,20 @@
       "ci": "fd821e2 exact Public 47368212362 and native 47368212543 PASS; game 47368212340 running at observation. New camera/target commit exact CI pending. Camera and reconnect final material exact CI pending.",
       "prior_material_sha": "2c2a1051cf1f2bc971cd3336595ad9dd2757fe81",
       "batch_stop": "BLOCKED: full game artifact, real camera/drive motor evidence, hardware acceptance pending; no speculative torque."
+    },
+    {
+      "iteration": 3,
+      "base_head": "7761622e14bf5987a83e304e292eca37d0043d62",
+      "prior_material_sha": "7761622e14bf5987a83e304e292eca37d0043d62",
+      "runtime_validation": "UNTESTED",
+      "implementation": [
+        "Fix production MAME 0.289 vertex contract: depth and UV use p[0..2] rather than translation-unit-local pz/pu/pv macros. Scene, preclip and camera probe fixtures use actual array layout, including fourth-parameter sentinel.",
+        "Selected DirectInput poll accepts nonzero reversed ranges used by native MAME dual/triple pedal normalization; explicitly copy DIJOYSTATE2 axes and sliders, no extra device owner."
+      ],
+      "reference_status": "Reused prior authorized APK/PC analysis handoff; no binary reanalysis. Verified public MAME 0.289 model2.h, model2_v.cpp, poly.h and input_dinput.cpp. No private code or assets copied.",
+      "ci": "Parent exact Public 47369163933 and native 47369163828 PASS; actual game 47369163858 FAIL compiling model2_v.cpp due to vertex aliases. New exact-SHA CI required.",
+      "hardware": "HMD/FFB UNTESTED",
+      "next_source_action": "Check exact game artifact and compilation gate; capture legitimate ROM camera and drive-board observations; validate MOZA profile and original motor semantics before any torque. Continue independent production features if build blocked."
     }
   ]
 }
