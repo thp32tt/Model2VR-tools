@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "daytona_native_path.hpp"
 #include "model2vr_geometry_source.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -99,8 +100,7 @@ inline DaytonaCameraProbe& DaytonaCameraObservations(){
         std::FILE* file;
         DaytonaCameraProbe probe;
         static std::FILE* Open()noexcept{
-            const char* p=std::getenv("MODEL2VR_DAYTONA_CAMERA_TRACE");
-            return p&&*p?std::fopen(p,"wx"):nullptr;
+            return DaytonaOpenTrace("MODEL2VR_DAYTONA_CAMERA_TRACE");
         }
         Sink():file(Open()),probe(file){}
         ~Sink(){if(file)std::fclose(file);}

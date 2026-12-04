@@ -17,7 +17,7 @@ header = "M2WHEELPROBE1\tMeasured Device ID\n"
 args = ["0", "1", "2", "1", "2", "3", "4", "5", "-1", "0", "1", "-1", "-1", "-1", "-1"]
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
-    trace, out = root / "wheel.tsv", root / "profile.txt"
+    trace, out = root / "한글 wheel.tsv", root / "한글 profile.txt"
     def run(*parts, ok=True):
         p = subprocess.run([exe, *map(str, parts)], capture_output=True, text=True, timeout=10)
         assert (p.returncode == 0) == ok, (p.returncode, p.stdout, p.stderr, parts)

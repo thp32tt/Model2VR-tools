@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "daytona_native_path.hpp"
+#include <filesystem>
 #include "daytona_wheel_input.hpp"
 #include <cstdlib>
 #include <fstream>
@@ -39,9 +41,9 @@ struct DaytonaNativeCalibration {
 };
 inline const DaytonaNativeCalibration& NativeDaytonaCalibration(){
     static const auto profile=[]{
-        const char* path=std::getenv("DAYTONAVR_INPUT_PROFILE");
+        const auto* path=DaytonaPathEnv("DAYTONAVR_INPUT_PROFILE");
         if(!path)return DaytonaNativeCalibration{};
-        std::ifstream in(path);
+        std::ifstream in{std::filesystem::path(path)};
         in.imbue(std::locale::classic());
         auto p=DaytonaNativeCalibration::Parse(in);
         if(p.mode==DaytonaNativeCalibration::Mode::Invalid)

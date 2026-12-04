@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "daytona_native_path.hpp"
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -119,8 +120,7 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
         std::FILE* file;
         DaytonaDriveTimeline trace;
         static std::FILE* Open(std::int64_t start) noexcept {
-            const char* p=std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE");
-            return start>=0&&p&&*p?std::fopen(p,"wx"):nullptr;
+            return start>=0?DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_TIMELINE"):nullptr;
         }
         Sink():start(DaytonaTimelineStart(std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS"))),
             file(Open(start)),trace(file,start){}
@@ -134,8 +134,7 @@ inline void RecordDaytonaDriveTransaction(bool write,unsigned address,unsigned d
         std::FILE* file;
         DaytonaDriveTransactionTrace trace;
         static std::FILE* Open() noexcept {
-            const char* p=std::getenv("MODEL2VR_DAYTONA_DRIVE_IO_TRACE");
-            return p&&*p?std::fopen(p,"wx"):nullptr;
+            return DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_IO_TRACE");
         }
         Sink():file(Open()),trace(file){}
         ~Sink(){if(file)std::fclose(file);}
@@ -150,8 +149,7 @@ inline void RecordDaytonaBusWrite(unsigned address,unsigned data,std::int64_t se
         std::FILE* file;
         DaytonaDriveBusTrace trace;
         static std::FILE* Open() noexcept {
-            const char* p=std::getenv("MODEL2VR_DAYTONA_DRIVE_BUS_TRACE");
-            return p&&*p?std::fopen(p,"wx"):nullptr;
+            return DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_BUS_TRACE");
         }
         Sink():file(Open()),trace(file){}
         ~Sink(){if(file)std::fclose(file);}

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "daytona_native_path.hpp"
+#include <filesystem>
 #include "daytona_wheel_input.hpp"
 #include <array>
 #include <chrono>
@@ -174,8 +176,7 @@ inline DaytonaWheelProbe& DaytonaWheelProbeState(){
             return value?value:"";
         }
         static std::FILE* Open(std::string_view id){
-            const char* path=std::getenv("DAYTONAVR_WHEEL_PROBE");
-            return path&&*path&&DaytonaWheelProbe::ValidId(id)?std::fopen(path,"wx"):nullptr;
+            return DaytonaWheelProbe::ValidId(id)?DaytonaOpenTrace("DAYTONAVR_WHEEL_PROBE"):nullptr;
         }
         Sink():id(ReadId()),file(Open(id)),probe(file,id){}
         ~Sink(){if(file)std::fclose(file);}
@@ -184,9 +185,9 @@ inline DaytonaWheelProbe& DaytonaWheelProbeState(){
 }
 inline SelectedWheelState& SelectedDaytonaWheel(){
     static SelectedWheelState state([]{
-        const char* path=std::getenv("DAYTONAVR_WHEEL_PROFILE");
+        const auto* path=DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE");
         if(!path)return SelectedWheelProfile{};
-        std::ifstream in(path);in.imbue(std::locale::classic());
+        std::ifstream in{std::filesystem::path(path)};in.imbue(std::locale::classic());
         auto p=SelectedWheelProfile::Parse(in);
         if(p.mode==SelectedWheelMode::Invalid)
             std::cerr<<"DAYTONAVR_WHEEL_PROFILE invalid; selected wheel input disabled\n";

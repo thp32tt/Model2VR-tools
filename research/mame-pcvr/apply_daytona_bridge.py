@@ -248,7 +248,7 @@ def main():
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
            "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_bridge_producer.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
            "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp",
-           "daytona_selected_wheel.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_view_profile.hpp")
+           "daytona_selected_wheel.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_view_profile.hpp","daytona_native_path.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

@@ -25,7 +25,7 @@ struct Row {
     bool live=false;std::uint32_t buttons=0;std::array<int,8> axes{};
 };
 struct Trace {std::string id;std::vector<Row> rows;};
-Trace ReadTrace(const char* path){
+Trace ReadTrace(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=2*1024*1024,"missing or oversized wheel trace");
     in.seekg(0);std::string line;Trace t;
@@ -62,7 +62,7 @@ void Inspect(const Trace& t){
         std::cout<<'\t';for(unsigned b=0;b<r.count;++b)if(r.buttons&(std::uint32_t(1)<<b))std::cout<<b<<' ';
         std::cout<<'\n';}
 }
-std::string Build(const Trace& t,char** args){
+std::string Build(const Trace& t,const std::array<std::string,15>& args){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -89,21 +89,28 @@ std::string Build(const Trace& t,char** args){
     const auto parsed=SelectedWheelProfile::Parse(check);
     Require(parsed.mode==SelectedWheelMode::Explicit,"measured samples do not form a valid production profile");return profile;
 }
-void WriteNew(const char* path,const std::string& profile){
-    auto* file=std::fopen(path,"wx");Require(file!=nullptr,"cannot create a new profile (existing file not overwritten)");
+void WriteNew(const std::filesystem::path& path,const std::string& profile){
+    auto* file=DaytonaOpenNewPath(path.c_str());Require(file!=nullptr,"cannot create a new profile (existing file not overwritten)");
     const bool wrote=std::fwrite(profile.data(),1,profile.size(),file)==profile.size();
     const bool closed=std::fclose(file)==0;
-    if(!wrote||!closed){std::remove(path);throw std::runtime_error("profile write failed");}
+    if(!wrote||!closed){std::error_code ec;std::filesystem::remove(path,ec);throw std::runtime_error("profile write failed");}
 }
 }
-int main(int argc,char** argv){
+template<class Char> int Run(int argc,Char** argv){
     try{
-        if(argc==3&&std::string_view(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
-        if(argc==3&&std::string_view(argv[1])=="--validate"){
-            std::ifstream in(argv[2]);in.imbue(std::locale::classic());
+        if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
+        if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
+            std::ifstream in{std::filesystem::path(argv[2])};in.imbue(std::locale::classic());
             Require(SelectedWheelProfile::Parse(in).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
         Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
-        WriteNew(argv[2],Build(ReadTrace(argv[1]),argv+3));
+        std::array<std::string,15> args;
+        for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){return Run(argc,argv);}
+#else
+int main(int argc,char** argv){return Run(argc,argv);}
+#endif
