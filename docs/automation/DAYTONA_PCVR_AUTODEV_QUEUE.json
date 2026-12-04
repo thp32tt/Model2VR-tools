@@ -56,7 +56,7 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Observe current exact game/native build once; run legitimate ROM to obtain real camera/scene and selected MOZA device profile, correlate cabinet/drive command/Z80 bus traces; actual motor protocol and safe FFB effect owner remain blocked by evidence. Validate preclip/spatial HUD, expand persistent F11 settings.",
+    "next_source_action": "Check new exact native and whole-game CI; capture local legitimate ROM camera candidates and calibrate real view; inspect original drive-board command/cabinet/Z80 signal correlation before torque, then physical Quest3 and MOZA tests. No private implementation copied.",
     "iteration": 2,
     "base_head": "4ad4a1cae319244f320cf8337d86d8f7c277a1be",
     "implementation": [
@@ -66,12 +66,14 @@
       "F11 XR owner state, optional actual separate OpenXR quad menu with D3D11 pixels and settings actions; atomic projection unaffected, menu-only on no scene",
       "Opt-in native preclip geometry stage at original MAME raster input before four viewport clips, original cull/Z sorting and actual SceneFrame caller, complete parse/epoch/reset/postload admission with clipped fallback",
       "Exact native DirectInput instance selection, normalized axis/buttons and calibration from real Windows provider poll, actual ADC/gear callbacks with loss/timeout neutral and no second device owner",
-      "Bounded actual cabinet ADC and encoded gear trace for original drive-command/bus correlation"
+      "Bounded actual cabinet ADC and encoded gear trace for original drive-command/bus correlation",
+      "Actual preclip geometry command camera metadata sampling independent of XR profile, bounded complete parse observations; shared renderer/OpenXR eye dimension admission"
     ],
     "reference_status": "Directly read authorized private reference handoffs (APK v0.2.5; PC v0.1.14 incomplete static probe), reused public pinned MAME. No binary reanalysis; no proprietary code/asset copied.",
     "hardware": "HMD/FFB UNTESTED",
-    "ci": "7f575844 public/native PASS; 9b28d66c public/native PASS (47367260776/47367260616); 9929db5b public PASS, native/game running at observation. New exact SHA pending.",
-    "prior_material_sha": "9929db5b56d3d9d93077bcadbbc7b3d46dcf1fff"
+    "ci": "fd821e2 exact Public 47368212362 and native 47368212543 PASS; game 47368212340 running at observation. New camera/target commit exact CI pending.",
+    "prior_material_sha": "fd821e2eda22398d62c6b5ca7d796f2f819ec11d",
+    "batch_stop": "BLOCKED: full game artifact, real camera/drive motor evidence, hardware acceptance pending; no speculative torque."
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -191,6 +193,25 @@
       "hardware": "HMD/FFB UNTESTED",
       "ci": "7f575844 public/native PASS; game build pending at last observation. F11 and preclip exact current CI pending.",
       "prior_material_sha": "9b28d66ce3b80730b9003dbaa239bc37566a4c2c"
+    },
+    {
+      "runtime_validation": "UNTESTED",
+      "next_source_action": "Observe current exact game/native build once; run legitimate ROM to obtain real camera/scene and selected MOZA device profile, correlate cabinet/drive command/Z80 bus traces; actual motor protocol and safe FFB effect owner remain blocked by evidence. Validate preclip/spatial HUD, expand persistent F11 settings.",
+      "iteration": 2,
+      "base_head": "4ad4a1cae319244f320cf8337d86d8f7c277a1be",
+      "implementation": [
+        "Normalize Windows checkout CRLF only before exact pinned upstream blob gates; preserve original bytes on rollback",
+        "Native MAME Daytona analog ADC callbacks use calibrated steering/gas/brake optional profile; default launch selects MAME dinput provider; existing MAME bindings and H-pattern preserved",
+        "Native fixture and CRLF integration checks added; whole-game CI triggers on production changes",
+        "F11 XR owner state, optional actual separate OpenXR quad menu with D3D11 pixels and settings actions; atomic projection unaffected, menu-only on no scene",
+        "Opt-in native preclip geometry stage at original MAME raster input before four viewport clips, original cull/Z sorting and actual SceneFrame caller, complete parse/epoch/reset/postload admission with clipped fallback",
+        "Exact native DirectInput instance selection, normalized axis/buttons and calibration from real Windows provider poll, actual ADC/gear callbacks with loss/timeout neutral and no second device owner",
+        "Bounded actual cabinet ADC and encoded gear trace for original drive-command/bus correlation"
+      ],
+      "reference_status": "Directly read authorized private reference handoffs (APK v0.2.5; PC v0.1.14 incomplete static probe), reused public pinned MAME. No binary reanalysis; no proprietary code/asset copied.",
+      "hardware": "HMD/FFB UNTESTED",
+      "ci": "7f575844 public/native PASS; 9b28d66c public/native PASS (47367260776/47367260616); 9929db5b public PASS, native/game running at observation. New exact SHA pending.",
+      "prior_material_sha": "9929db5b56d3d9d93077bcadbbc7b3d46dcf1fff"
     }
   ]
 }

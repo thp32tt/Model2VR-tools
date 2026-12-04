@@ -11,6 +11,7 @@ add_executable(daytona_native_calibration_test daytona_native_calibration_test.c
 add_executable(daytona_vr_menu_test daytona_vr_menu_test.cpp)
 add_executable(daytona_preclip_test daytona_preclip_test.cpp)
 add_executable(daytona_selected_wheel_test daytona_selected_wheel_test.cpp)
+add_executable(daytona_camera_probe_test daytona_camera_probe_test.cpp)
 add_executable(daytona_drive_bus_test daytona_drive_bus_test.cpp)
 add_executable(daytona_bridge_test daytona_bridge_test.cpp)
 if(WIN32)

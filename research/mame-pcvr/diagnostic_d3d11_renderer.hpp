@@ -57,6 +57,7 @@ inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
 }
 class DiagnosticD3D11Renderer {
 public:
+    static constexpr unsigned MaxEyeDimension=4096;
     // Own a dedicated immediate context; never modify emulator render state.
     explicit DiagnosticD3D11Renderer(ID3D11Device* device,ID3D11DeviceContext* context)
         :device_(device),context_(context){}
@@ -234,7 +235,7 @@ float4 PS(P p):SV_Target {
         ready_=true;return true;
     }
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
-        if(!ready_||!width||!height||width>4096||height>4096||
+        if(!ready_||!width||!height||width>MaxEyeDimension||height>MaxEyeDimension||
            !p.total||!p.selected||p.selected>p.total)return false;
         // Preflight and allocate both eyes before drawing; old output stays
         // untouched unless both new render targets have been produced.

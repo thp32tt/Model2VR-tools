@@ -81,9 +81,9 @@ class DaytonaXrRuntime {
         // Current renderer shares a resolution, choose the smaller recommended
         // pair within both runtime maxima. No assumption about Quest resolution.
         const auto w=std::min({views[0].recommendedImageRectWidth,views[1].recommendedImageRectWidth,
-            views[0].maxImageRectWidth,views[1].maxImageRectWidth,16384u});
+            views[0].maxImageRectWidth,views[1].maxImageRectWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
         const auto h=std::min({views[0].recommendedImageRectHeight,views[1].recommendedImageRectHeight,
-            views[0].maxImageRectHeight,views[1].maxImageRectHeight,16384u});
+            views[0].maxImageRectHeight,views[1].maxImageRectHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
         if(!w||!h)return false;
         if(XR_FAILED(xrEnumerateSwapchainFormats(session_,0,&count,nullptr))||!count||count>1024)return false;
         std::vector<int64_t> formats(count);

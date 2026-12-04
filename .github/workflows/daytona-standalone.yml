@@ -23,6 +23,8 @@ jobs:
           /tmp/daytona-preclip
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_selected_wheel_test.cpp -o /tmp/daytona-selected-wheel
           /tmp/daytona-selected-wheel
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_camera_probe_test.cpp -o /tmp/daytona-camera
+          /tmp/daytona-camera
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
@@ -54,6 +56,7 @@ jobs:
           grep -F 'selected.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'DaytonaCameraObservations().Seal(end_code' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_trace.UsePreclip(raster->model2vr_preclip)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_preclip_invalidate' /tmp/daytona-mame/src/mame/sega/model2.cpp
@@ -82,6 +85,8 @@ jobs:
           & .\build\Release\daytona_preclip_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_selected_wheel_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_camera_probe_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
