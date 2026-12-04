@@ -1,0 +1,44 @@
+name: Daytona standalone scene integration
+on:
+  push:
+    branches: [daytona-pcvr]
+jobs:
+  native-producer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - working-directory: research/mame-pcvr
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread scene_tap_test.cpp -o /tmp/daytona-scene
+          /tmp/daytona-scene
+          MODEL2VR_MAME_SCENE_TRACE=/tmp/daytona-scene.tsv /tmp/daytona-scene
+          python3 test_scene_trace.py /tmp/daytona-scene.tsv
+          python3 test_stereo_packet.py /tmp/daytona-scene.tsv /tmp/m2eyes.bin
+          g++ -std=c++17 -Wall -Wextra -Werror stereo_packet_test.cpp -o /tmp/m2packet
+          /tmp/m2packet /tmp/m2eyes.bin
+      - run: |
+          mkdir -p /tmp/mame/src/mame/sega
+          for f in model2_v.cpp model2.h model2.cpp; do
+            curl -fLsS "https://raw.githubusercontent.com/mamedev/mame/mame0289/src/mame/sega/$f" -o "/tmp/mame/src/mame/sega/$f"
+          done
+          python3 research/mame-pcvr/apply_scene_tap.py /tmp/mame --apply
+          python3 research/mame-pcvr/apply_drive_trace.py /tmp/mame --apply
+          grep -F 'std::string_view(machine().system().name) == "daytona"' /tmp/mame/src/mame/sega/model2_v.cpp
+          test -f /tmp/mame/src/mame/sega/daytona_scene_mailbox.hpp
+  windows-native:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cmake -S research/mame-pcvr -B build -A x64
+          cmake --build build --config Release
+          & .\build\Release\scene_tap_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:MODEL2VR_MAME_SCENE_TRACE = Join-Path $env:RUNNER_TEMP "daytona-scene.tsv"
+          & .\build\Release\scene_tap_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packet = Join-Path $env:RUNNER_TEMP "m2eyes.bin"
+          python research/mame-pcvr/test_stereo_packet.py $env:MODEL2VR_MAME_SCENE_TRACE $packet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\stereo_warp_test.exe $packet
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

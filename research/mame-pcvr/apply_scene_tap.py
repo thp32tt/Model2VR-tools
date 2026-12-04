@@ -38,7 +38,7 @@ def instrument(original):
        'u32 *model2_state::geo_direct_data(geo_state *geo, u32 opcode, u32 *input)\n{\n\traster_state *raster = geo->raster;\n\tmodel2vr_mame::GeometryScope model2vr_scope(raster->model2vr_active_source, model2vr_mame::GeometrySource::Direct(), raster->cur_command == 0);'),
       ('polygon *poly = &raster->poly_list[raster->poly_list_index++];',
        'polygon *poly = &raster->poly_list[raster->poly_list_index++];\n\t\t\tpoly->model2vr_source = raster->model2vr_active_source;'),
-      ('#include "model2.h"', '#include "model2.h"\n#include "model2vr_scene_tap.hpp"'),
+      ('#include "model2.h"', '#include "model2.h"\n#include "model2vr_scene_tap.hpp"\n#include <string_view>'),
       ('void model2_state::render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect)',
        'void model2_state::render_polygons(bitmap_rgb32 &bitmap, const rectangle &cliprect, model2vr_mame::SceneFrame &model2vr_trace)'),
       ('\t/* if we have nothing to render, bail */\n\tif (raster->poly_list_index == 0)\n\t\treturn;',
@@ -46,7 +46,7 @@ def instrument(original):
       ('\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);',
        '\t\t\t\t\t\tmodel2vr_trace.PolygonBeforeProjection(*poly, z, window);\n\t\t\t\t\t\t/* project and render */\n\t\t\t\t\t\tmodel2_3d_project(poly);'),
       ('\t/* tell the rasterizer we\'re starting a frame */',
-       '\tmodel2vr_mame::SceneFrame model2vr_trace(screen.frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom(), !m_render_test_mode && !m_render_done && m_raster->poly_list_index != 0);\n\tmodel2vr_trace.Plane(bitmap, false);\n\t/* tell the rasterizer we\'re starting a frame */'),
+       '\tmodel2vr_mame::SceneFrame model2vr_trace(screen.frame_number(), m_crtc_xoffset, m_crtc_yoffset, cliprect.left(), cliprect.top(), cliprect.right(), cliprect.bottom(), !m_render_test_mode && !m_render_done && m_raster->poly_list_index != 0, std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);\n\t/* tell the rasterizer we\'re starting a frame */'),
       ('\t\trender_polygons(bitmap, cliprect);','\t\trender_polygons(bitmap, cliprect, model2vr_trace);'),
       ('\t\tm_tiles->draw(screen, m_sys24_bitmap, cliprect, (layer<<1) | 1, 0, 0);\n\n\tcopybitmap_trans',
        '\t\tm_tiles->draw(screen, m_sys24_bitmap, cliprect, (layer<<1) | 1, 0, 0);\n\n\tmodel2vr_trace.Plane(m_sys24_bitmap, true);\n\tmodel2vr_trace.Finish();\n\tcopybitmap_trans'),
@@ -68,7 +68,7 @@ def main():
     original_header=driver_header.read_bytes()
     output=instrument(original)
     header_output=instrument_header(original_header)
-    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp")
+    names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp","daytona_scene_mailbox.hpp")
     headers={target.with_name(n):Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise SystemExit("Refusing to overwrite existing scene tap headers")

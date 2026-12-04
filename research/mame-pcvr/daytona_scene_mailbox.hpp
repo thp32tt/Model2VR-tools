@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "model2vr_geometry_source.hpp"
+#include "model2vr_material.hpp"
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <vector>
+namespace model2vr_mame {
+struct LiveVertex { float x,y,z,u,v; };
+struct LivePolygon {
+    int bucket=0,window=0,lod=0;
+    unsigned luma=0,corners=0;
+    std::array<unsigned,4> texture{};
+    std::array<int,4> viewport{};
+    std::array<int,2> center{};
+    GeometrySource source{};
+    std::array<LiveVertex,8> vertices{};
+};
+struct LiveScene {
+    std::uint64_t frame=0;
+    std::array<int,2> crtc{};
+    std::array<int,4> clip{};
+    std::vector<LivePolygon> polygons;
+    std::vector<std::uint8_t> material,background,foreground;
+};
+// One in-process subscriber. No borrowed MAME memory, no queue backlog.
+// Producer drops on contention rather than waiting for the XR consumer.
+class DaytonaSceneMailbox {
+    using Clock=std::chrono::steady_clock;
+    std::mutex mutex_;
+    std::uint64_t epoch_=0,last_frame_=0;
+    bool active_=false,have_frame_=false;
+    std::shared_ptr<const LiveScene> latest_;
+    Clock::time_point published_{};
+public:
+    std::uint64_t Subscribe() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(active_||epoch_==UINT64_MAX)return 0;
+        active_=true;have_frame_=false;latest_.reset();
+        return ++epoch_;
+    }
+    void Unsubscribe(std::uint64_t epoch) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(active_&&epoch==epoch_){active_=false;latest_.reset();have_frame_=false;}
+    }
+    std::uint64_t ProducerEpoch() {
+        std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
+        return lock.owns_lock()&&active_?epoch_:0;
+    }
+    bool Publish(std::uint64_t epoch,std::unique_ptr<LiveScene> scene) {
+        if(!scene||scene->polygons.empty()||scene->polygons.size()>32768||
+            scene->material.size()!=MaterialBytes)return false;
+        const auto& c=scene->clip;
+        if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
+        const auto size=std::size_t(c[2]-c[0]+1)*std::size_t(c[3]-c[1]+1)*4;
+        if(scene->background.size()!=size||scene->foreground.size()!=size)return false;
+        std::shared_ptr<const LiveScene> snapshot(std::move(scene));
+        std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
+        if(!lock.owns_lock()||!active_||epoch!=epoch_||
+           (have_frame_&&snapshot->frame<=last_frame_))return false;
+        last_frame_=snapshot->frame;have_frame_=true;
+        latest_.swap(snapshot);published_=Clock::now();
+        return true;
+    }
+    std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
+        std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0||
+           Clock::now()-published_>max_age)return {};
+        return latest_;
+    }
+};
+inline DaytonaSceneMailbox& DaytonaScenes() {
+    static DaytonaSceneMailbox mailbox;
+    return mailbox;
+}
+}

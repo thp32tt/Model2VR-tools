@@ -35,7 +35,10 @@ int main(){
         if(active.kind!=GeometryKind::Object)return 3;
     }
     if(active.kind!=GeometryKind::Unknown)return 4;
-    model2vr_mame::SceneFrame valid(42,0,0,0,0,495,383);
+    auto& mailbox=DaytonaScenes();
+    const auto epoch=mailbox.Subscribe();
+    if(!epoch||mailbox.Subscribe()!=0||mailbox.Acquire(epoch))return 5;
+    model2vr_mame::SceneFrame valid(42,0,0,0,0,495,383,true,true);
     static std::uint16_t palette[PaletteBytes/2]{},colors[ColorBytes/2]{};
     static std::uint8_t luma[LumaBytes]{},gamma[GammaBytes]{};
     static std::uint32_t sheet0[SheetBytes/4]{},sheet1[SheetBytes/4]{};
@@ -52,9 +55,34 @@ int main(){
     valid.PolygonBeforeProjection(p,0,0);
     valid.Plane(Bitmap{true},true);
     valid.Finish();
+    auto first=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(!first||first->frame!=42||first->polygons.size()!=3||
+        first->material.size()!=MaterialBytes||first->polygons[0].source.focus_x!=200||
+        first->polygons[0].vertices[0].x!=-20||first->background[0]!=0x11||
+        first->foreground[3]!=255)return 6;
     model2vr_mame::SceneFrame invalid(43,0,0,0,0,495,383);
     invalid.PolygonBeforeProjection(p,2,1);
     p.v[0].pz=std::numeric_limits<float>::infinity();
     invalid.PolygonBeforeProjection(p,3,1);
     invalid.Finish();
+    if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=first)return 7;
+    { SceneFrame unused1(100,0,0,0,0,1,1); SceneFrame unused2(101,0,0,0,0,1,1); }
+    // Beyond the offline four-frame cap; actual SceneFrame path remains live.
+    p.v[0].pz=10;
+    for(unsigned n=44;n<50;++n){
+        SceneFrame f(n,0,0,0,0,1,1,true,true);
+        f.Plane(Bitmap{},false);
+        f.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+        f.PolygonBeforeProjection(p,2,1);
+        f.Plane(Bitmap{true},true);
+        f.Finish();
+    }
+    auto last=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(!last||last->frame!=49||first->frame!=42||first->polygons.size()!=3||
+        mailbox.Acquire(epoch,std::chrono::milliseconds(0)))return 8;
+    mailbox.Unsubscribe(epoch);
+    if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
+    auto next=mailbox.Subscribe();
+    if(next==epoch||!next||mailbox.Acquire(next))return 10;
+    mailbox.Unsubscribe(next);
 }

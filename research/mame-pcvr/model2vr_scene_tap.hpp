@@ -3,6 +3,7 @@
 #pragma once
 #include "model2vr_geometry_source.hpp"
 #include "model2vr_material.hpp"
+#include "daytona_scene_mailbox.hpp"
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -16,9 +17,16 @@
 namespace model2vr_mame {
 class SceneFrame {
 public:
-    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true) noexcept
+    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false) noexcept
         :left_(l),top_(t),right_(r),bottom_(b) {
         if(!enabled)return;
+        if(daytona_live)try {
+            live_epoch_=DaytonaScenes().ProducerEpoch();
+            if(live_epoch_) {
+                live_=std::make_unique<LiveScene>();
+                live_->frame=frame;live_->crtc={cx,cy};live_->clip={l,t,r,b};
+            }
+        }catch(...){live_.reset();}
         const char* path=std::getenv("MODEL2VR_MAME_SCENE_TRACE");
         if(!path||!*path||attempts_>=4)return;
         ++attempts_;
@@ -35,17 +43,17 @@ public:
     void Materials(const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
         const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
         const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
-        if(rows_&&!CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1))rows_.reset();
+        if(Active()&&!CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1))Invalidate();
     }
     template<class Bitmap>
     void Plane(const Bitmap& bitmap,bool foreground) noexcept {
-        if(!rows_)return;
+        if(!Active())return;
         if(left_<0||top_<0||right_<left_||bottom_<top_||
            right_>=bitmap.width()||bottom_>=bitmap.height()||
-           right_-left_>=512||bottom_-top_>=512){rows_.reset();return;}
+           right_-left_>=512||bottom_-top_>=512){Invalidate();return;}
         try{
             auto& bytes=foreground?foreground_:background_;
-            if(!bytes.empty()){rows_.reset();return;}
+            if(!bytes.empty()){Invalidate();return;}
             bytes.reserve(std::size_t(right_-left_+1)*std::size_t(bottom_-top_+1)*4);
             for(int y=top_;y<=bottom_;++y)for(int x=left_;x<=right_;++x){
                 const std::uint32_t pixel=bitmap.pix(y,x);
@@ -54,18 +62,30 @@ public:
                 bytes.push_back(std::uint8_t(pixel));
                 bytes.push_back((!foreground||pixel!=0)?255:0);
             }
-        }catch(...){rows_.reset();}
+        }catch(...){Invalidate();}
     }
     template<class Polygon>
     void PolygonBeforeProjection(const Polygon& p,int bucket,int window) noexcept {
-        if(!rows_)return;
-        if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){rows_.reset();return;}
+        if(!Active())return;
+        if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){Invalidate();return;}
         for(unsigned j=0;j<p.num_vertices;++j){
             const auto& v=p.v[j];
             if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.pz)||
-               !std::isfinite(v.pu)||!std::isfinite(v.pv)){rows_.reset();return;}
+               !std::isfinite(v.pu)||!std::isfinite(v.pv)){Invalidate();return;}
         }
         try{
+            if(live_){
+                LivePolygon poly;
+                poly.bucket=bucket;poly.window=window;poly.lod=p.texlod;poly.luma=p.luma;
+                poly.corners=p.num_vertices;poly.source=p.model2vr_source;
+                for(unsigned i=0;i<4;++i){poly.texture[i]=p.texheader[i];poly.viewport[i]=p.viewport[i];}
+                for(unsigned i=0;i<2;++i)poly.center[i]=p.center[i];
+                for(unsigned i=0;i<p.num_vertices;++i){
+                    const auto& v=p.v[i];poly.vertices[i]={v.x,v.y,v.pz,v.pu,v.pv};
+                }
+                live_->polygons.push_back(poly);
+            }
+            if(!rows_){++count_;return;}
             *rows_<<"P\t"<<count_<<'\t'<<bucket<<'\t'<<window<<'\t'
                   <<unsigned(p.num_vertices)<<'\t'<<unsigned(p.luma)<<'\t'<<p.texlod;
             for(auto word:p.texheader)*rows_<<'\t'<<unsigned(word);
@@ -82,14 +102,14 @@ public:
                 *rows_<<"V\t"<<count_<<'\t'<<j<<'\t'<<v.x<<'\t'<<v.y
                       <<'\t'<<v.pz<<'\t'<<v.pu<<'\t'<<v.pv<<'\n';
             }
-            if(!*rows_)rows_.reset();else ++count_;
-        }catch(...){rows_.reset();}
+            if(!*rows_)Invalidate();else ++count_;
+        }catch(...){Invalidate();}
     }
     void Finish() noexcept {
-        if(!rows_||!count_)return;
+        if(!Active()||!count_)return;
         if(background_.empty()!=foreground_.empty()||
            (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty())))return;
-        try{
+        if(rows_)try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.
             static constexpr char hex[]="0123456789abcdef";
@@ -116,8 +136,18 @@ public:
             }
         }catch(...){}
         rows_.reset();
+        if(live_)try{
+            live_->material=std::move(material_);
+            live_->background=std::move(background_);
+            live_->foreground=std::move(foreground_);
+            DaytonaScenes().Publish(live_epoch_,std::move(live_));
+        }catch(...){live_.reset();}
     }
 private:
+    bool Active()const noexcept{return bool(rows_)||bool(live_);}
+    void Invalidate()noexcept{rows_.reset();live_.reset();}
+    std::uint64_t live_epoch_=0;
+    std::unique_ptr<LiveScene> live_;
     inline static thread_local unsigned attempts_=0;
     unsigned count_=0;
     std::string path_;
