@@ -3,7 +3,15 @@
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static unsigned calls[16]{},count=0,submitted=0;
-static bool tracked=true,fail_right=false;
+static bool tracked=true,fail_right=false,anchor_tracked=true;
+static unsigned anchor_locates=0;
+static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
+    ++anchor_locates;
+    if(t!=123)return XR_ERROR_VALIDATION_FAILURE;
+    l->locationFlags=anchor_tracked?15:3;
+    l->pose={{0,0,0,1},{0,1.5f,0}};
+    return XR_SUCCESS;
+}
 static ID3D11Texture2D* menu_texture=nullptr;
 static XrSwapchain menu_chain=reinterpret_cast<XrSwapchain>(std::uintptr_t(5));
 static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
@@ -96,7 +104,7 @@ int main(){
         p.vertices[0]={-100,-100,1,0,0};p.vertices[1]={100,-100,1,0,0};p.vertices[2]={0,100,1,0,0};
         s->polygons.push_back(p);return box.Publish(epoch,std::move(s));
     };
-    const DaytonaXrCalls xr{Wait,Begin,Locate,Acquire,WaitImage,Release,End};
+    const DaytonaXrCalls xr{Wait,Begin,Locate,Acquire,WaitImage,Release,End,LocateSpace};
     CHECK(fresh(1));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
@@ -148,5 +156,20 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
-    menu.Close();return 0;
+    menu.Close();
+    // Future change must not move the anchor at the earlier predicted time.
+    DaytonaRecenterSchedule schedule;schedule.Commit(1);CHECK(schedule.Schedule(124));
+    XrPosef active_anchor=anchor;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,active_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&active_anchor,&schedule)==DaytonaXrResult::Empty);
+    CHECK(anchor_locates==0&&!schedule.Due(123)&&schedule.Due(124));
+    CHECK(schedule.Schedule(123));anchor_tracked=false;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,active_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&active_anchor,&schedule)==DaytonaXrResult::Empty);
+    CHECK(anchor_locates==1&&schedule.Due(123));
+    anchor_tracked=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,active_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&active_anchor,&schedule)==DaytonaXrResult::Empty);
+    CHECK(anchor_locates==2&&!schedule.Due(123)&&schedule.Due(124));
+    return 0;
 }

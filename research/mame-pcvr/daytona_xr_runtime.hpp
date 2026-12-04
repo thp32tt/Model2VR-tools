@@ -30,7 +30,8 @@ class DaytonaXrRuntime {
     XrSession session_=XR_NULL_HANDLE;
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
-    bool running_=false,exit_=false,error_=false,recenter_=true;
+    bool running_=false,exit_=false,error_=false;
+    DaytonaRecenterSchedule recenter_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
     DaytonaViewProfile profile_{};
@@ -116,7 +117,8 @@ class DaytonaXrRuntime {
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){exit_=true;return true;}
             if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
-                if(e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)recenter_=true;
+                if(e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
+                   !recenter_.Schedule(e.changeTime))return Fail();
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
@@ -127,7 +129,7 @@ class DaytonaXrRuntime {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(XR_FAILED(xrBeginSession(session_,&bi)))return Fail();
-                running_=true;recenter_=true;break;
+                running_=true;recenter_.Request();break;
             }
             case DaytonaSessionAction::End:
                 if(XR_FAILED(xrEndSession(session_)))return Fail();
@@ -201,7 +203,7 @@ public:
         }catch(...){return Fail();}
     }
     bool Focused()const{return Owner()&&!error_&&!exit_&&running_&&state_==XR_SESSION_STATE_FOCUSED;}
-    bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_=true;return true;}
+    bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
         if(!running_){exit_=true;return true;}
@@ -214,7 +216,7 @@ public:
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(!running_)return DaytonaRuntimeTick::Idle;
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
-            *live_,context_.Get(),epoch_,profile_,flat_tiles,recenter_?view_:XR_NULL_HANDLE,&anchor_,&recenter_,
+            *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
             &menu_,show_menu&&Focused());
         if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
         if(result==DaytonaXrResult::Submitted)return DaytonaRuntimeTick::Frame;

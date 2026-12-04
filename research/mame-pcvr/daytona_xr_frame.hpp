@@ -4,6 +4,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "daytona_xr_menu.hpp"
+#include "daytona_recenter_schedule.hpp"
 namespace model2vr_mame {
 struct DaytonaXrCalls {
     PFN_xrWaitFrame wait_frame=xrWaitFrame;
@@ -72,7 +73,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
     const DaytonaViewProfile& profile,bool flat_tiles=false,
-    XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,bool* recenter_pending=nullptr,
+    XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
     DaytonaXrMenu* menu=nullptr,bool show_menu=false){
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
@@ -113,8 +114,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
     if(n!=2||(vs.viewStateFlags&required)!=required)return end(false,DaytonaXrResult::Empty);
     XrPosef anchor=camera_anchor;
-    if(recenter_view){
-        if(!recentered_anchor||!recenter_pending||!xr.locate_space)return end(false,DaytonaXrResult::SessionError);
+    const bool recenter_due=recenter_pending&&recenter_pending->Due(state.predictedDisplayTime);
+    if(recenter_due){
+        if(!recenter_view||!recentered_anchor||!xr.locate_space)return end(false,DaytonaXrResult::SessionError);
         XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
         constexpr XrSpaceLocationFlags required_space=XR_SPACE_LOCATION_POSITION_VALID_BIT|
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
@@ -125,7 +127,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
-    if(recenter_view){*recentered_anchor=anchor;*recenter_pending=false;}
+    if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     if(show_menu&&menu){
         const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer);
         if(result==DaytonaMenuFrameResult::SessionError)return end(false,DaytonaXrResult::SessionError);

@@ -19,6 +19,8 @@ jobs:
           /tmp/daytona-calibration
           g++ -std=c++17 -Wall -Wextra -Werror daytona_vr_menu_test.cpp -o /tmp/daytona-menu
           /tmp/daytona-menu
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_recenter_schedule_test.cpp -o /tmp/daytona-recenter
+          /tmp/daytona-recenter
           g++ -std=c++17 -Wall -Wextra -Werror daytona_vr_settings_test.cpp -o /tmp/daytona-settings
           /tmp/daytona-settings
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_preclip_test.cpp -o /tmp/daytona-preclip
