@@ -14,13 +14,6 @@ DaytonaSceneMailbox box;
 std::thread worker;
 std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
 std::atomic<bool> stop_requested{false};
-DaytonaViewProfile ConvertProfile(const DaytonaBridgeProfile& p){
-    DaytonaViewProfile out;
-    out.window=p.window;std::copy_n(p.viewport,4,out.viewport.begin());
-    std::copy_n(p.center,2,out.center.begin());std::copy_n(p.focus,2,out.focus.begin());
-    std::copy_n(p.axes,3,out.axes.begin());out.units_per_m=p.units_per_m;
-    out.near_m=p.near_m;out.far_m=p.far_m;return out;
-}
 void Run(DaytonaViewProfile profile) noexcept {
     try{
         DaytonaXrRuntime runtime(box);
@@ -71,7 +64,7 @@ void Run(DaytonaViewProfile profile) noexcept {
 }
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const DaytonaBridgeProfile* p){
     if(!p||p->size!=sizeof(*p)||p->version!=DAYTONA_BRIDGE_VERSION)return 0;
-    const auto profile=ConvertProfile(*p);
+    const auto profile=ConvertDaytonaBridgeProfile(*p);
     if(!ValidateView(profile))return 0;
     std::lock_guard<std::mutex> guard(lifecycle);
     if(worker.joinable())return 0;

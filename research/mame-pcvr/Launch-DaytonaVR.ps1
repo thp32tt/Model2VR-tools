@@ -30,6 +30,9 @@ if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, n
 if ($Mode -eq 'VR') {
     if (!$CameraProfile) { throw 'VR requires an explicitly calibrated Daytona camera profile.' }
     $CameraProfile=Get-LocalPath $CameraProfile $false
+    $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
+    & $cameraCheck $CameraProfile
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid camera profile. No game or VR session started.' }
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVRRenderer.dll') $false
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'openxr_loader.dll') $false
     if ($VrSettings) {

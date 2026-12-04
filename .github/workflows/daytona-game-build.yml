@@ -25,13 +25,13 @@ jobs:
         run: |
           cmake -S research/mame-pcvr -B build-daytona -A x64 -DDAYTONA_OPENXR=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-daytona --config Release --target DaytonaVRRenderer daytona_bridge_test DaytonaWheelCalibrate --parallel
+          cmake --build build-daytona --config Release --target DaytonaVRRenderer daytona_bridge_test DaytonaWheelCalibrate DaytonaCameraCheck --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Preflight actual renderer and shared loader before lengthy MAME build
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          foreach ($file in @("DaytonaVRRenderer.dll","openxr_loader.dll","daytona_bridge_test.exe","DaytonaWheelCalibrate.exe")) {
+          foreach ($file in @("DaytonaVRRenderer.dll","openxr_loader.dll","daytona_bridge_test.exe","DaytonaWheelCalibrate.exe","DaytonaCameraCheck.exe")) {
             if (!(Test-Path -LiteralPath (Join-Path build-daytona/Release $file) -PathType Leaf)) {
               throw "Missing required x64 renderer component: $file"
             }
@@ -100,6 +100,9 @@ jobs:
         run: |
           Copy-Item build-daytona/Release/DaytonaVRRenderer.dll stage-daytona/
           Copy-Item build-daytona/Release/DaytonaWheelCalibrate.exe stage-daytona/
+          Copy-Item build-daytona/Release/DaytonaCameraCheck.exe stage-daytona/
+          python research/mame-pcvr/test_daytona_camera_check.py stage-daytona/DaytonaCameraCheck.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python research/mame-pcvr/test_daytona_wheel_calibrate.py stage-daytona/DaytonaWheelCalibrate.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item build-daytona/Release/openxr_loader.dll stage-daytona/
@@ -142,6 +145,8 @@ jobs:
           Run DaytonaWheelCalibrate.exe without arguments for explicit axis/row/button syntax.
           See integration-source/WHEEL-CALIBRATION.md for the measured profile workflow; pass -WheelProfile to the launcher.
           VR: add -Mode VR -CameraProfile <verified-profile-file>; optional -Preclip.
+          DaytonaCameraCheck.exe checks the explicit profile structure and numerical bounds only; it does not calibrate the camera.
+          Capture retains game-verbose.log, including device candidates and separate projection/menu-only counts.
           Optional -VrSettings C:\daytona\vr-settings.txt saves only the F11 flat HUD toggle in an explicit local file.
           F11 open/close; Ctrl+F11 recenter; Shift+F11 toggle flat HUD while menu is open. No torque settings.
           No calibrated camera profile included. XR fallback and physical wheel/HMD are unverified.

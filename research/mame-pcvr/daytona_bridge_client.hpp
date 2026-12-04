@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_bridge_convert.hpp"
+#include "daytona_view_profile.hpp"
 #include "daytona_bridge_producer.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -35,16 +36,7 @@ class DaytonaBridgeClient {
         wchar_t path[32768]{};
         const DWORD n=GetEnvironmentVariableW(L"DAYTONAVR_PROFILE",path,32768);
         if(!n||n>=32768)return false;
-        std::ifstream f{std::filesystem::path(path)};
-        f.imbue(std::locale::classic());
-        p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
-        if(!(f>>p.window))return false;
-        for(auto& v:p.viewport)if(!(f>>v))return false;
-        for(auto& v:p.center)if(!(f>>v))return false;
-        for(auto& v:p.focus)if(!(f>>v))return false;
-        for(auto& v:p.axes)if(!(f>>v))return false;
-        if(!(f>>p.units_per_m>>p.near_m>>p.far_m))return false;
-        f>>std::ws;return f.eof();
+        return ReadDaytonaBridgeProfile(std::filesystem::path(path),p);
     }
 public:
     bool Open(){
