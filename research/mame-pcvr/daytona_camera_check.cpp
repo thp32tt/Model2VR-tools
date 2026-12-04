@@ -1,16 +1,124 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_view_profile.hpp"
+#include <cstdio>
+#include <cstdint>
+#include <iomanip>
 #include <iostream>
-#ifdef _WIN32
-int wmain(int argc,wchar_t** argv){
-#else
-int main(int argc,char** argv){
-#endif
-    if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <explicit camera profile>\n";return 2;}
-    DaytonaBridgeProfile p{};
-    if(!model2vr_mame::ReadDaytonaBridgeProfile(std::filesystem::path(argv[1]),p)){
-        std::cerr<<"Camera profile rejected: unreadable, malformed or outside numeric bounds\n";return 1;
-    }
-    std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";
-    return 0;
+#include <limits>
+#include <stdexcept>
+#include <vector>
+using namespace model2vr_mame;
+namespace {
+void Require(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
+template<class... T> bool ReadFields(const std::string& line,T&... values){
+    std::istringstream in(line);in.imbue(std::locale::classic());
+    if(!(in>>...>>values))return false;
+    in>>std::ws;return in.eof();
 }
+struct Group {
+    DaytonaBridgeProfile p{};
+    unsigned kind=0,polys=0,corners=0;
+    float zmin=0,zmax=0;
+};
+struct Record {std::int64_t id=0;std::vector<Group> groups;};
+std::vector<Record> ReadTrace(const std::filesystem::path& path){
+    Require(std::filesystem::is_regular_file(path),"not a regular camera trace");
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    Require(bool(in)&&in.tellg()>0&&in.tellg()<=16*1024*1024,"missing or oversized camera trace");
+    in.seekg(0);std::string line;
+    auto next=[&](){if(!std::getline(in,line))return false;
+        Require(!in.eof()&&line.size()<=1024&&line.find('\0')==std::string::npos,"partial or invalid camera trace row");
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        return true;};
+    Require(next()&&line=="M2CAMERA1\tdaytona","invalid camera trace header");
+    std::vector<Record> records;
+    while(next()){
+        Record record;std::string tag;std::int64_t sec=0,atto=0;unsigned n=0,total=0;
+        Require(ReadFields(line,tag,record.id,sec,atto,n,total)&&tag=="BEGIN"&&record.id>0&&
+            (records.empty()||record.id>records.back().id)&&records.size()<600&&sec>=0&&atto>=0&&
+            atto<1000000000000000000LL&&n>0&&n<=64&&total>0&&total<=32768,"invalid camera record begin");
+        unsigned sum=0;
+        for(unsigned i=0;i<n;++i){
+            Group g;auto& p=g.p;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
+            Require(next()&&ReadFields(line,tag,p.window,p.viewport[0],p.viewport[1],p.viewport[2],p.viewport[3],
+                p.center[0],p.center[1],g.kind,p.focus[0],p.focus[1],g.polys,g.corners,g.zmin,g.zmax)&&tag=="G"&&
+                p.window>=0&&p.window<=255&&g.kind<=2&&std::isfinite(p.focus[0])&&std::isfinite(p.focus[1])&&
+                std::isfinite(g.zmin)&&std::isfinite(g.zmax)&&g.zmin<=g.zmax&&g.polys>0&&g.polys<=total-sum&&
+                g.corners>=3*g.polys&&g.corners<=4*g.polys,"invalid camera group");
+            sum+=g.polys;record.groups.push_back(g);
+        }
+        std::int64_t end=0;
+        Require(sum==total&&next()&&ReadFields(line,tag,end)&&tag=="END"&&end==record.id,"incomplete camera record");
+        records.push_back(std::move(record));
+    }
+    Require(in.eof()&&!in.bad()&&!records.empty(),"no complete camera records");return records;
+}
+bool Candidate(const Record& r,const Group& g){
+    const auto& p=g.p;
+    if(g.kind!=1||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
+       std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6)return false;
+    // Match the actual BuildLiveStereo selection rule: same viewport and
+    // center cannot contain an unknown/direct group or a different focus.
+    for(const auto& other:r.groups){const auto& q=other.p;
+        if(q.window==p.window&&std::equal(q.viewport,q.viewport+4,p.viewport)&&
+           std::equal(q.center,q.center+2,p.center)&&
+           (other.kind!=1||q.focus[0]!=p.focus[0]||q.focus[1]!=p.focus[1]))return false;
+    }
+    return true;
+}
+void Prefix(std::ostream& out,const DaytonaBridgeProfile& p){
+    out<<p.window;for(auto v:p.viewport)out<<' '<<v;for(auto v:p.center)out<<' '<<v;
+    for(auto v:p.focus)out<<' '<<v;
+}
+void Inspect(const std::vector<Record>& records){
+    std::cout.imbue(std::locale::classic());std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
+    std::cout<<"parse\tgroup\tadmission\tobserved window viewport center focus\tpolygons\tzmin\tzmax\n";
+    for(const auto& r:records)for(std::size_t i=0;i<r.groups.size();++i){const auto& g=r.groups[i];
+        std::cout<<r.id<<'\t'<<i+1<<'\t'<<(Candidate(r,g)?"CANDIDATE":"REJECTED")<<'\t';
+        Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\n';}
+    std::cout<<"Observed metadata only; camera axes and metric calibration UNTESTED\n";
+}
+void WriteNew(const std::filesystem::path& path,const std::string& profile){
+#ifdef _WIN32
+    auto* f=_wfopen(path.c_str(),L"wx");
+#else
+    auto* f=std::fopen(path.c_str(),"wx");
+#endif
+    Require(f!=nullptr,"cannot create new camera profile; existing files are not overwritten");
+    const bool wrote=std::fwrite(profile.data(),1,profile.size(),f)==profile.size();
+    const bool closed=std::fclose(f)==0;
+    if(!wrote||!closed){std::error_code ec;std::filesystem::remove(path,ec);throw std::runtime_error("profile write failed");}
+}
+template<class Char> int Run(int argc,Char** argv){
+    try{
+        if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){
+            Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
+        if(argc==12&&std::filesystem::path(argv[1])=="--build"){
+            const auto records=ReadTrace(std::filesystem::path(argv[2]));
+            std::int64_t id=0;unsigned index=0;
+            auto arg=[&](int i){return std::filesystem::path(argv[i]).string();};
+            Require(ReadFields(arg(3),id)&&ReadFields(arg(4),index)&&id>0&&index,"invalid parse/group selection");
+            const auto it=std::find_if(records.begin(),records.end(),[&](const Record& r){return r.id==id;});
+            Require(it!=records.end()&&index<=it->groups.size()&&Candidate(*it,it->groups[index-1]),"selected group is not a renderer-admissible camera candidate");
+            auto p=it->groups[index-1].p;
+            Require(ReadFields(arg(5),p.axes[0])&&ReadFields(arg(6),p.axes[1])&&ReadFields(arg(7),p.axes[2])&&
+                ReadFields(arg(8),p.units_per_m)&&ReadFields(arg(9),p.near_m)&&ReadFields(arg(10),p.far_m)&&
+                ValidateView(ConvertDaytonaBridgeProfile(p)),"invalid explicit axes or distance calibration");
+            std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(std::numeric_limits<double>::max_digits10);
+            Prefix(out,p);for(auto v:p.axes)out<<' '<<v;
+            out<<' '<<p.units_per_m<<' '<<p.near_m<<' '<<p.far_m<<'\n';
+            WriteNew(std::filesystem::path(argv[11]),out.str());
+            std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
+        }
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
+        DaytonaBridgeProfile p{};
+        Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[1]),p),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
+        std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
+}
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){return Run(argc,argv);}
+#else
+int main(int argc,char** argv){return Run(argc,argv);}
+#endif

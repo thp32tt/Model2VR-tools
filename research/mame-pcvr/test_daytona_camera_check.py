@@ -26,3 +26,39 @@ with tempfile.TemporaryDirectory() as tmp:
     for p in (root / "missing", root):
         assert subprocess.run([str(exe), str(p)], capture_output=True).returncode == 1
     assert subprocess.run([str(exe)], capture_output=True).returncode == 2
+    trace = root / "관측 camera.tsv"
+    output = root / "측정 profile.txt"
+    raw = ("M2CAMERA1\tdaytona\nBEGIN\t1\t1\t2\t2\t3\n"
+           "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t2\t7\t-1\t8\n"
+           "G\t1\t0\t0\t495\t383\t248\t192\t2\t0\t0\t1\t3\t-1\t5\nEND\t1\n")
+    trace.write_bytes(raw.encode())
+    def cli(*args, expected=0):
+        p = subprocess.run([str(exe), *map(str, args)], capture_output=True)
+        assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
+        return p.stdout
+    listing = cli("--inspect", trace)
+    assert b"1\t1\tCANDIDATE" in listing and b"1\t2\tREJECTED" in listing
+    args = ["--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, output]
+    cli(*args)
+    assert output.read_text().split() == "0 0 0 495 383 248 192 240 250 1 2 -3 1 0.01 100".split()
+    cli(output)
+    prior = output.read_bytes()
+    cli(*args, expected=1)
+    assert output.read_bytes() == prior
+    output.unlink()
+    for pos, bad in ((2, -1), (3, 2), (3, -1), (4, 2), (6, 1), (7, 0), (8, 0), (9, .001)):
+        invalid = args.copy()
+        invalid[pos] = bad
+        cli(*invalid, expected=1)
+        assert not output.exists()
+    for bad in (raw[:-1], raw.replace("END\t1", "END\t2"), raw.replace("2\t7\t-1", "2\t9\t-1"),
+                raw.replace("2\t3\nG", "2\t4\nG", 1), raw.replace("BEGIN\t1", "BEGIN\t-1")):
+        trace.write_bytes(bad.encode())
+        cli("--inspect", trace, expected=1)
+    trace.write_bytes(raw.replace("G\t1\t", "G\t0\t").encode())
+    assert b"1\t1\tREJECTED" in cli("--inspect", trace)
+    cli(*args, expected=1)
+    assert not output.exists()
+    trace.write_bytes(raw.replace("\n", "\r\n").encode())
+    cli(*args)
+    cli(output)
