@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <iostream>
 #include <thread>
 
 namespace model2vr_mame {
@@ -20,7 +21,7 @@ inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
     default:return DaytonaSessionAction::None;
     }
 }
-enum class DaytonaRuntimeTick {Idle,Frame,Empty,Exit,Error};
+enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
     std::thread::id owner_=std::this_thread::get_id();
@@ -191,6 +192,11 @@ public:
             live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
             epoch_=mailbox_.Subscribe();
             if(!epoch_)return Fail();
+            XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
+            if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
+                std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
+            std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
+                     <<"; session created, projection not yet verified\n";
             return true;
         }catch(...){return Fail();}
     }
@@ -211,7 +217,9 @@ public:
             *live_,context_.Get(),epoch_,profile_,flat_tiles,recenter_?view_:XR_NULL_HANDLE,&anchor_,&recenter_,
             &menu_,show_menu&&Focused());
         if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
-        return result==DaytonaXrResult::Submitted?DaytonaRuntimeTick::Frame:DaytonaRuntimeTick::Empty;
+        if(result==DaytonaXrResult::Submitted)return DaytonaRuntimeTick::Frame;
+        if(result==DaytonaXrResult::MenuOnly)return DaytonaRuntimeTick::MenuOnly;
+        return DaytonaRuntimeTick::Empty;
     }
     // Caller joins/stops the XR thread before destroying the object. Never
     // destroy session from a different thread or during an active frame.

@@ -27,6 +27,12 @@ void Run(DaytonaViewProfile profile) noexcept {
         if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
         status.store(DAYTONA_BRIDGE_RUNNING);
         bool exiting=false;
+        std::uint64_t projections=0,menu_only=0,empty=0;
+        const auto report=[&](const char* reason){
+            std::cerr<<"DaytonaVR: XR "<<reason<<"; projection_frames="<<projections
+                     <<" menu_only_frames="<<menu_only<<" empty_frames="<<empty
+                     <<"; physical display UNTESTED by software counters\n";
+        };
         auto settings=DaytonaVrSettingsStore::FromEnvironment();
         if(settings.Explicit()&&!settings.Enabled())
             std::cerr<<"DaytonaVR: invalid settings file; HUD settings remain session-local\n";
@@ -51,10 +57,15 @@ void Run(DaytonaViewProfile profile) noexcept {
                 std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
             const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible());
             if(tick==DaytonaRuntimeTick::Exit)break;
-            if(tick==DaytonaRuntimeTick::Error){status.store(DAYTONA_BRIDGE_ERROR);return;}
+            if(tick==DaytonaRuntimeTick::Error){report("frame error");status.store(DAYTONA_BRIDGE_ERROR);return;}
+            if(tick==DaytonaRuntimeTick::Frame){
+                if(++projections==1)report("first stereo projection submitted");
+            }else if(tick==DaytonaRuntimeTick::MenuOnly){
+                if(++menu_only==1)report("first menu-only frame");
+            }else if(tick==DaytonaRuntimeTick::Empty)++empty;
             if(tick==DaytonaRuntimeTick::Idle)std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        runtime.Close();status.store(DAYTONA_BRIDGE_STOPPED);
+        runtime.Close();report("stopped");status.store(DAYTONA_BRIDGE_STOPPED);
     }catch(...){status.store(DAYTONA_BRIDGE_ERROR);}
 }
 }

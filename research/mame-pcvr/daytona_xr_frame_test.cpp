@@ -146,7 +146,7 @@ int main(){
     // No valid scene: the settings quad still appears; no game eye is submitted.
     box.Unsubscribe(epoch);count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();return 0;
 }

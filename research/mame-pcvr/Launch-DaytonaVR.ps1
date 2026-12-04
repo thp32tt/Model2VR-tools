@@ -105,8 +105,23 @@ try {
         Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
     }
     Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
-    & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
-    if ($LASTEXITCODE -ne 0) { throw "Daytona exited with code $LASTEXITCODE." }
+    if ($CaptureDirectory) {
+        # PowerShell 5.1 can represent native stderr as ErrorRecord objects.
+        # Do not abort the actual game merely because it prints diagnostics.
+        # Tee failures, unlike native stderr, must still stop the launcher.
+        $previousPreference=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose 2>&1 |
+                ForEach-Object { $_.ToString() } |
+                Tee-Object -FilePath (Join-Path $CaptureDirectory 'game-verbose.log') -ErrorAction Stop
+            $gameExit=$LASTEXITCODE
+        } finally { $ErrorActionPreference=$previousPreference }
+    } else {
+        & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
+        $gameExit=$LASTEXITCODE
+    }
+    if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }
 } finally {
     foreach ($name in $managed) { Set-TestEnv $name $saved[$name] }
     Pop-Location

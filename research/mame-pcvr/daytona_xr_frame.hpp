@@ -22,7 +22,9 @@ struct DaytonaXrTarget {
     // Must be the actual format selected at swapchain creation.
     DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
 };
-enum class DaytonaXrResult {Submitted,Empty,SessionError};
+// Submitted always means the complete two-eye game projection reached xrEndFrame.
+// A settings-only quad must never be counted as a game projection.
+enum class DaytonaXrResult {Submitted,MenuOnly,Empty,SessionError};
 inline bool XrCameraLocal(const XrPosef& anchor,const XrView& view,DaytonaEye& e){
     DaytonaEye a;
     a.position_m={anchor.position.x,anchor.position.y,anchor.position.z};
@@ -94,7 +96,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
         if(menu_ready&&result!=DaytonaXrResult::SessionError){
             layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu_layer);
-            if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::Submitted;
+            if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::MenuOnly;
         }
         info.layers=info.layerCount?layers:nullptr;
         return xr.end_frame(session,&info)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
