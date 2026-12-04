@@ -55,7 +55,7 @@ public:
         for(unsigned i=0;i<4;++i)g.viewport[i]=view[i];
         for(unsigned i=0;i<2;++i)g.center[i]=center[i];
         for(unsigned i=0;i<corners;++i){
-            const float z=object.v[i].pz;
+            const float z=object.v[i].p[0];
             if(!std::isfinite(z)){Invalidate();return;}
             if(i==0)g.zmin=g.zmax=z;
             else{g.zmin=std::min(g.zmin,z);g.zmax=std::max(g.zmax,z);}

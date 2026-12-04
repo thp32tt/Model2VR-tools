@@ -76,8 +76,8 @@ public:
         if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){Invalidate();return;}
         for(unsigned j=0;j<p.num_vertices;++j){
             const auto& v=p.v[j];
-            if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.pz)||
-               !std::isfinite(v.pu)||!std::isfinite(v.pv)){Invalidate();return;}
+            if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])||
+               !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){Invalidate();return;}
         }
         try{
             if(live_&&!live_preclip_){
@@ -87,7 +87,7 @@ public:
                 for(unsigned i=0;i<4;++i){poly.texture[i]=p.texheader[i];poly.viewport[i]=p.viewport[i];}
                 for(unsigned i=0;i<2;++i)poly.center[i]=p.center[i];
                 for(unsigned i=0;i<p.num_vertices;++i){
-                    const auto& v=p.v[i];poly.vertices[i]={v.x,v.y,v.pz,v.pu,v.pv};
+                    const auto& v=p.v[i];poly.vertices[i]={v.x,v.y,v.p[0],v.p[1],v.p[2]};
                 }
                 live_->polygons.push_back(poly);
             }
@@ -106,7 +106,7 @@ public:
             for(unsigned j=0;j<p.num_vertices;++j){
                 const auto& v=p.v[j];
                 *rows_<<"V\t"<<count_<<'\t'<<j<<'\t'<<v.x<<'\t'<<v.y
-                      <<'\t'<<v.pz<<'\t'<<v.pu<<'\t'<<v.pv<<'\n';
+                      <<'\t'<<v.p[0]<<'\t'<<v.p[1]<<'\t'<<v.p[2]<<'\n';
             }
             if(!*rows_)Invalidate();else ++count_;
         }catch(...){Invalidate();}

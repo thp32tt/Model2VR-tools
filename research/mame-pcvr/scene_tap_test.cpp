@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "model2vr_scene_tap.hpp"
 #include <limits>
-struct Vertex {float x,y,pz,pu,pv;};
+struct Vertex {float x,y; std::array<float,4> p;};
 struct Poly {
     unsigned num_vertices=3,luma=128;
     int texlod=1;
     unsigned texheader[4]={0,1,2,3};
     int viewport[4]={0,0,496,384},center[2]={248,192};
     model2vr_mame::GeometrySource model2vr_source{};
-    Vertex v[8]={{-20,10,10,0,0},{20,10,10,8,0},{0,-10,10,4,8}};
+    Vertex v[8]={{-20,10,{10,0,0,999}},{20,10,{10,8,0,999}},{0,-10,{10,4,8,999}}};
 };
 struct Bitmap {
     bool foreground=false;
@@ -58,17 +58,18 @@ int main(){
     auto first=mailbox.Acquire(epoch,std::chrono::seconds(5));
     if(!first||first->frame!=42||first->polygons.size()!=3||
         first->material.size()!=MaterialBytes||first->polygons[0].source.focus_x!=200||
-        first->polygons[0].vertices[0].x!=-20||first->background[0]!=0x11||
+        first->polygons[0].vertices[0].x!=-20||first->polygons[0].vertices[1].z!=10||
+        first->polygons[0].vertices[1].u!=8||first->polygons[0].vertices[2].v!=8||first->background[0]!=0x11||
         first->foreground[3]!=255)return 6;
     model2vr_mame::SceneFrame invalid(43,0,0,0,0,495,383);
     invalid.PolygonBeforeProjection(p,2,1);
-    p.v[0].pz=std::numeric_limits<float>::infinity();
+    p.v[0].p[0]=std::numeric_limits<float>::infinity();
     invalid.PolygonBeforeProjection(p,3,1);
     invalid.Finish();
     if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=first)return 7;
     { SceneFrame unused1(100,0,0,0,0,1,1); SceneFrame unused2(101,0,0,0,0,1,1); }
     // Beyond the offline four-frame cap; actual SceneFrame path remains live.
-    p.v[0].pz=10;
+    p.v[0].p[0]=10;
     for(unsigned n=44;n<50;++n){
         SceneFrame f(n,0,0,0,0,1,1,true,true);
         f.Plane(Bitmap{},false);

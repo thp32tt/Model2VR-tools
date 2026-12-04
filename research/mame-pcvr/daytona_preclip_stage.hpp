@@ -38,9 +38,9 @@ public:
             for(unsigned i=0;i<2;++i)p.center[i]=center[i];
             for(unsigned i=0;i<corners;++i){
                 const auto& v=object.v[i];
-                if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.pz)||
-                   !std::isfinite(v.pu)||!std::isfinite(v.pv)){Invalidate();return;}
-                p.vertices[i]={v.x,v.y,v.pz,v.pu,v.pv};
+                if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])||
+                   !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){Invalidate();return;}
+                p.vertices[i]={v.x,v.y,v.p[0],v.p[1],v.p[2]};
             }
             polygons_.push_back(p);
         }catch(...){Invalidate();}

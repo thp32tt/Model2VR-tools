@@ -53,6 +53,8 @@ jobs:
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
           grep -F 'ioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaCabinet(1,input.gas,source' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'm_joystick.rangemax[a]!=m_joystick.rangemin[a]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'js.rglSlider[0],js.rglSlider[1]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'selected.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'm_daytona_wheel_generation != selected.generation' /tmp/daytona-mame/src/mame/sega/model2.cpp

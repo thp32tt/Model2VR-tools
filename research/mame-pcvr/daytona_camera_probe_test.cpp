@@ -6,8 +6,8 @@ using namespace model2vr_mame;
 int main(){
     auto* f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe probe(f);
-    struct Vertex{float pz;};
-    struct Object{Vertex v[4];} obj{{{2},{5},{-1},{8}}};
+    struct Vertex{float x,y; std::array<float,4> p;};
+    struct Object{Vertex v[4];} obj{{{0,0,{2,100,200,999}},{0,0,{5,100,200,999}},{0,0,{-1,100,200,999}},{0,0,{8,100,200,999}}}};
     const std::array<int,4> view{0,0,495,383};
     const std::array<int,2> center{248,192};
     GeometrySource src;src.kind=GeometryKind::Object;src.focus_x=240;src.focus_y=250;

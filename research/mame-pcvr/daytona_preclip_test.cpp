@@ -3,9 +3,9 @@
 #include <limits>
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
-struct V {float x,y,pz,pu,pv;};
+struct V {float x,y; std::array<float,4> p;};
 struct Object {
-    V v[4]={{-200,1,1,0,0},{200,1,1,8,0},{0,-100,1,4,8}};
+    V v[4]={{-200,1,{1,0,0,999}},{200,1,{1,8,0,999}},{0,-100,{1,4,8,999}}};
     unsigned luma=128,texheader[4]{1,2,3,4};int texlod=7;
 };
 struct Bitmap {
@@ -28,9 +28,9 @@ int main(){
     output.clear();stage.Begin(1);capture(2,1,10);stage.Seal(false);
     CHECK(!stage.Transfer(1,output)&&output.empty());
     stage.Begin(1);capture(2,1,10);stage.Seal(true);CHECK(!stage.Transfer(2,output)&&output.empty());
-    stage.Begin(1);capture(2,1,10);o.v[0].pz=std::numeric_limits<float>::infinity();
+    stage.Begin(1);capture(2,1,10);o.v[0].p[0]=std::numeric_limits<float>::infinity();
     capture(2,1,20);stage.Seal(true);CHECK(!stage.Transfer(1,output));
-    o.v[0].pz=1;
+    o.v[0].p[0]=1;
     auto& box=DaytonaScenes();auto epoch=box.Subscribe();CHECK(epoch);
     stage.Begin(epoch);capture(2,1,-10000);stage.Seal(true);
     SceneFrame frame(30,0,0,0,0,1,1,true,true);
