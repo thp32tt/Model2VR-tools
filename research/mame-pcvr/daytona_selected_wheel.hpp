@@ -28,6 +28,7 @@ struct SelectedWheelProfile {
         if(!std::getline(in,p.id))return p;
         if(!p.id.empty()&&p.id.back()=='\r')p.id.pop_back();
         if(p.id.empty()||p.id.size()>1024)return p;
+        for(unsigned char c:p.id)if(c<32||c==127)return p;
         for(int& a:p.axes)if(!(in>>a)||a<0||a>7)return p;
         if(p.axes[0]==p.axes[1]||p.axes[0]==p.axes[2]||p.axes[1]==p.axes[2])return p;
         int invert=-1;

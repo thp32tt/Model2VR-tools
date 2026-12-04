@@ -23,6 +23,8 @@ jobs:
           /tmp/daytona-preclip
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_selected_wheel_test.cpp -o /tmp/daytona-selected-wheel
           /tmp/daytona-selected-wheel
+          g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_wheel_calibrate.cpp -o /tmp/daytona-wheel-calibrate
+          python3 test_daytona_wheel_calibrate.py /tmp/daytona-wheel-calibrate
           g++ -std=c++17 -Wall -Wextra -Werror daytona_camera_probe_test.cpp -o /tmp/daytona-camera
           /tmp/daytona-camera
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
@@ -110,6 +112,8 @@ jobs:
           & .\build\Release\daytona_preclip_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_selected_wheel_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python research/mame-pcvr/test_daytona_wheel_calibrate.py .\build\Release\DaytonaWheelCalibrate.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_camera_probe_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

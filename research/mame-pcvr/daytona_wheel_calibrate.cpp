@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_selected_wheel.hpp"
+#include <charconv>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
+using namespace model2vr_mame;
+namespace {
+void Require(bool ok,const char* why){if(!ok)throw std::runtime_error(why);}
+template<class T> T Number(std::string_view s){
+    T value{};const auto parsed=std::from_chars(s.data(),s.data()+s.size(),value);
+    Require(!s.empty()&&parsed.ec==std::errc{}&&parsed.ptr==s.data()+s.size(),"invalid integer");
+    return value;
+}
+std::vector<std::string_view> Fields(const std::string& line){
+    std::vector<std::string_view> fields;std::string_view rest(line);
+    while(true){const auto n=rest.find('\t');fields.push_back(rest.substr(0,n));
+        if(n==std::string_view::npos)break;
+        rest.remove_prefix(n+1);}
+    return fields;
+}
+struct Row {
+    std::uint64_t ms=0;unsigned segment=0,available=0,count=0;
+    bool live=false;std::uint32_t buttons=0;std::array<int,8> axes{};
+};
+struct Trace {std::string id;std::vector<Row> rows;};
+Trace ReadTrace(const char* path){
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    Require(bool(in)&&in.tellg()>0&&in.tellg()<=2*1024*1024,"missing or oversized wheel trace");
+    in.seekg(0);std::string line;Trace t;
+    auto next=[&](){if(!std::getline(in,line))return false;
+        Require(!in.eof()&&line.size()<=4096,"partial or oversized trace row");
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        return true;};
+    Require(next(),"missing wheel trace header");
+    const auto header=Fields(line);
+    Require(header.size()==2&&header[0]=="M2WHEELPROBE1"&&DaytonaWheelProbe::ValidId(header[1]),"invalid trace header or device ID");
+    t.id=header[1];unsigned segment=0;
+    while(next()){
+        const auto f=Fields(line);Row row;
+        Require(t.rows.size()<8192&&f.size()==14&&Number<unsigned>(f[0])==t.rows.size()+1,"invalid trace sequence or width");
+        row.ms=Number<std::uint64_t>(f[1]);
+        Require(t.rows.empty()||row.ms>=t.rows.back().ms,"trace clock reversed");
+        Require(f[2]=="S"||f[2]=="L","unknown trace event");row.live=f[2]=="S";
+        row.available=Number<unsigned>(f[3]);row.count=Number<unsigned>(f[4]);row.buttons=Number<std::uint32_t>(f[5]);
+        Require(row.available<=255&&row.count<=32,"invalid capability mask/count");
+        const auto mask=row.count==32?~std::uint32_t(0):(std::uint32_t(1)<<row.count)-1;
+        Require(!(row.buttons&~mask),"buttons outside capability count");
+        for(unsigned a=0;a<8;++a){row.axes[a]=Number<int>(f[6+a]);
+            Require(row.axes[a]>=-65536&&row.axes[a]<=65536,"axis outside native range");}
+        if(!row.live){Require(!row.available&&!row.count&&!row.buttons&&row.axes==std::array<int,8>{},"invalid loss record");++segment;}
+        row.segment=segment;t.rows.push_back(row);
+    }
+    Require(in.eof()&&!in.bad()&&!t.rows.empty(),"missing or unreadable trace samples");return t;
+}
+void Inspect(const Trace& t){
+    std::cout<<"Device: "<<t.id<<"\nseq\tms\tstate\taxis-mask\taxes[0..7]\tpressed button indices\n";
+    for(std::size_t i=0;i<t.rows.size();++i){const auto& r=t.rows[i];
+        std::cout<<i+1<<'\t'<<r.ms<<'\t'<<(r.live?'S':'L')<<'\t'<<r.available<<'\t';
+        for(auto a:r.axes)std::cout<<a<<' ';
+        std::cout<<'\t';for(unsigned b=0;b<r.count;++b)if(r.buttons&(std::uint32_t(1)<<b))std::cout<<b<<' ';
+        std::cout<<'\n';}
+}
+std::string Build(const Trace& t,char** args){
+    std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
+    Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
+    const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
+    std::array<const Row*,5> sample{};std::set<unsigned> seqs;
+    for(unsigned i=0;i<5;++i){const auto seq=Number<unsigned>(args[3+i]);
+        Require(seq>0&&seq<=t.rows.size()&&seqs.insert(seq).second,"sample rows must be distinct valid sequence numbers");
+        const auto& r=t.rows[seq-1];Require(r.live&&(r.available&mask)==mask,"sample lacks all selected axes");
+        Require(!i||r.segment==sample[0]->segment,"samples cross device loss");sample[i]=&r;}
+    const auto left=sample[0]->axes[axis[0]],center=sample[1]->axes[axis[0]],right=sample[2]->axes[axis[0]];
+    std::array<int,7> buttons{};std::set<int> used;
+    for(unsigned i=0;i<7;++i){const int b=Number<int>(args[8+i]);buttons[i]=b;
+        Require(b>=-1&&b<32,"button out of range");if(b<0)continue;
+        Require(used.insert(b).second,"duplicate button binding");bool pressed=false,released=false;
+        for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&unsigned(b)<r.count){
+            if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
+        Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
+    std::ostringstream out;out.imbue(std::locale::classic());out<<t.id<<'\n'<<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<'\n'
+        <<std::min(left,right)<<' '<<center<<' '<<std::max(left,right)<<' '<<(left>right?1:0)<<' '
+        <<sample[1]->axes[axis[1]]<<' '<<sample[3]->axes[axis[1]]<<' '
+        <<sample[1]->axes[axis[2]]<<' '<<sample[4]->axes[axis[2]]<<'\n';
+    for(auto b:buttons)out<<b<<' ';
+    out<<'\n';const auto profile=out.str();
+    std::istringstream check(profile);check.imbue(std::locale::classic());
+    const auto parsed=SelectedWheelProfile::Parse(check);
+    Require(parsed.mode==SelectedWheelMode::Explicit,"measured samples do not form a valid production profile");return profile;
+}
+void WriteNew(const char* path,const std::string& profile){
+    auto* file=std::fopen(path,"wx");Require(file!=nullptr,"cannot create a new profile (existing file not overwritten)");
+    const bool wrote=std::fwrite(profile.data(),1,profile.size(),file)==profile.size();
+    const bool closed=std::fclose(file)==0;
+    if(!wrote||!closed){std::remove(path);throw std::runtime_error("profile write failed");}
+}
+}
+int main(int argc,char** argv){
+    try{
+        if(argc==3&&std::string_view(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
+        if(argc==3&&std::string_view(argv[1])=="--validate"){
+            std::ifstream in(argv[2]);in.imbue(std::locale::classic());
+            Require(SelectedWheelProfile::Parse(in).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
+        Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
+        WriteNew(argv[2],Build(ReadTrace(argv[1]),argv+3));
+        std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}

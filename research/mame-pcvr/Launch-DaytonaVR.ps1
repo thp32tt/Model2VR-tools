@@ -34,7 +34,12 @@ if ($Mode -eq 'VR') {
 } elseif ($CameraProfile -or $Preclip) {
     throw 'Camera profile and preclip are VR options. Capture mode observes the original desktop game.'
 }
-if ($WheelProfile) { $WheelProfile=Get-LocalPath $WheelProfile $false }
+if ($WheelProfile) {
+    $WheelProfile=Get-LocalPath $WheelProfile $false
+    $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false
+    & $calibrator --validate $WheelProfile
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid selected wheel profile. No game or VR session started.' }
+}
 if ($NativeInputProfile) { $NativeInputProfile=Get-LocalPath $NativeInputProfile $false }
 if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
 if (($WheelProbeId -or $DriveStartSeconds) -and !$CaptureDirectory) {
