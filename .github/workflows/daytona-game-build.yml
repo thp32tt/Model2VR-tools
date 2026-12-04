@@ -90,6 +90,11 @@ jobs:
           Copy-Item build-daytona/Release/DaytonaVRRenderer.dll stage-daytona/
           Copy-Item build-daytona/Release/openxr_loader.dll stage-daytona/
           Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
+          Copy-Item research/mame-pcvr/Launch-DaytonaVR.ps1 stage-daytona/
+          $tokens=$null; $parseErrors=$null
+          $null=[System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path stage-daytona/Launch-DaytonaVR.ps1).Path,[ref]$tokens,[ref]$parseErrors)
+          if ($parseErrors.Count -ne 0) { throw ($parseErrors | Out-String) }
           git rev-parse HEAD | Set-Content stage-daytona/integration-revision.txt
           Copy-Item mame-src/src/mame/daytonavr.flt stage-daytona/
           # Preserve the actual patched audio source and deterministic recipe.
@@ -99,8 +104,22 @@ jobs:
             & .\DaytonaVR.exe -showconfig | Set-Content effective-defaults.txt
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           } finally { Pop-Location }
-          'Developer test build only. Supply your own Daytona ROMs. No calibrated camera profile included. Full corresponding MAME source and notices required for further distribution.' | Set-Content stage-daytona/READ-ME.txt
-          Get-ChildItem stage-daytona -File | Get-FileHash -Algorithm SHA256 | Format-Table -AutoSize | Out-String | Set-Content stage-daytona/SHA256.txt
+          @'
+          Developer test build only; no ROMs, proprietary assets or motor torque included.
+          Supply your own original Daytona ROMs in a local directory.
+          Desktop: .\Launch-DaytonaVR.ps1 -RomPath C:\roms
+          Verify ROMs only: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -VerifyOnly
+          Capture: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -Mode Capture -CaptureDirectory C:\daytona-capture-01
+          For a later race capture add -DriveStartSeconds 30 (emulated seconds; adjust to the session).
+          Use -WheelProbeId with the exact verbose DirectInput candidate ID for wheel calibration.
+          VR: add -Mode VR -CameraProfile <verified-profile-file>; optional -Preclip.
+          No calibrated camera profile included. XR fallback and physical wheel/HMD are unverified.
+          Full corresponding MAME source and notices required for further distribution.
+          '@ | Set-Content stage-daytona/READ-ME.txt
+          Get-ChildItem stage-daytona -File | Sort-Object Name | ForEach-Object {
+            $hash=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash *$($_.Name)"
+          } | Set-Content stage-daytona/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: DaytonaVR-Windows-x64-developer-test
