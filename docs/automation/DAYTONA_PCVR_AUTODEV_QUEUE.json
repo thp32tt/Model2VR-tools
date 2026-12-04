@@ -56,16 +56,18 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Check exact-SHA game build and native CI once available; connect actual calibrated steering/pedals and enumerate DirectInput device, capture drive-board outputs; implement in-headset F11 settings and real camera profile from original scene evidence.",
+    "next_source_action": "Verify latest material SHA native/game CI once; capture real Daytona drive bus with legitimate ROM and correlate original command/board timestamps, identify actual motor outputs and steering ADC channel before any force; explicit DirectInput selection/calibration and real camera profile, F11 in-headset settings.",
     "iteration": 1,
     "base_head": "061e73c4eb264b5c78520ddf0d7955d2dcb7add6",
     "implementation": [
       "Pinned MAME actual daytona_gearbox_r caller: optional native paddle ports, original H-pattern priority and arcade gearbox encoding; reset/save state",
-      "XR owner thread foreground Ctrl+F11 edge to tracked recenter; not final F11 menu"
+      "XR owner thread foreground Ctrl+F11 edge to tracked recenter; not final F11 menu",
+      "Actual Z80 drive I/O map wrappers: preserve original handlers; opt-in address/data/time recording for both 315-5296 chips and MSM6253 ADC selection, no force."
     ],
     "reference_status": "Read existing authorized private APK and Windows reference handoffs; no binary reanalysis. Exact torque/camera semantics still unknown.",
     "hardware": "HMD/FFB UNTESTED",
-    "ci": "PENDING exact material commit CI; portable control fixture passed locally"
+    "ci": "Both portable control and drive bus fixtures passed locally. First material SHA public CI success; native/game CI in progress at observation. Latest material SHA requires exact CI.",
+    "prior_material_sha": "f06e8edbb09b6f3b3eb39e71d464c7b172199b6a"
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",

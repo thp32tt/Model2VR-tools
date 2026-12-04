@@ -29,12 +29,17 @@ def patch_video(original):
         '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number());\n#endif').encode()
 def patch_header(original):
     s=instrument_header(original).decode()
-    return replace_once(s,"\tu8 m_gearsel = 0;",
-        "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;").encode()
+    s=replace_once(s,"\tu8 m_gearsel = 0;",
+        "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;")
+    return replace_once(s,"\tvoid driveio_port_w(u8 data);",
+        "\tvoid driveio_port_w(u8 data);\n"
+        "\tvoid daytona_driveio1_w(offs_t offset, u8 data);\n"
+        "\tvoid daytona_driveio2_w(offs_t offset, u8 data);\n"
+        "\tvoid daytona_driveadc_w(offs_t offset, u8 data);").encode()
 def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
-        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include <string_view>')
+        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include <string_view>')
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
         "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
@@ -52,6 +57,28 @@ def patch_driver(original):
         "\n\tPORT_MODIFY(\"GEARS\")\n"
         "\tPORT_BIT(0x20, IP_ACTIVE_HIGH, IPT_BUTTON10) PORT_NAME(\"Shift Down (Paddle)\")\n"
         "\tPORT_BIT(0x40, IP_ACTIVE_HIGH, IPT_BUTTON11) PORT_NAME(\"Shift Up (Paddle)\")")
+    # The original driveio1/2 register writes and ADC selection are preserved.
+    # Board port D is a communication callback, not proof of torque.
+    wrappers=""
+    for name,base,device,tag,handler in (
+        ("daytona_driveio1_w",0x20,"sega_315_5296_device","driveio1","write"),
+        ("daytona_driveio2_w",0x40,"sega_315_5296_device","driveio2","write"),
+        ("daytona_driveadc_w",0x80,"msm6253_device","driveadc","address_w")):
+        wrappers+=(
+            f"void model2_state::{name}(offs_t offset, u8 data)\n{{\n"
+            "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+            "\t\tconst auto t = machine().time();\n"
+            f"\t\tmodel2vr_mame::RecordDaytonaBusWrite(0x{base:02x} + offset, data, t.seconds(), t.attoseconds());\n"
+            "\t}\n"
+            f"\tsubdevice<{device}>(\"{tag}\")->{handler}(offset, data);\n"
+            "}\n\n")
+    s=replace_once(s,"void model2_state::drive_io_map(address_map &map)",wrappers+"void model2_state::drive_io_map(address_map &map)")
+    for tag,reader,writer,wrapper in (
+        ("driveio1","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio1_w"),
+        ("driveio2","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio2_w"),
+        ("driveadc","msm6253_device::d0_r","msm6253_device::address_w","daytona_driveadc_w")):
+        s=replace_once(s,f'.rw("{tag}", FUNC({reader}), FUNC({writer}));',
+            f'.r("{tag}", FUNC({reader})).w(FUNC(model2_state::{wrapper}));')
     return s.encode()
 def main():
     ap=argparse.ArgumentParser()
@@ -65,7 +92,7 @@ def main():
     patched={p:fn(original[p]) for p,fn in source.items()}
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
-           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp")
+           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")
