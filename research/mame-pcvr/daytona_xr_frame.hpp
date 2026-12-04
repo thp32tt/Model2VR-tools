@@ -12,6 +12,7 @@ struct DaytonaXrCalls {
     PFN_xrWaitSwapchainImage wait_image=xrWaitSwapchainImage;
     PFN_xrReleaseSwapchainImage release=xrReleaseSwapchainImage;
     PFN_xrEndFrame end_frame=xrEndFrame;
+    PFN_xrLocateSpace locate_space=xrLocateSpace;
 };
 struct DaytonaXrTarget {
     XrSwapchain chain=XR_NULL_HANDLE;
@@ -67,7 +68,8 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
 inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace space,
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
-    const DaytonaViewProfile& profile,bool flat_tiles=false){
+    const DaytonaViewProfile& profile,bool flat_tiles=false,
+    XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,bool* recenter_pending=nullptr){
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
     const auto w=targets[0].width,h=targets[0].height;
@@ -99,8 +101,20 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
         XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
     if(n!=2||(vs.viewStateFlags&required)!=required)return end(false,DaytonaXrResult::Empty);
+    XrPosef anchor=camera_anchor;
+    if(recenter_view){
+        if(!recentered_anchor||!recenter_pending||!xr.locate_space)return end(false,DaytonaXrResult::SessionError);
+        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+        constexpr XrSpaceLocationFlags required_space=XR_SPACE_LOCATION_POSITION_VALID_BIT|
+            XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
+        if(xr.locate_space(recenter_view,space,state.predictedDisplayTime,&location)!=XR_SUCCESS)
+            return end(false,DaytonaXrResult::SessionError);
+        if((location.locationFlags&required_space)!=required_space)return end(false,DaytonaXrResult::Empty);
+        anchor=location.pose;
+    }
     std::array<DaytonaEye,2> eyes{};
-    for(unsigned e=0;e<2;++e)if(!XrCameraLocal(camera_anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
+    for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
+    if(recenter_view){*recentered_anchor=anchor;*recenter_pending=false;}
     PreviewEyePair pair;
     if(!live.Render(epoch,profile,eyes,w,h,pair,flat_tiles))return end(false,DaytonaXrResult::Empty);
     std::array<unsigned,2> index{};std::array<bool,2> waited{};

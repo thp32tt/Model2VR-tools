@@ -56,7 +56,7 @@
   ],
   "handoff": {
     "runtime_validation": "UNTESTED",
-    "next_source_action": "Use existing private APK analysis and check lawful Sega Rally Windows reference availability; map actual scene/camera/FFB contracts to latest daytona-pcvr source, then wire real MAME game loop/native OpenXR and independent input/FFB. Existing D3D11 is baseline; compare Vulkan without replacing it prematurely."
+    "next_source_action": "Connect DaytonaXrRuntime to real MAME OSD/game loop; calibrate actual game camera; connect cabinet input mapper to device and driver ports; decode original drive-board commands before physical torque. No proprietary implementation reuse without permission."
   },
   "porting_pipeline": {
     "revision": "20261204-PORT-FIRST",
@@ -68,8 +68,21 @@
       },
       {
         "name": "Sega Rally Port0r Windows PCVR",
-        "status": "INPUT_AVAILABILITY_UNVERIFIED",
-        "rule": "Locate legitimately available user-owned/public release binary and official docs. Analyze architecture, Windows OpenXR/Vulkan, input and drive-board FFB. Do not assume the PC binary has been obtained or analyzed. If unavailable continue from existing APK and public MAME."
+        "status": "PUBLIC_RELEASE_ZIP_SHA256_VERIFIED_ARCHIVE_STRUCTURE_READ",
+        "rule": "Locate legitimately available user-owned/public release binary and official docs. Analyze architecture, Windows OpenXR/Vulkan, input and drive-board FFB. Do not assume the PC binary has been obtained or analyzed. If unavailable continue from existing APK and public MAME.",
+        "reference": {
+          "release": "pc-v0.1.14",
+          "zip_sha256": "8df295f37b5b102912c5b06c8653ee578b66129acaf393af16286b92bfb34f3d",
+          "size": 330856294,
+          "observed_components": [
+            "port0r_xr.exe",
+            "port0r.exe",
+            "libtcvr_mame.so",
+            "SDL2.dll",
+            "libopenxr_loader.dll"
+          ],
+          "binary_analysis": "PE module fingerprinting begun; exact FFB semantics and camera not confirmed"
+        }
       }
     ],
     "stages": [

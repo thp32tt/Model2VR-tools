@@ -13,6 +13,8 @@ jobs:
           /tmp/daytona-scene
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_live_stereo_test.cpp -o /tmp/daytona-live
           /tmp/daytona-live
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_wheel_input_test.cpp -o /tmp/daytona-wheel
+          /tmp/daytona-wheel
           MODEL2VR_MAME_SCENE_TRACE=/tmp/daytona-scene.tsv /tmp/daytona-scene
           python3 test_scene_trace.py /tmp/daytona-scene.tsv
           python3 test_stereo_packet.py /tmp/daytona-scene.tsv /tmp/m2eyes.bin
@@ -34,6 +36,10 @@ jobs:
       - run: |
           cmake -S research/mame-pcvr -B build -A x64 -DDAYTONA_OPENXR=ON
           cmake --build build --config Release
+          & .\build\Release\daytona_wheel_input_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_xr_runtime_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_xr_frame_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_live_stereo_test.exe

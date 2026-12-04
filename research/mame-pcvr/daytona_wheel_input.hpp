@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+namespace model2vr_mame {
+// Original MAME Daytona input port range 0x20..0xe0, center 0x80.
+// Device raw axis calibration is deliberately independent of vendor IDs.
+struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false; };
+struct DaytonaPedalCalibration { double released=0,pressed=0; };
+struct DaytonaWheelSample {double steering=0,gas=0,brake=0;unsigned gear=0;bool connected=false;};
+struct DaytonaCabinetInput {std::uint8_t steering=0x80,gas=0x20,brake=0x20,gear=0;};
+inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalibration& steer,
+    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake,DaytonaCabinetInput& output){
+    output={};
+    if(!raw.connected||raw.gear>4||!std::isfinite(raw.steering)||!std::isfinite(raw.gas)||
+       !std::isfinite(raw.brake)||!std::isfinite(steer.minimum)||!std::isfinite(steer.center)||
+       !std::isfinite(steer.maximum)||steer.minimum>=steer.center||steer.center>=steer.maximum||
+       !std::isfinite(steer.center-steer.minimum)||!std::isfinite(steer.maximum-steer.center))return false;
+    const auto clamp=[](double v,double lo,double hi){return std::min(hi,std::max(lo,v));};
+    const auto v=clamp(raw.steering,steer.minimum,steer.maximum);
+    double x=v<steer.center?(v-steer.center)/(steer.center-steer.minimum):
+        (v-steer.center)/(steer.maximum-steer.center);
+    if(steer.invert)x=-x;
+    auto pedal=[&](double r,const DaytonaPedalCalibration& c,std::uint8_t& dest){
+        if(!std::isfinite(c.released)||!std::isfinite(c.pressed)||c.released==c.pressed||
+            !std::isfinite(c.pressed-c.released))return false;
+        r=clamp(r,std::min(c.released,c.pressed),std::max(c.released,c.pressed));
+        dest=static_cast<std::uint8_t>(std::lround(32+192*(r-c.released)/(c.pressed-c.released)));
+        return true;
+    };
+    DaytonaCabinetInput next;
+    next.steering=static_cast<std::uint8_t>(std::lround(128+96*x));
+    if(!pedal(raw.gas,gas,next.gas)||!pedal(raw.brake,brake,next.brake))return false;
+    next.gear=static_cast<std::uint8_t>(raw.gear);output=next;return true;
+}
+}

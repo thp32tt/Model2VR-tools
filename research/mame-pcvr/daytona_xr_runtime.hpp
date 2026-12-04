@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_xr_frame.hpp"
+#include <dxgi1_2.h>
+#include <algorithm>
+#include <cstring>
+#include <memory>
+#include <thread>
+
+namespace model2vr_mame {
+// Pure transition policy is shared with the headless test. Session methods
+// are invoked by one XR thread, never by the MAME screen-update thread.
+enum class DaytonaSessionAction {None,Begin,End,Exit};
+inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
+    switch(s){
+    case XR_SESSION_STATE_READY: return running?DaytonaSessionAction::None:DaytonaSessionAction::Begin;
+    case XR_SESSION_STATE_STOPPING: return running?DaytonaSessionAction::End:DaytonaSessionAction::None;
+    case XR_SESSION_STATE_EXITING:
+    case XR_SESSION_STATE_LOSS_PENDING: return DaytonaSessionAction::Exit;
+    default:return DaytonaSessionAction::None;
+    }
+}
+enum class DaytonaRuntimeTick {Idle,Frame,Empty,Exit,Error};
+class DaytonaXrRuntime {
+    DaytonaSceneMailbox& mailbox_;
+    std::thread::id owner_=std::this_thread::get_id();
+    XrInstance instance_=XR_NULL_HANDLE;
+    XrSystemId system_=XR_NULL_SYSTEM_ID;
+    XrSession session_=XR_NULL_HANDLE;
+    XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
+    XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
+    bool running_=false,exit_=false,error_=false,recenter_=true;
+    std::uint64_t epoch_=0;
+    XrPosef anchor_{{0,0,0,1},{0,0,0}};
+    DaytonaViewProfile profile_{};
+    std::array<DaytonaXrTarget,2> targets_{};
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext> context_;
+    std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
+    std::unique_ptr<DaytonaLiveRenderer> live_;
+    bool Owner()const{return std::this_thread::get_id()==owner_;}
+    bool Fail(){error_=true;return false;}
+    bool CreateGraphics(){
+        PFN_xrGetD3D11GraphicsRequirementsKHR requirements=nullptr;
+        if(XR_FAILED(xrGetInstanceProcAddr(instance_,"xrGetD3D11GraphicsRequirementsKHR",
+               reinterpret_cast<PFN_xrVoidFunction*>(&requirements)))||!requirements)return false;
+        XrGraphicsRequirementsD3D11KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
+        if(XR_FAILED(requirements(instance_,system_,&req)))return false;
+        ComPtr<IDXGIFactory1> factory;
+        if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return false;
+        ComPtr<IDXGIAdapter1> adapter;
+        for(UINT i=0;;++i){
+            ComPtr<IDXGIAdapter1> candidate;
+            const auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());
+            if(hr==DXGI_ERROR_NOT_FOUND)break;
+            if(FAILED(hr))return false;
+            DXGI_ADAPTER_DESC1 desc{};
+            if(FAILED(candidate->GetDesc1(&desc)))return false;
+            if(desc.AdapterLuid.HighPart==req.adapterLuid.HighPart&&desc.AdapterLuid.LowPart==req.adapterLuid.LowPart){
+                adapter=candidate;break;
+            }
+        }
+        if(!adapter)return false;
+        constexpr D3D_FEATURE_LEVEL all[]={D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0};
+        std::vector<D3D_FEATURE_LEVEL> allowed;
+        for(auto level:all)if(level>=req.minFeatureLevel)allowed.push_back(level);
+        if(allowed.empty())return false;
+        D3D_FEATURE_LEVEL chosen{};
+        if(FAILED(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,allowed.data(),static_cast<UINT>(allowed.size()),
+            D3D11_SDK_VERSION,device_.GetAddressOf(),&chosen,context_.GetAddressOf())))return false;
+        return chosen>=req.minFeatureLevel;
+    }
+    bool CreateTargets(){
+        std::uint32_t count=0;
+        if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr))||count!=2)return false;
+        std::array<XrViewConfigurationView,2> views{};
+        for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
+        if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data()))||count!=2)return false;
+        // Current renderer shares a resolution, choose the smaller recommended
+        // pair within both runtime maxima. No assumption about Quest resolution.
+        const auto w=std::min({views[0].recommendedImageRectWidth,views[1].recommendedImageRectWidth,
+            views[0].maxImageRectWidth,views[1].maxImageRectWidth,16384u});
+        const auto h=std::min({views[0].recommendedImageRectHeight,views[1].recommendedImageRectHeight,
+            views[0].maxImageRectHeight,views[1].maxImageRectHeight,16384u});
+        if(!w||!h)return false;
+        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,0,&count,nullptr))||!count||count>1024)return false;
+        std::vector<int64_t> formats(count);
+        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,count,&count,formats.data()))||count>formats.size())return false;
+        formats.resize(count);
+        if(std::find(formats.begin(),formats.end(),DXGI_FORMAT_R8G8B8A8_UNORM)==formats.end())return false;
+        for(auto& t:targets_){
+            XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+            ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+            ci.format=DXGI_FORMAT_R8G8B8A8_UNORM;ci.sampleCount=1;ci.width=w;ci.height=h;
+            ci.faceCount=1;ci.arraySize=1;ci.mipCount=1;
+            if(XR_FAILED(xrCreateSwapchain(session_,&ci,&t.chain)))return false;
+            t.width=w;t.height=h;t.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+            if(XR_FAILED(xrEnumerateSwapchainImages(t.chain,0,&count,nullptr))||!count||count>64)return false;
+            t.images.resize(count);
+            for(auto& i:t.images)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
+            if(XR_FAILED(xrEnumerateSwapchainImages(t.chain,count,&count,
+                reinterpret_cast<XrSwapchainImageBaseHeader*>(t.images.data())))||!count||count>t.images.size())return false;
+            t.images.resize(count);
+        }
+        return true;
+    }
+    bool Poll(){
+        for(unsigned i=0;i<64;++i){
+            XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+            const auto r=xrPollEvent(instance_,&event);
+            if(r==XR_EVENT_UNAVAILABLE)return true;
+            if(r!=XR_SUCCESS)return Fail();
+            if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){exit_=true;return true;}
+            if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+                const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
+                if(e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)recenter_=true;
+            }
+            if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
+            const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
+            if(e.session!=session_)continue;
+            state_=e.state;
+            switch(SessionAction(state_,running_)){
+            case DaytonaSessionAction::Begin:{
+                XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
+                bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+                if(XR_FAILED(xrBeginSession(session_,&bi)))return Fail();
+                running_=true;recenter_=true;break;
+            }
+            case DaytonaSessionAction::End:
+                if(XR_FAILED(xrEndSession(session_)))return Fail();
+                running_=false;break;
+            case DaytonaSessionAction::Exit:exit_=true;return true;
+            default:break;
+            }
+        }
+        return true;
+    }
+public:
+    explicit DaytonaXrRuntime(DaytonaSceneMailbox& box=DaytonaScenes()):mailbox_(box){}
+    DaytonaXrRuntime(const DaytonaXrRuntime&)=delete;
+    DaytonaXrRuntime& operator=(const DaytonaXrRuntime&)=delete;
+    ~DaytonaXrRuntime(){Close();}
+    bool Open(const DaytonaViewProfile& p){
+        if(!Owner()||instance_||error_||!ValidateView(p))return false;
+        profile_=p;
+        try{
+            std::uint32_t n=0;
+            if(XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr))||!n||n>4096)return Fail();
+            std::vector<XrExtensionProperties> ext(n);
+            for(auto& e:ext)e.type=XR_TYPE_EXTENSION_PROPERTIES;
+            if(XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr,n,&n,ext.data()))||n>ext.size())return Fail();
+            ext.resize(n);
+            if(std::none_of(ext.begin(),ext.end(),[](const auto& e){
+                return std::strcmp(e.extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME)==0;
+            }))return Fail();
+            const char* extensions[]={XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
+            XrInstanceCreateInfo ii{XR_TYPE_INSTANCE_CREATE_INFO};
+            std::strcpy(ii.applicationInfo.applicationName,"DaytonaVR");
+            std::strcpy(ii.applicationInfo.engineName,"MAME Daytona PCVR");
+            ii.applicationInfo.applicationVersion=1;ii.applicationInfo.engineVersion=1;
+            ii.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+            ii.enabledExtensionCount=1;ii.enabledExtensionNames=extensions;
+            if(XR_FAILED(xrCreateInstance(&ii,&instance_)))return Fail();
+            XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+            if(XR_FAILED(xrGetSystem(instance_,&si,&system_)))return Fail();
+            if(XR_FAILED(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&n,nullptr))||!n||n>64)return Fail();
+            std::vector<XrEnvironmentBlendMode> modes(n);
+            if(XR_FAILED(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,n,&n,modes.data()))||n>modes.size())return Fail();
+            modes.resize(n);
+            if(std::find(modes.begin(),modes.end(),XR_ENVIRONMENT_BLEND_MODE_OPAQUE)==modes.end()||!CreateGraphics())return Fail();
+            XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};binding.device=device_.Get();
+            XrSessionCreateInfo ci{XR_TYPE_SESSION_CREATE_INFO};ci.next=&binding;ci.systemId=system_;
+            if(XR_FAILED(xrCreateSession(instance_,&ci,&session_)))return Fail();
+            XrReferenceSpaceCreateInfo ref{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+            ref.poseInReferenceSpace.orientation.w=1;
+            ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;
+            if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&local_)))return Fail();
+            ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
+            if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_))||!CreateTargets())return Fail();
+            renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
+            if(!renderer_->Initialize())return Fail();
+            live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
+            epoch_=mailbox_.Subscribe();
+            if(!epoch_)return Fail();
+            return true;
+        }catch(...){return Fail();}
+    }
+    bool Focused()const{return Owner()&&!error_&&!exit_&&running_&&state_==XR_SESSION_STATE_FOCUSED;}
+    bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_=true;return true;}
+    bool RequestExit(){
+        if(!Owner()||!session_||error_)return false;
+        if(!running_){exit_=true;return true;}
+        if(XR_FAILED(xrRequestExitSession(session_)))return Fail();
+        return true;
+    }
+    DaytonaRuntimeTick Tick(bool flat_tiles=false){
+        if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
+        if(!Poll())return DaytonaRuntimeTick::Error;
+        if(exit_)return DaytonaRuntimeTick::Exit;
+        if(!running_)return DaytonaRuntimeTick::Idle;
+        const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
+            *live_,context_.Get(),epoch_,profile_,flat_tiles,recenter_?view_:XR_NULL_HANDLE,&anchor_,&recenter_);
+        if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
+        return result==DaytonaXrResult::Submitted?DaytonaRuntimeTick::Frame:DaytonaRuntimeTick::Empty;
+    }
+    // Caller joins/stops the XR thread before destroying the object. Never
+    // destroy session from a different thread or during an active frame.
+    void Close(){
+        if(!Owner())return;
+        if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}
+        live_.reset();renderer_.reset();
+        if(context_)context_->ClearState();
+        for(auto& t:targets_){if(t.chain)xrDestroySwapchain(t.chain);t={};}
+        if(view_)xrDestroySpace(view_);
+        if(local_)xrDestroySpace(local_);
+        view_=local_=XR_NULL_HANDLE;
+        if(session_)xrDestroySession(session_);
+        session_=XR_NULL_HANDLE;
+        context_.Reset();device_.Reset();
+        if(instance_)xrDestroyInstance(instance_);
+        instance_=XR_NULL_HANDLE;system_=XR_NULL_SYSTEM_ID;
+        running_=false;state_=XR_SESSION_STATE_UNKNOWN;exit_=true;
+    }
+};
+}
