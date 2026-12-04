@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_bridge_producer.hpp"
+using namespace model2vr_mame;
+struct TestMailbox {
+    uint64_t active=0,last=0;unsigned subs=0,unsubs=0;
+    uint64_t Subscribe(){++subs;if(active)return 0;return active=++last;}
+    void Unsubscribe(uint64_t epoch){++unsubs;if(epoch==active)active=0;}
+};
+int main(){
+    TestMailbox box;DaytonaBridgeProducer<TestMailbox> gate(box);
+    if(gate.Admit(DAYTONA_BRIDGE_RUNNING)||box.subs)return 1;
+    gate.Arm();
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.subs||!gate.Armed())return 2;
+    if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||box.subs!=1||gate.Epoch()!=box.active)return 3;
+    const auto old=gate.Epoch();
+    if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()!=old||box.subs!=1)return 4;
+    if(gate.Admit(DAYTONA_BRIDGE_ERROR)||gate.Armed()||box.active||box.unsubs!=1)return 5;
+    if(gate.Admit(DAYTONA_BRIDGE_RUNNING)||box.subs!=1)return 6;
+    gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==old)return 7;
+    if(gate.Admit(DAYTONA_BRIDGE_STOPPED)||box.active||box.unsubs!=2)return 8;
+    gate.Arm();if(gate.Admit(DAYTONA_BRIDGE_ERROR)||box.subs!=2||box.unsubs!=2)return 9;
+    const auto foreign=box.Subscribe();gate.Arm();
+    if(gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Armed()||box.active!=foreign)return 10;
+    gate.Stop();if(box.active!=foreign||box.unsubs!=2)return 11;
+    box.Unsubscribe(foreign);gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 12;
+    if(gate.Admit(12345)||box.active||gate.Armed())return 13;
+    gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 14;
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.active||gate.Armed())return 15;
+    gate.Stop();gate.Stop();if(box.unsubs!=5)return 16;
+    return 0;
+}

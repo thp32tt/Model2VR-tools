@@ -246,7 +246,7 @@ def main():
     patched={p:fn(original[p].replace(b"\r\n",b"\n")) for p,fn in source.items()}
     names=("model2vr_scene_tap.hpp","model2vr_geometry_source.hpp","model2vr_material.hpp",
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
-           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
+           "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_bridge_producer.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
            "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp",
            "daytona_selected_wheel.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}

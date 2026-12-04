@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_bridge_convert.hpp"
+#include "daytona_bridge_producer.hpp"
 #ifdef _WIN32
 #include "daytona_bridge_client.hpp"
 #endif
@@ -21,6 +22,19 @@ int main(){
     p.source=GeometrySource::Object(200,180,m);p.texture={1,2,3,4};
     p.vertices[0]={1,2,3,4,5};p.vertices[1]={4,5,6,7,8};p.vertices[2]={8,9,10,11,12};
     s.polygons.push_back(p);
+    // Production mailbox: asynchronous startup and a terminal XR error must
+    // not leave the actual MAME producer doing needless live-scene copies.
+    DaytonaSceneMailbox local;
+    DaytonaBridgeProducer<DaytonaSceneMailbox> gate(local);
+    gate.Arm();
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||local.ProducerEpoch())return 10;
+    if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 11;
+    const auto first=gate.Epoch();
+    if(!local.Publish(first,std::make_unique<LiveScene>(s))||!local.Acquire(first))return 12;
+    if(gate.Admit(DAYTONA_BRIDGE_ERROR)||local.ProducerEpoch()||local.Acquire(first))return 13;
+    if(gate.Admit(DAYTONA_BRIDGE_RUNNING))return 14;
+    gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==first||local.Acquire(gate.Epoch()))return 15;
+    gate.Stop();if(local.ProducerEpoch())return 16;
     if(!ExportBridgeFrame(s,Accept)||!imported||imported->frame!=25||
         imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12||
         imported->polygons[0].source.focus_y!=180)return 1;

@@ -31,6 +31,8 @@ jobs:
           /tmp/daytona-bus
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
           /tmp/daytona-bridge
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_bridge_producer_test.cpp -o /tmp/daytona-bridge-producer
+          /tmp/daytona-bridge-producer
           MODEL2VR_MAME_SCENE_TRACE=/tmp/daytona-scene.tsv /tmp/daytona-scene
           python3 test_scene_trace.py /tmp/daytona-scene.tsv
           python3 test_stereo_packet.py /tmp/daytona-scene.tsv /tmp/m2eyes.bin
@@ -72,6 +74,8 @@ jobs:
           grep -F 'daytona_preclip_invalidate' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().Forward(screen.frame_number())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaBridgeScope daytona_vr' /tmp/daytona-mame/src/osd/windows/winmain.cpp
+          test -f /tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp
+          grep -F 'producer_.Admit(status)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'save_item(NAME(m_daytona_paddle_previous))' /tmp/daytona-mame/src/mame/sega/model2.cpp
@@ -102,6 +106,8 @@ jobs:
           cmake -S research/mame-pcvr -B build -A x64 -DDAYTONA_OPENXR=ON
           cmake --build build --config Release
           & .\build\Release\daytona_bridge_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_bridge_producer_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_wheel_input_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
