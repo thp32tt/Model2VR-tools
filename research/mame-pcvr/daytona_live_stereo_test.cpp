@@ -6,14 +6,14 @@
 #endif
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
-struct Vertex {float x,y,pz,pu,pv;};
+struct Vertex {float x,y; std::array<float,4> p;};
 struct PolygonFixture {
     unsigned num_vertices=4,luma=128;
     int texlod=0;
     unsigned texheader[4]{};
     int viewport[4]={0,0,496,384},center[2]={248,192};
     GeometrySource model2vr_source{};
-    Vertex v[8]={{-100,-100,1,0,0},{100,-100,1,8,0},{100,100,1,8,8},{-100,100,1,0,8}};
+    Vertex v[8]={{-100,-100,{1,0,0,999}},{100,-100,{1,8,0,999}},{100,100,{1,8,8,999}},{-100,100,{1,0,8,999}}};
 };
 struct BitmapFixture {
     bool fg=false;
