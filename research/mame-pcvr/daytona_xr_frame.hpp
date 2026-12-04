@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+#include "daytona_live_renderer.hpp"
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+namespace model2vr_mame {
+struct DaytonaXrCalls {
+    PFN_xrWaitFrame wait_frame=xrWaitFrame;
+    PFN_xrBeginFrame begin_frame=xrBeginFrame;
+    PFN_xrLocateViews locate=xrLocateViews;
+    PFN_xrAcquireSwapchainImage acquire=xrAcquireSwapchainImage;
+    PFN_xrWaitSwapchainImage wait_image=xrWaitSwapchainImage;
+    PFN_xrReleaseSwapchainImage release=xrReleaseSwapchainImage;
+    PFN_xrEndFrame end_frame=xrEndFrame;
+};
+struct DaytonaXrTarget {
+    XrSwapchain chain=XR_NULL_HANDLE;
+    std::vector<XrSwapchainImageD3D11KHR> images;
+    unsigned width=0,height=0;
+    // Must be the actual format selected at swapchain creation.
+    DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
+};
+enum class DaytonaXrResult {Submitted,Empty,SessionError};
+inline bool XrCameraLocal(const XrPosef& anchor,const XrView& view,DaytonaEye& e){
+    DaytonaEye a;
+    a.position_m={anchor.position.x,anchor.position.y,anchor.position.z};
+    a.orientation_xyzw={anchor.orientation.x,anchor.orientation.y,anchor.orientation.z,anchor.orientation.w};
+    a.fov_tangents={-1,1,-1,1};
+    if(!NormalizeEye(a))return false;
+    const auto& q=a.orientation_xyzw;
+    const std::array<double,3> u{-q[0],-q[1],-q[2]};
+    std::array<double,3> delta{view.pose.position.x-a.position_m[0],
+        view.pose.position.y-a.position_m[1],view.pose.position.z-a.position_m[2]};
+    auto t=Cross(u,delta);for(auto& x:t)x*=2;
+    const auto c=Cross(u,t);
+    for(unsigned i=0;i<3;++i)e.position_m[i]=delta[i]+q[3]*t[i]+c[i];
+    const auto& b=view.pose.orientation;
+    const std::array<double,3> bv{b.x,b.y,b.z};
+    const auto cross=Cross(u,bv);
+    for(unsigned i=0;i<3;++i)e.orientation_xyzw[i]=q[3]*bv[i]+double(b.w)*u[i]+cross[i];
+    e.orientation_xyzw[3]=q[3]*b.w-(u[0]*bv[0]+u[1]*bv[1]+u[2]*bv[2]);
+    const auto& f=view.fov;
+    constexpr double half_pi=1.5707963267948966;
+    for(double x:{f.angleLeft,f.angleRight,f.angleDown,f.angleUp})
+        if(!std::isfinite(x)||std::abs(x)>=half_pi)return false;
+    e.fov_tangents={std::tan(double(f.angleLeft)),std::tan(double(f.angleRight)),
+                    std::tan(double(f.angleDown)),std::tan(double(f.angleUp))};
+    return NormalizeEye(e);
+}
+inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
+                            ID3D11DeviceContext* context,unsigned w,unsigned h){
+    if(!src||!dst||!context||src==dst)return false;
+    D3D11_TEXTURE2D_DESC a{},b{};src->GetDesc(&a);dst->GetDesc(&b);
+    auto size=[&](const D3D11_TEXTURE2D_DESC& d){
+        return d.Width==w&&d.Height==h&&d.MipLevels==1&&d.ArraySize==1&&
+            d.SampleDesc.Count==1&&d.SampleDesc.Quality==0;
+    };
+    if(!size(a)||!size(b)||a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
+       (b.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&b.Format!=DXGI_FORMAT_R8G8B8A8_TYPELESS))return false;
+    ComPtr<ID3D11Device> ad,bd,cd;
+    src->GetDevice(ad.GetAddressOf());dst->GetDevice(bd.GetAddressOf());context->GetDevice(cd.GetAddressOf());
+    return ad.Get()==cd.Get()&&bd.Get()==cd.Get();
+}
+// Call only on the XR render thread with a running primary stereo session.
+// The lifecycle owner must recreate/stop on SessionError, and must not call
+// this function again on an acquired image whose wait/release failed.
+inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace space,
+    const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
+    DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
+    const DaytonaViewProfile& profile,bool flat_tiles=false){
+    if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
+        targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
+    const auto w=targets[0].width,h=targets[0].height;
+    if(!w||!h||w>16384||h>16384)return DaytonaXrResult::SessionError;
+    for(const auto& target:targets)
+        if(target.width!=w||target.height!=h||target.images.empty()||
+           target.format!=DXGI_FORMAT_R8G8B8A8_UNORM)return DaytonaXrResult::SessionError;
+    XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
+    if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
+    if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
+    XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    std::array<XrCompositionLayerProjectionView,2> projection{};
+    const XrCompositionLayerBaseHeader* layers[]={reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
+    auto end=[&](bool submit,DaytonaXrResult result){
+        XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
+        info.displayTime=state.predictedDisplayTime;info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        info.layerCount=submit?1u:0u;info.layers=submit?layers:nullptr;
+        return xr.end_frame(session,&info)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
+    };
+    if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
+    if(!state.shouldRender)return end(false,DaytonaXrResult::Empty);
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};li.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime=state.predictedDisplayTime;li.space=space;
+    XrViewState vs{XR_TYPE_VIEW_STATE};std::array<XrView,2> views{};
+    for(auto& v:views)v.type=XR_TYPE_VIEW;
+    std::uint32_t n=0;
+    if(xr.locate(session,&li,&vs,2,&n,views.data())!=XR_SUCCESS)return end(false,DaytonaXrResult::SessionError);
+    constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
+        XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+    if(n!=2||(vs.viewStateFlags&required)!=required)return end(false,DaytonaXrResult::Empty);
+    std::array<DaytonaEye,2> eyes{};
+    for(unsigned e=0;e<2;++e)if(!XrCameraLocal(camera_anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
+    PreviewEyePair pair;
+    if(!live.Render(epoch,profile,eyes,w,h,pair,flat_tiles))return end(false,DaytonaXrResult::Empty);
+    std::array<unsigned,2> index{};std::array<bool,2> waited{};
+    bool ok=true;
+    // Both images must be acquired and waited before copying either eye.
+    for(unsigned e=0;e<2;++e){
+        XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+        if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
+        XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};swi.timeout=XR_INFINITE_DURATION;
+        if(xr.wait_image(targets[e].chain,&swi)!=XR_SUCCESS){ok=false;break;}
+        waited[e]=true;
+        if(index[e]>=targets[e].images.size()){ok=false;break;}
+    }
+    if(ok){
+        auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
+        ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,w,h)&&
+            XrCopyCompatible(pair.colors[1].Get(),r,context,w,h);
+        if(ok){
+            context->CopyResource(l,pair.colors[0].Get());context->CopyResource(r,pair.colors[1].Get());
+            context->Flush();
+            ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
+            ok=device&&SUCCEEDED(device->GetDeviceRemovedReason());
+        }
+    }
+    for(unsigned e=0;e<2;++e)if(waited[e]){
+        XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+        if(xr.release(targets[e].chain,&ri)!=XR_SUCCESS)ok=false;
+    }
+    if(!ok)return end(false,DaytonaXrResult::SessionError);
+    for(unsigned e=0;e<2;++e){
+        auto& p=projection[e];p.type=XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+        // Submit the ORIGINAL runtime poses, not the camera-local transform.
+        p.pose=views[e].pose;p.fov=views[e].fov;p.subImage.swapchain=targets[e].chain;
+        p.subImage.imageRect.extent={static_cast<int32_t>(w),static_cast<int32_t>(h)};
+    }
+    layer.space=space;layer.viewCount=2;layer.views=projection.data();
+    return end(true,DaytonaXrResult::Submitted);
+}
+}
