@@ -22,6 +22,11 @@ inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
     }
 }
 enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
+// A READY event alone is not enough: drain the entire bounded event queue
+// before granting a fresh scene epoch. A pending exit never grants one.
+inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch) noexcept {
+    return running&&!events_pending&&!exiting&&!epoch;
+}
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
     std::thread::id owner_=std::this_thread::get_id();
@@ -146,11 +151,8 @@ class DaytonaXrRuntime {
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
                 running_=true;recenter_.Request();
-                // Each running session gets fresh producer ownership. No
-                // scene captured before STOPPING may leak into the next READY.
-                epoch_=mailbox_.Subscribe();
-                if(!epoch_)return Fail();
-                last_scene_status_=DaytonaSceneStatus::NotEvaluated;
+                // Scene ownership is granted only after Poll reports the
+                // entire event queue drained, not in this READY handler.
                 break;
             }
             case DaytonaSessionAction::End:
@@ -163,6 +165,9 @@ class DaytonaXrRuntime {
             default:break;
             }
         }
+        // Bounded polling stopped with unknown pending lifecycle/space
+        // events. Revoke all current DLL snapshots and leases before retry.
+        RevokeScene();
         return true;
     }
 public:
@@ -255,6 +260,11 @@ public:
                 Fail();return DaytonaRuntimeTick::Error;
             }
             return DaytonaRuntimeTick::Empty;
+        }
+        if(DaytonaMayGrantSceneEpoch(running_,events_pending_,exit_requested_||exit_,epoch_)){
+            epoch_=mailbox_.Subscribe();
+            if(!epoch_){Fail();return DaytonaRuntimeTick::Error;}
+            last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,

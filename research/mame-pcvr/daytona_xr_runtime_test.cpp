@@ -10,6 +10,11 @@ int main(){
        SessionAction(XR_SESSION_STATE_LOSS_PENDING,true)!=DaytonaSessionAction::Lost||
        SessionAction(XR_SESSION_STATE_LOSS_PENDING,false)!=DaytonaSessionAction::Lost||
        SessionAction(XR_SESSION_STATE_EXITING,false)!=DaytonaSessionAction::Exit)return 1;
+    if(!DaytonaMayGrantSceneEpoch(true,false,false,0)||
+       DaytonaMayGrantSceneEpoch(false,false,false,0)||
+       DaytonaMayGrantSceneEpoch(true,true,false,0)||
+       DaytonaMayGrantSceneEpoch(true,false,true,0)||
+       DaytonaMayGrantSceneEpoch(true,false,false,1))return 3;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
     if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.Focused()||runtime.RequestRecenter()||
