@@ -69,11 +69,13 @@ jobs:
           grep -F 'RecordDaytonaCabinet(1,input.gas,source' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'm_joystick.rangemax[a]!=m_joystick.rangemin[a]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'js.rglSlider[0],js.rglSlider[1]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
-          grep -F 'selected.Publish(id(),axes,available,buttons,count,daytona_poll_started)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'selected.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'const auto daytona_poll_started = model2vr_mame::SelectedWheelState::Clock::now()' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
-          python3 -c 'from pathlib import Path; s=Path("/tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp").read_text(); helper=s[s.index("HRESULT dinput_device::poll_dinput"):s.index("std::string dinput_device::item_name")]; assert helper.index("SelectedDaytonaWheel().Lost(id())") < helper.index("DaytonaWheelProbeState().Lost(id())") < helper.index("result = m_device->Acquire()"); poll=s[s.index("void dinput_joystick_device::poll"):s.index("void dinput_joystick_device::configure")]; assert poll.index("daytona_poll_started") < poll.index("dinput_device::poll_dinput")'
+          python3 -c 'from pathlib import Path; s=Path("/tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp").read_text(); helper=s[s.index("HRESULT dinput_device::poll_dinput"):s.index("std::string dinput_device::item_name")]; assert helper.index("SelectedDaytonaWheel().Lost(id())") < helper.index("DaytonaWheelProbeState().Lost(id())") < helper.index("result = m_device->Acquire()"); poll=s[s.index("void dinput_joystick_device::poll"):s.index("void dinput_joystick_device::configure")]; assert poll.index("daytona_poll_started") < poll.index("dinput_device::poll_dinput") < poll.index("daytona_poll_finished") < poll.index("selected.PublishFromPoll")'
           grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
-          grep -F 'probe.Publish(id(),axes,available,buttons,count)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'probe.Publish(id(),axes,available,buttons,count,daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'SelectedWheelState::PollTimely(daytona_poll_started,daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'else probe.Lost(id(),daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'DaytonaWheelProbeState().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F "RecordDaytonaTimeline('C',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F "RecordDaytonaTimeline('P',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
@@ -90,7 +92,8 @@ jobs:
           grep -F 'daytona_scene_pause(false)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().SetPaused(paused)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
-          grep -F 'DaytonaCameraObservations().Seal(end_code' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'if (camera.Seal(end_code,t.seconds(),t.attoseconds()))' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'RecordDaytonaCameraMarker(camera.LastSealedParse(),t.seconds(),t.attoseconds())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_trace.UsePreclip(raster->model2vr_preclip)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_preclip_invalidate' /tmp/daytona-mame/src/mame/sega/model2.cpp
