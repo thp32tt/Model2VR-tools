@@ -36,6 +36,7 @@ class DaytonaXrRuntime {
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
     DaytonaViewProfile profile_{};
     std::array<DaytonaXrTarget,2> targets_{};
+    DXGI_FORMAT color_format_=DXGI_FORMAT_UNKNOWN;
     DaytonaXrMenu menu_;
     DaytonaSceneStatus last_scene_status_=DaytonaSceneStatus::NotEvaluated;
     ComPtr<ID3D11Device> device_;
@@ -75,7 +76,7 @@ class DaytonaXrRuntime {
             D3D11_SDK_VERSION,device_.GetAddressOf(),&chosen,context_.GetAddressOf())))return false;
         return chosen>=req.minFeatureLevel;
     }
-    bool CreateTargets(){
+    bool CreateTargets(const XrSystemGraphicsProperties& limits){
         std::uint32_t count=0;
         if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr))||count!=2)return false;
         std::array<XrViewConfigurationView,2> views{};
@@ -86,18 +87,19 @@ class DaytonaXrRuntime {
         std::vector<int64_t> formats(count);
         if(XR_FAILED(xrEnumerateSwapchainFormats(session_,count,&count,formats.data()))||count>formats.size())return false;
         formats.resize(count);
-        if(std::find(formats.begin(),formats.end(),DXGI_FORMAT_R8G8B8A8_UNORM)==formats.end())return false;
+        color_format_=DaytonaSelectXrColorFormat(formats);
+        if(!DaytonaXrColorFormat(color_format_)||!limits.maxLayerCount)return false;
         for(unsigned e=0;e<2;++e){
             auto& t=targets_[e];const auto& v=views[e];
-            const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
-            const auto h=std::min({v.recommendedImageRectHeight,v.maxImageRectHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
+            const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
+            const auto h=std::min({v.recommendedImageRectHeight,v.maxImageRectHeight,limits.maxSwapchainImageHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
             if(!w||!h)return false;
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-            ci.format=DXGI_FORMAT_R8G8B8A8_UNORM;ci.sampleCount=1;ci.width=w;ci.height=h;
+            ci.format=color_format_;ci.sampleCount=1;ci.width=w;ci.height=h;
             ci.faceCount=1;ci.arraySize=1;ci.mipCount=1;
             if(XR_FAILED(xrCreateSwapchain(session_,&ci,&t.chain)))return false;
-            t.width=w;t.height=h;t.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+            t.width=w;t.height=h;t.format=color_format_;
             if(XR_FAILED(xrEnumerateSwapchainImages(t.chain,0,&count,nullptr))||!count||count>64)return false;
             t.images.resize(count);
             for(auto& i:t.images)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
@@ -186,14 +188,16 @@ public:
             ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&local_)))return Fail();
             ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
-            if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_))||!CreateTargets())return Fail();
-            // Optional additional compositor layer; failure preserves game projection.
+            if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_)))return Fail();
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
-            if(xrGetSystemProperties(instance_,system_,&props)==XR_SUCCESS&&
+            if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
+               !CreateTargets(props.graphicsProperties))return Fail();
+            // Optional additional compositor layer; failure preserves game projection.
+            if(
                props.graphicsProperties.maxLayerCount>=2&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight)
-                menu_.Open(session_,view_);
+                menu_.Open(session_,view_,{},color_format_);
             renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
             if(!renderer_->Initialize())return Fail();
             live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
@@ -204,6 +208,7 @@ public:
                 std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
             std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
                      <<" / "<<targets_[1].width<<"x"<<targets_[1].height
+                     <<"; DXGI format="<<static_cast<int>(color_format_)
                      <<"; session created, projection not yet verified\n";
             return true;
         }catch(...){return Fail();}

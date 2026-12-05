@@ -6,6 +6,7 @@ static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
+static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
     if(t!=123)return XR_ERROR_VALIDATION_FAILURE;
@@ -66,7 +67,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     }return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL MenuCreate(XrSession,const XrSwapchainCreateInfo* i,XrSwapchain* c){
-    if(i->width!=DaytonaMenuWidth||i->height!=DaytonaMenuHeight||i->format!=DXGI_FORMAT_R8G8B8A8_UNORM)
+    if(i->width!=DaytonaMenuWidth||i->height!=DaytonaMenuHeight||i->format!=expected_menu_format)
         return XR_ERROR_VALIDATION_FAILURE;
     *c=menu_chain;return XR_SUCCESS;
 }
@@ -81,6 +82,10 @@ static XRAPI_ATTR XrResult XRAPI_CALL MenuEnum(XrSwapchain c,uint32_t capacity,u
 }
 static XRAPI_ATTR XrResult XRAPI_CALL MenuDestroy(XrSwapchain c){return c==menu_chain?XR_SUCCESS:XR_ERROR_VALIDATION_FAILURE;}
 int main(){
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM);
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R8G8B8A8_TYPELESS})==DXGI_FORMAT_UNKNOWN);
+    CHECK(!DaytonaXrColorResource(DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
@@ -198,6 +203,43 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();
+    // The sRGB-only fallback must work in the actual frame and menu caller,
+    // with concrete or typeless runtime images. Mismatched concrete format
+    // must reject the entire pair, not partially copy.
+    const auto srgb_epoch=box.Subscribe();CHECK(srgb_epoch);
+    auto srgb_scene=std::make_unique<LiveScene>();
+    srgb_scene->frame=1;srgb_scene->clip={0,0,1,1};
+    srgb_scene->material.resize(MaterialBytes);
+    srgb_scene->background.resize(16);srgb_scene->foreground.resize(16);
+    for(unsigned i=3;i<16;i+=4)srgb_scene->background[i]=255;
+    LivePolygon srgb_poly;srgb_poly.window=1;srgb_poly.viewport=profile.viewport;
+    srgb_poly.center=profile.center;srgb_poly.corners=3;srgb_poly.luma=128;
+    float srgb_matrix[12]={1,0,0,0,1,0,0,0,1,0,0,0};
+    srgb_poly.source=GeometrySource::Object(200,200,srgb_matrix);
+    srgb_poly.vertices[0]={-100,-100,1,0,0};srgb_poly.vertices[1]={100,-100,1,0,0};
+    srgb_poly.vertices[2]={0,100,1,0,0};srgb_scene->polygons.push_back(srgb_poly);
+    CHECK(box.Publish(srgb_epoch,std::move(srgb_scene)));
+    D3D11_TEXTURE2D_DESC srgb_desc{};tex[1]->GetDesc(&srgb_desc);
+    srgb_desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    ComPtr<ID3D11Texture2D> srgb_right;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&srgb_desc,nullptr,srgb_right.GetAddressOf())));
+    for(auto& target:targets)target.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    targets[1].images[0].texture=srgb_right.Get();
+    expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy},expected_menu_format));
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
+    CHECK(submitted==2&&count==13);
+    srgb_desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    ComPtr<ID3D11Texture2D> wrong_format;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&srgb_desc,nullptr,wrong_format.GetAddressOf())));
+    targets[1].images[0].texture=wrong_format.Get();count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile)==DaytonaXrResult::SessionError);
+    CHECK(submitted==0&&count==10);
+    menu.Close();box.Unsubscribe(srgb_epoch);
+    targets[1].images[0].texture=tex[1].Get();
+    for(auto& target:targets)target.format=DXGI_FORMAT_R8G8B8A8_UNORM;
     // Future change must not move the anchor at the earlier predicted time.
     DaytonaRecenterSchedule schedule;schedule.Commit(1);CHECK(schedule.Schedule(124));
     XrPosef active_anchor=anchor;count=0;

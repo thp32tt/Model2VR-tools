@@ -11,12 +11,29 @@ struct DaytonaMenuXrCalls {
     PFN_xrEnumerateSwapchainImages enumerate=xrEnumerateSwapchainImages;
     PFN_xrDestroySwapchain destroy=xrDestroySwapchain;
 };
+// Keep the established UNORM path when available; accept an explicitly
+// advertised sRGB RGBA8 swapchain as a compatibility fallback. CopyResource
+// preserves the stored palette/menu bytes, not a color-space conversion.
+// Physical color matching is a separate acceptance test.
+inline bool DaytonaXrColorFormat(DXGI_FORMAT format) noexcept {
+    return format==DXGI_FORMAT_R8G8B8A8_UNORM||format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+}
+inline bool DaytonaXrColorResource(DXGI_FORMAT actual,DXGI_FORMAT selected) noexcept {
+    return DaytonaXrColorFormat(selected)&&
+        (actual==selected||actual==DXGI_FORMAT_R8G8B8A8_TYPELESS);
+}
+inline DXGI_FORMAT DaytonaSelectXrColorFormat(const std::vector<int64_t>& formats) {
+    for(auto preferred:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})
+        for(auto available:formats)if(available==preferred)return preferred;
+    return DXGI_FORMAT_UNKNOWN;
+}
 enum class DaytonaMenuFrameResult { Unavailable, Ready, SessionError };
 // Separate head-locked settings layer. Only the XR owner accesses this object.
 class DaytonaXrMenu {
     DaytonaMenuXrCalls calls_{};
     XrSwapchain chain_=XR_NULL_HANDLE;
     XrSpace view_=XR_NULL_HANDLE;
+    DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
@@ -32,13 +49,14 @@ public:
     DaytonaXrMenu()=default;
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
-    bool Open(XrSession session,XrSpace view,DaytonaMenuXrCalls calls={}){
-        if(chain_||!session||!view||!calls.create||!calls.enumerate||!calls.destroy)return false;
-        calls_=calls;
+    bool Open(XrSession session,XrSpace view,DaytonaMenuXrCalls calls={},
+              DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM){
+        if(chain_||!session||!view||!calls.create||!calls.enumerate||!calls.destroy||!DaytonaXrColorFormat(format))return false;
+        calls_=calls;format_=format;
         try{
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
-            ci.format=DXGI_FORMAT_R8G8B8A8_UNORM;ci.sampleCount=1;
+            ci.format=format_;ci.sampleCount=1;
             ci.width=DaytonaMenuWidth;ci.height=DaytonaMenuHeight;
             ci.faceCount=ci.arraySize=ci.mipCount=1;
             if(calls_.create(session,&ci,&chain_)!=XR_SUCCESS){Close();return false;}
@@ -82,7 +100,7 @@ public:
             ok=owner.Get()==device.Get()&&desc.Width==DaytonaMenuWidth&&desc.Height==DaytonaMenuHeight&&
                desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
                desc.Usage==D3D11_USAGE_DEFAULT&&
-               (desc.Format==DXGI_FORMAT_R8G8B8A8_UNORM||desc.Format==DXGI_FORMAT_R8G8B8A8_TYPELESS);
+               DaytonaXrColorResource(desc.Format,format_);
             if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -92,7 +110,7 @@ public:
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
-        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;
+        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;format_=DXGI_FORMAT_UNKNOWN;
     }
 };
 }

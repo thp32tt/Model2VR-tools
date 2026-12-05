@@ -53,7 +53,7 @@ inline bool XrCameraLocal(const XrPosef& anchor,const XrView& view,DaytonaEye& e
     return NormalizeEye(e);
 }
 inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
-                            ID3D11DeviceContext* context,unsigned w,unsigned h){
+                            ID3D11DeviceContext* context,unsigned w,unsigned h,DXGI_FORMAT selected){
     if(!src||!dst||!context||src==dst)return false;
     D3D11_TEXTURE2D_DESC a{},b{};src->GetDesc(&a);dst->GetDesc(&b);
     auto size=[&](const D3D11_TEXTURE2D_DESC& d){
@@ -61,7 +61,7 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
             d.SampleDesc.Count==1&&d.SampleDesc.Quality==0;
     };
     if(!size(a)||!size(b)||a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
-       (b.Format!=DXGI_FORMAT_R8G8B8A8_UNORM&&b.Format!=DXGI_FORMAT_R8G8B8A8_TYPELESS))return false;
+       b.Usage!=D3D11_USAGE_DEFAULT||!DaytonaXrColorResource(b.Format,selected))return false;
     ComPtr<ID3D11Device> ad,bd,cd;
     src->GetDevice(ad.GetAddressOf());dst->GetDevice(bd.GetAddressOf());context->GetDevice(cd.GetAddressOf());
     return ad.Get()==cd.Get()&&bd.Get()==cd.Get();
@@ -84,7 +84,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(!target.width||!target.height||
            target.width>DiagnosticD3D11Renderer::MaxEyeDimension||
            target.height>DiagnosticD3D11Renderer::MaxEyeDimension||target.images.empty()||
-           target.format!=DXGI_FORMAT_R8G8B8A8_UNORM)return DaytonaXrResult::SessionError;
+           !DaytonaXrColorFormat(target.format))return DaytonaXrResult::SessionError;
         extents[e]={target.width,target.height};
     }
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
@@ -136,6 +136,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     PreviewEyePair pair;
     const auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles);
     if(observation)*observation=scene_status;
+    // A lost D3D11 device cannot recover by retrying the same renderer.
+    // End this frame without layers and let the owner revoke the scene epoch.
+    if(scene_status==DaytonaSceneStatus::RenderError){
+        ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
+        if(!device||FAILED(device->GetDeviceRemovedReason()))
+            return end(false,DaytonaXrResult::SessionError);
+    }
     if(show_menu&&menu){
         const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,scene_status);
         if(result==DaytonaMenuFrameResult::SessionError)return end(false,DaytonaXrResult::SessionError);
@@ -155,8 +162,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     if(ok){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
-        ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height)&&
-            XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height);
+        ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&
+            XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height,targets[1].format);
         if(ok){
             context->CopyResource(l,pair.colors[0].Get());context->CopyResource(r,pair.colors[1].Get());
             context->Flush();
