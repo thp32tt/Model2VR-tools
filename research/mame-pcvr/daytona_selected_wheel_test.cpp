@@ -63,6 +63,27 @@ int main(){
     CHECK(journal.Publish(p.id,axes,13,64,7,t));
     journal.ResetGear(t);previous=0x60;gear=0;
     CHECK(StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation)==0);
+    // A real pause boundary discards pending shifts and analog state; a
+    // provider that still polls while paused cannot re-arm the sample.
+    SelectedWheelState paused(p);
+    previous=0x60;gear=0;generation=0;
+    CHECK(paused.Publish(p.id,axes,13,0,7,t));
+    CHECK(paused.Publish(p.id,axes,13,64,7,t));
+    paused.SetSuspended(true);
+    CHECK(!paused.Read(t).fresh&&paused.ReadGear(false,t).count==0);
+    CHECK(!paused.Publish(p.id,axes,13,0,7,t));
+    paused.SetSuspended(true);
+    paused.SetSuspended(false);
+    CHECK(!paused.Read(t).fresh);
+    CHECK(paused.Publish(p.id,axes,13,64,7,t));
+    gear=StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation);
+    CHECK(gear==0&&previous==0x40&&generation==1);
+    CHECK(paused.Publish(p.id,axes,13,0,7,t));
+    CHECK(paused.Publish(p.id,axes,13,64,7,t));
+    gear=StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation);
+    CHECK(gear==1);
+    paused.ResetGear(t);previous=0x60; // postload preserves saved gear, not old edges
+    CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation)==1);
     // Journal overflow and expired samples fail closed instead of replaying
     // stale or arbitrarily truncated shifts.
     SelectedWheelState overflow(p);

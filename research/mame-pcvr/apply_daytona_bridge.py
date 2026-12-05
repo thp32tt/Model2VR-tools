@@ -109,7 +109,8 @@ def patch_header(original):
         "\tmodel2vr_mame::GeometrySource model2vr_active_source{};\n"
         "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;")
     s=replace_once(s,"\tvoid render_frame_start();",
-        "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();")
+        "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();\n"
+        "\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_postload();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
@@ -134,8 +135,21 @@ def patch_driver(original):
             f" model2vr_mame::RecordDaytonaTimeline('{kind}',0,data,0,model2vr_time.seconds(),model2vr_time.attoseconds());")
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
-        "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));")
+        "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tmachine().add_notifier(MACHINE_NOTIFY_PAUSE, machine_notify_delegate(FUNC(model2_state::daytona_wheel_pause), this));\n"
+        "\t\tmachine().add_notifier(MACHINE_NOTIFY_RESUME, machine_notify_delegate(FUNC(model2_state::daytona_wheel_resume), this));\n"
+        "\t\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload), this));\n\t}")
     s=replace_once(s,"void model2_state::machine_reset()\n{",
+        "void model2_state::daytona_wheel_pause()\n{\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(true);\n"
+        "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
+        "void model2_state::daytona_wheel_resume()\n{\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
+        "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
+        "void model2_state::daytona_wheel_postload()\n{\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
+        "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::machine_reset()\n{\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"

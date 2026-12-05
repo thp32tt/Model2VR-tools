@@ -99,6 +99,7 @@ private:
     SelectedWheelSample sample_;
     Clock::time_point last_{};
     std::uint64_t generation_=0;
+    bool suspended_=false;
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
     std::size_t gear_count_=0;
     void Clear()noexcept {
@@ -117,10 +118,19 @@ public:
         if(!Matches(id))return;
         std::lock_guard<std::mutex> lock(mutex_);Clear();
     }
+    // MAME pause/resume runs on the emulation owner. Polls during pause
+    // must not publish or accumulate shifts for subsequent gameplay.
+    void SetSuspended(bool suspended){
+        if(profile_.mode!=SelectedWheelMode::Explicit)return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(suspended_==suspended)return;
+        suspended_=suspended;Clear();
+    }
     bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                  std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
         if(!Matches(id))return false;
         std::lock_guard<std::mutex> lock(mutex_);
+        if(suspended_)return false;
         for(int a:profile_.axes)if(!(available&(1u<<a))||axes[a]< -65536||axes[a]>65536){Clear();return false;}
         if(sample_.fresh&&now<last_){Clear();return false;}
         if(sample_.fresh&&now-last_>std::chrono::milliseconds(250))Clear();

@@ -74,7 +74,11 @@ jobs:
           grep -F "RecordDaytonaTimeline('C',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F "RecordDaytonaTimeline('P',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F "RecordDaytonaTimeline('A',3,gearvalue" /tmp/daytona-mame/src/mame/sega/model2.cpp
-          grep -F 'm_daytona_wheel_generation != selected.generation' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'generation!=selected.generation' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
+          grep -F 'SelectedDaytonaWheel().ReadGear(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'MACHINE_NOTIFY_PAUSE, machine_notify_delegate(FUNC(model2_state::daytona_wheel_pause)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'MACHINE_NOTIFY_RESUME, machine_notify_delegate(FUNC(model2_state::daytona_wheel_resume)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaCameraObservations().Seal(end_code' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
@@ -85,7 +89,8 @@ jobs:
           test -f /tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp
           test -f /tmp/daytona-mame/src/mame/sega/daytona_native_path.hpp
           grep -F 'producer_.Admit(status)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
-          grep -F 'DaytonaGearStep(res, m_gearsel, m_daytona_paddle_previous)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'StepSelectedDaytonaGear(batch,res,m_gearsel,previous,generation)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'm_gearsel=gear; m_daytona_paddle_previous=previous; m_daytona_wheel_generation=generation;' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'save_item(NAME(m_daytona_paddle_previous))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaBusWrite(0x40 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
