@@ -10,6 +10,19 @@
 #include <locale>
 #include <sstream>
 namespace model2vr_mame {
+// Strict bounded decimal option parser; malformed settings disable the
+// optional diagnostic rather than silently changing its sampling window.
+inline int DaytonaCameraOption(const char* value,int fallback,int min,int max) noexcept {
+    if(!value||!*value)return fallback;
+    int n=0;
+    for(;*value;++value){
+        if(*value<'0'||*value>'9')return -1;
+        const int digit=*value-'0';
+        if(n>max/10||(n==max/10&&digit>max%10))return -1;
+        n=n*10+digit;
+    }
+    return n>=min?n:-1;
+}
 // Independent, metadata-only observations of completed native geometry parses.
 // No ROM bytes, textures, vertices, camera classification or metric inference.
 class DaytonaCameraProbe {
@@ -27,7 +40,8 @@ class DaytonaCameraProbe {
     };
     std::array<Group,64> groups_{};
     unsigned size_=0,polys_=0,records_=0;
-    std::uint64_t parse_=0;
+    std::uint64_t parse_=0,eligible_=0;
+    const int start_seconds_,sample_parses_;
     bool active_=false,stopped_=false;
     std::FILE* file_=nullptr;
     bool Write(const std::string& s) noexcept {
@@ -37,13 +51,16 @@ class DaytonaCameraProbe {
         return true;
     }
 public:
-    explicit DaytonaCameraProbe(std::FILE* file=nullptr) noexcept:file_(file){}
+    explicit DaytonaCameraProbe(std::FILE* file=nullptr,int start_seconds=0,int sample_parses=60) noexcept:
+        start_seconds_(start_seconds),sample_parses_(sample_parses),file_(file){}
     void Invalidate() noexcept {active_=false;size_=0;polys_=0;}
-    void Begin() noexcept {
+    void Begin(std::int64_t sec=0) noexcept {
         Invalidate();
-        if(!file_||stopped_||records_>=600)return;
+        if(!file_||stopped_||records_>=600||start_seconds_<0||sample_parses_<1||
+            sec<0)return;
         ++parse_;
-        active_=(parse_%60)==1; // approximately one observation per 60 geometry parses
+        if(sec<start_seconds_)return;
+        active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
     }
     bool Active()const noexcept{return active_;}
     template<class Object,class View,class Center>
@@ -72,7 +89,7 @@ public:
         ++found.polys;found.corners+=corners;++polys_;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
-        if(!active_||!complete||!size_||sec<0||atto<0||atto>=1000000000000000000LL){
+        if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL){
             Invalidate();return false;
         }
         try{
@@ -97,12 +114,15 @@ public:
 };
 inline DaytonaCameraProbe& DaytonaCameraObservations(){
     struct Sink{
+        int start,sample;
         std::FILE* file;
         DaytonaCameraProbe probe;
-        static std::FILE* Open()noexcept{
-            return DaytonaOpenTrace("MODEL2VR_DAYTONA_CAMERA_TRACE");
+        static std::FILE* Open(int start,int sample)noexcept{
+            return start>=0&&sample>=1?DaytonaOpenTrace("MODEL2VR_DAYTONA_CAMERA_TRACE"):nullptr;
         }
-        Sink():file(Open()),probe(file){}
+        Sink():start(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_START_SECONDS"),0,0,86400)),
+            sample(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES"),60,1,60)),
+            file(Open(start,sample)),probe(file,start,sample){}
         ~Sink(){if(file)std::fclose(file);}
     };
     static Sink sink;return sink.probe;

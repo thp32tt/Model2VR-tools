@@ -11,6 +11,8 @@ param(
     [string]$CaptureDirectory,
     [string]$WheelProbeId,
     [ValidateRange(0,86400)][int]$DriveStartSeconds=0,
+    [ValidateRange(0,86400)][int]$CameraStartSeconds=0,
+    [ValidateRange(1,60)][int]$CameraSampleParses=60,
     [switch]$Preclip,
     [switch]$VerifyOnly
 )
@@ -56,8 +58,8 @@ if ($NativeInputProfile) {
     if ($LASTEXITCODE -ne 0) { throw 'Invalid native MAME input profile. No game or VR session started.' }
 }
 if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
-if (($WheelProbeId -or $DriveStartSeconds) -and !$CaptureDirectory) {
-    throw 'Wheel probe and delayed drive capture require a new output directory.'
+if (($WheelProbeId -or $DriveStartSeconds -or $CameraStartSeconds -or $CameraSampleParses -ne 60) -and !$CaptureDirectory) {
+    throw 'Wheel probe, delayed capture and camera sampling options require a new output directory.'
 }
 if ($WheelProbeId -and ($WheelProbeId.Length -gt 1024 -or $WheelProbeId -match '[\x00-\x1f\x7f]')) {
     throw 'Use the exact single-line DirectInput device ID from the verbose log.'
@@ -75,7 +77,8 @@ if ($CaptureDirectory) {
 $managed=@(
     'DAYTONAVR_PROFILE','DAYTONAVR_SETTINGS','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
     'DAYTONAVR_WHEEL_PROBE','DAYTONAVR_WHEEL_PROBE_ID',
-    'MODEL2VR_DAYTONA_CAMERA_TRACE','MODEL2VR_DAYTONA_DRIVE_TIMELINE',
+    'MODEL2VR_DAYTONA_CAMERA_TRACE','MODEL2VR_DAYTONA_CAMERA_START_SECONDS','MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES',
+    'MODEL2VR_DAYTONA_DRIVE_TIMELINE',
     'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS','MODEL2VR_DAYTONA_DRIVE_IO_TRACE',
     'MODEL2VR_DAYTONA_DRIVE_BUS_TRACE','MODEL2VR_DAYTONA_CABINET_TRACE',
     'MODEL2VR_MAME_DRIVE_TRACE','MODEL2VR_MAME_SCENE_TRACE'
@@ -104,6 +107,8 @@ try {
     if ($CaptureDirectory) {
         $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
         Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_TRACE' (Join-Path $CaptureDirectory 'camera.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_START_SECONDS' ([string]$CameraStartSeconds)
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES' ([string]$CameraSampleParses)
         Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE' (Join-Path $CaptureDirectory 'drive-timeline.tsv')
         Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS' ([string]$DriveStartSeconds)
         if ($WheelProbeId) {

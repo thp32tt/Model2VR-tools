@@ -30,5 +30,27 @@ int main(){
     probe.Begin();CHECK(probe.Active());
     for(int i=0;i<65;++i)probe.Capture(obj,3,i,view,center,src);
     CHECK(!probe.Active()&&!probe.Seal(true,3,0));
+    std::fclose(f);
+    CHECK(DaytonaCameraOption(nullptr,60,1,60)==60);
+    CHECK(DaytonaCameraOption("1",60,1,60)==1&&DaytonaCameraOption("60",60,1,60)==60);
+    CHECK(DaytonaCameraOption("0",60,1,60)==-1&&DaytonaCameraOption("61",60,1,60)==-1);
+    CHECK(DaytonaCameraOption("-1",0,0,86400)==-1&&DaytonaCameraOption(" 2",0,0,86400)==-1);
+    CHECK(DaytonaCameraOption("86400",0,0,86400)==86400&&DaytonaCameraOption("86401",0,0,86400)==-1);
+    CHECK(DaytonaCameraOption("99999999999999999",0,0,86400)==-1);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe delayed(f,10,2);
+    for(int i=0;i<3;++i){delayed.Begin(9);CHECK(!delayed.Active());}
+    delayed.Begin(10);CHECK(delayed.Active());
+    delayed.Capture(obj,3,0,view,center,src);CHECK(delayed.Seal(true,10,0));
+    delayed.Begin(10);CHECK(!delayed.Active());
+    delayed.Begin(11);CHECK(delayed.Active());
+    delayed.Capture(obj,3,0,view,center,src);CHECK(!delayed.Seal(true,9,0));
+    delayed.Begin(9);CHECK(!delayed.Active());
+    delayed.Begin(10);CHECK(!delayed.Active());
+    delayed.Begin(10);CHECK(delayed.Active());
+    delayed.Capture(obj,3,0,view,center,src);CHECK(delayed.Seal(true,10,1));
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA1\tdaytona\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t4\t10\t0\t1\t1\n"));
     std::fclose(f);return 0;
 }

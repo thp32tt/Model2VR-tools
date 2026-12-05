@@ -94,7 +94,7 @@ def patch_video(original):
     s=replace_once(s,"\t/* reset the polygon list index */",
         "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
         "\t\tmodel2vr_mame::DaytonaPreclipEnabled() ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
-        "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin();\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin(machine().time().seconds());\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
         "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"
