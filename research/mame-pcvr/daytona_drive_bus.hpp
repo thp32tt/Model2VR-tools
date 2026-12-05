@@ -58,6 +58,24 @@ public:
         ++count_;seconds_=sec;attoseconds_=atto;return true;
     }
 };
+// Lifecycle markers identify emulated time discontinuities, not torque.
+enum class DaytonaDriveLifecycle : unsigned { Pause=0, Resume=1, Reset=2, Postload=3, Exit=4 };
+inline bool DaytonaDriveBoundary(char kind,unsigned channel) noexcept {
+    return kind=='L'&&(channel==2||channel==3);
+}
+inline bool DaytonaDriveEventValid(char kind,unsigned channel,unsigned value,unsigned source) noexcept {
+    const bool bus=(channel>=0x20&&channel<=0x2f)||(channel>=0x40&&channel<=0x4f)||
+                   (channel>=0x80&&channel<=0x83);
+    const bool output=((channel>=0x20&&channel<=0x27&&channel!=0x23)||
+                       (channel>=0x40&&channel<=0x47));
+    const bool control=((channel>=0x20&&channel<=0x22)||(channel>=0x40&&channel<=0x42));
+    return value<=255&&(((kind=='C'||kind=='P')&&channel==0&&source==0)||
+                         (kind=='O'&&output&&source==0)||
+                         (kind=='T'&&control&&source==0&&value<=1)||
+                         ((kind=='R'||kind=='W')&&bus&&source==0)||
+                         (kind=='A'&&channel<4&&source<4)||
+                         (kind=='L'&&channel<=4&&value==0&&source==0));
+}
 // Optional single chronology for real original callbacks. No inferred motor
 // meaning: C=main command, P=board 1 port D, R/W=Z80 bus, A=cabinet ADC/gear.
 // O=original 315-5296 port callback (0x20..27 or 0x40..47, excluding 0x23=P),
@@ -80,34 +98,29 @@ public:
     bool Record(char kind,unsigned channel,unsigned value,unsigned source,
                 std::int64_t sec,std::int64_t atto) noexcept {
         if(!file_||stopped_||count_>=DaytonaDriveBusTrace::Limit)return false;
-        const bool bus=(channel>=0x20&&channel<=0x2f)||(channel>=0x40&&channel<=0x4f)||
-                       (channel>=0x80&&channel<=0x83);
-        const bool output=((channel>=0x20&&channel<=0x27&&channel!=0x23)||
-                           (channel>=0x40&&channel<=0x47));
-        const bool control=((channel>=0x20&&channel<=0x22)||(channel>=0x40&&channel<=0x42));
-        const bool valid=((kind=='C'||kind=='P')&&channel==0&&source==0)||
-                         (kind=='O'&&output&&source==0)||
-                         (kind=='T'&&control&&source==0&&value<=1)||
-                         ((kind=='R'||kind=='W')&&bus&&source==0)||
-                         (kind=='A'&&channel<4&&source<4);
-        if(!valid||value>255||sec<0||atto<0||atto>=1000000000000000000LL||
-           (observed_&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_)))){
+        const bool boundary=DaytonaDriveBoundary(kind,channel);
+        if(!DaytonaDriveEventValid(kind,channel,value,source)||sec<0||atto<0||
+           atto>=1000000000000000000LL||
+           (observed_&&!boundary&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_)))){
             stopped_=true;return false;
         }
-        // Arm on emulated time, not wall time. This permits a bounded
-        // race-only capture without exhausting the trace during boot.
-        if(sec<start_sec_)return true;
+        // Arm once on emulated time. Once recording, preserve explicit reset/
+        // postload boundaries even when the restored clock precedes the arm time.
+        if(!observed_&&sec<start_sec_)return true;
+        if(boundary)cabinet_.fill(1024);
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE2\tdaytona\n")<0){stopped_=true;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE3\tdaytona\n")<0){stopped_=true;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
             stopped_=true;return false;
         }
         if(kind=='A')cabinet_[channel]=code;
-        ++count_;return true;
+        ++count_;
+        if(kind=='L'&&channel==4)stopped_=true;
+        return true;
     }
 };
 inline std::int64_t DaytonaTimelineStart(const char* value) noexcept {
@@ -136,6 +149,9 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
     };
     static Sink sink;
     sink.trace.Record(kind,channel,value,source,sec,atto);
+}
+inline void RecordDaytonaDriveLifecycle(DaytonaDriveLifecycle event,std::int64_t sec,std::int64_t atto) noexcept {
+    RecordDaytonaTimeline('L',static_cast<unsigned>(event),0,0,sec,atto);
 }
 inline void RecordDaytonaDriveTransaction(bool write,unsigned address,unsigned data,std::int64_t sec,std::int64_t atto) noexcept {
     struct Sink {

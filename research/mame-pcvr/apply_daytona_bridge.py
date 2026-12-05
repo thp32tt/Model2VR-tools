@@ -116,7 +116,7 @@ def patch_header(original):
         "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;")
     s=replace_once(s,"\tvoid render_frame_start();",
         "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();\n"
-        "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_postload();")
+        "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_exit();\n\tvoid daytona_wheel_postload();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
@@ -147,22 +147,34 @@ def patch_driver(original):
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tmachine().add_notifier(MACHINE_NOTIFY_PAUSE, machine_notify_delegate(&model2_state::daytona_wheel_pause, this));\n"
         "\t\tmachine().add_notifier(MACHINE_NOTIFY_RESUME, machine_notify_delegate(&model2_state::daytona_wheel_resume, this));\n"
-        "\t\tmachine().add_notifier(MACHINE_NOTIFY_EXIT, machine_notify_delegate(&model2_state::daytona_wheel_pause, this));\n"
+        "\t\tmachine().add_notifier(MACHINE_NOTIFY_EXIT, machine_notify_delegate(&model2_state::daytona_wheel_exit, this));\n"
         "\t\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload), this));\n\t}")
     s=replace_once(s,"void model2_state::machine_reset()\n{",
         "void model2_state::daytona_wheel_pause()\n{\n"
+        "\tconst auto t=machine().time();\n"
+        "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Pause,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(true);\n"
         "\tdaytona_scene_pause(true);\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::daytona_wheel_resume()\n{\n"
+        "\tconst auto t=machine().time();\n"
+        "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Resume,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
         "\tdaytona_scene_pause(false);\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
+        "void model2_state::daytona_wheel_exit()\n{\n"
+        "\tconst auto t=machine().time();\n"
+        "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
+        "\tdaytona_wheel_pause();\n}\n\n"
         "void model2_state::daytona_wheel_postload()\n{\n"
+        "\tconst auto t=machine().time();\n"
+        "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Postload,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::machine_reset()\n{\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tconst auto t=machine().time();\n"
+        "\t\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Reset,t.seconds(),t.attoseconds());\n"
         "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"
         "\t\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
         "\t\tdaytona_preclip_invalidate();\n\t}")
