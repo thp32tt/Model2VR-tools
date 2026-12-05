@@ -4,7 +4,7 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
-static bool tracked=true,fail_right=false,anchor_tracked=true;
+static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
@@ -28,7 +28,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i
     *n=2;s->viewStateFlags=tracked?15:3;
     for(unsigned e=0;e<2;++e){
         v[e].pose.orientation.w=1;v[e].pose.position={e==0?-.032f:.032f,1.5f,0};
-        v[e].fov={-.785398f,.785398f,.785398f,-.785398f};
+        v[e].fov=flip_fov?XrFovf{.785398f,-.785398f,.785398f,-.785398f}:
+            XrFovf{-.785398f,.785398f,.785398f,-.785398f};
     }return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainImageAcquireInfo*,uint32_t* i){
@@ -51,6 +52,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
             if(j!=0||p->viewCount!=2||p->space!=space||p->views[0].pose.position.y!=1.5f||
                p->views[1].subImage.swapchain!=right)return XR_ERROR_VALIDATION_FAILURE;
             for(unsigned e=0;e<2;++e){
+                if((p->views[e].fov.angleLeft>p->views[e].fov.angleRight)!=flip_fov)
+                    return XR_ERROR_VALIDATION_FAILURE;
                 const auto& rect=p->views[e].subImage.imageRect.extent;
                 if(rect.width!=expected_extents[e].width||rect.height!=expected_extents[e].height)
                     return XR_ERROR_VALIDATION_FAILURE;
@@ -149,10 +152,14 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==10&&submitted==0);
     targets[1].width=targets[1].height=128;expected_extents[1]={128,128};
-    tracked=false;count=0;CHECK(fresh(3));
+    flip_fov=true;count=0;CHECK(fresh(3));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(count==10&&submitted==1);
+    flip_fov=false;
+    tracked=false;count=0;CHECK(fresh(4));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);
     CHECK(count==4&&calls[3]==10&&submitted==0);
-    tracked=true;fail_right=true;count=0;CHECK(fresh(4));
+    tracked=true;fail_right=true;count=0;CHECK(fresh(5));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==9&&calls[7]==8&&calls[8]==10&&submitted==0);
     fail_right=false;
@@ -165,7 +172,7 @@ int main(){
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
-    count=0;CHECK(fresh(5));
+    count=0;CHECK(fresh(6));
     DaytonaSceneStatus observation{};
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::Submitted);

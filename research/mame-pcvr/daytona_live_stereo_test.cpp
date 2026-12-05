@@ -58,6 +58,26 @@ int main(){
     for(auto& e:rotated)e.orientation_xyzw={0,std::sin(.1),0,std::cos(.1)};
     CHECK(BuildLiveStereo(*source,profile,rotated,packet));
     CHECK(packet.triangles[0].vertices[0].clip[0][0]!=v.clip[0][0]);
+    // Off-axis frusta can lie entirely on one side of the optical axis;
+    // reversed bounds intentionally flip the corresponding content axis.
+    auto off_axis=eyes;
+    off_axis[0].fov_tangents={.1,1.1,-.9,-.1};
+    CHECK(BuildLiveStereo(*source,profile,off_axis,packet));
+    DaytonaEye asymmetric{{0,0,0},{0,0,0,1},{.1,1.1,-.9,-.1}};
+    CHECK(NormalizeEye(asymmetric));
+    std::array<float,4> projected{};
+    CHECK(ProjectDaytonaEye(asymmetric,{.1,-.9,-1},.01,100,projected));
+    CHECK(std::abs(projected[0]+1)<1e-6&&std::abs(projected[1]+1)<1e-6);
+    CHECK(ProjectDaytonaEye(asymmetric,{1.1,-.1,-1},.01,100,projected));
+    CHECK(std::abs(projected[0]-1)<1e-6&&std::abs(projected[1]-1)<1e-6);
+    auto flipped=asymmetric;
+    std::swap(flipped.fov_tangents[0],flipped.fov_tangents[1]);
+    std::swap(flipped.fov_tangents[2],flipped.fov_tangents[3]);
+    CHECK(NormalizeEye(flipped));
+    CHECK(ProjectDaytonaEye(flipped,{.1,-.9,-1},.01,100,projected));
+    CHECK(std::abs(projected[0]-1)<1e-6&&std::abs(projected[1]-1)<1e-6);
+    flipped.fov_tangents[1]=flipped.fov_tangents[0];
+    CHECK(!NormalizeEye(flipped));
     auto invalid=eyes;invalid[1].orientation_xyzw={0,0,0,0};
     CHECK(!BuildLiveStereo(*source,profile,invalid,packet)&&packet.frame==20);
     auto bad=profile;bad.axes={1,1,-3};CHECK(!BuildLiveStereo(*source,bad,eyes,packet));

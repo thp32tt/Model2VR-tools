@@ -38,7 +38,10 @@ void Run(DaytonaViewProfile profile) noexcept {
                     report("exit request failed");status.store(DAYTONA_BRIDGE_ERROR);return;
                 }
             }
-            if(exiting&&std::chrono::steady_clock::now()>=deadline)break;
+            if(exiting&&std::chrono::steady_clock::now()>=deadline){
+                report("exit deadline exceeded");runtime.Close();
+                status.store(DAYTONA_BRIDGE_ERROR);return;
+            }
             // The XR owner alone changes settings. Preserve MAME's desktop
             // input bindings; no control actions while unfocused.
             DWORD foreground_pid=0;

@@ -114,6 +114,12 @@ class DaytonaXrRuntime {
             if(r==XR_EVENT_UNAVAILABLE)return true;
             if(r!=XR_SUCCESS)return Fail();
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){exit_=true;return true;}
+            // A dropped lifecycle or reference-space event invalidates the
+            // recenter/session history. Do not continue with a stale anchor.
+            if(event.type==XR_TYPE_EVENT_DATA_EVENTS_LOST){
+                std::cerr<<"DaytonaVR: OpenXR event loss; stopping projection\n";
+                return Fail();
+            }
             if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
                 if(e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&

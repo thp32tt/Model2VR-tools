@@ -18,7 +18,9 @@ inline bool NormalizeEye(DaytonaEye& e){
     for(auto& x:e.orientation_xyzw)x/=std::sqrt(norm);
     const auto& f=e.fov_tangents;
     for(double x:f)if(!std::isfinite(x)||std::abs(x)>100)return false;
-    return f[0]<0&&f[1]>0&&f[2]<0&&f[3]>0&&f[1]-f[0]>=1e-4&&f[3]-f[2]>=1e-4;
+    // OpenXR 1.1 §2.20 permits off-axis and reversed bounds (flipped
+    // content). Keep signed spans in ProjectDaytonaEye, never sort them.
+    return std::abs(f[1]-f[0])>=1e-4&&std::abs(f[3]-f[2])>=1e-4;
 }
 inline std::array<double,3> Cross(const std::array<double,3>& a,const std::array<double,3>& b){
     return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};
