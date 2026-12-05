@@ -69,11 +69,13 @@ int main(){
     previous=0x60;gear=0;generation=0;
     CHECK(paused.Publish(p.id,axes,13,0,7,t));
     CHECK(paused.Publish(p.id,axes,13,64,7,t));
-    paused.SetSuspended(true);
+    paused.SetSuspended(true,t);
     CHECK(!paused.Read(t).fresh&&paused.ReadGear(false,t).count==0);
     CHECK(!paused.Publish(p.id,axes,13,0,7,t));
-    paused.SetSuspended(true);
-    paused.SetSuspended(false);
+    paused.SetSuspended(true,t);
+    paused.SetSuspended(false,t);
+    CHECK(!paused.Read(t).fresh);
+    CHECK(!paused.Publish(p.id,axes,13,64,7,t-std::chrono::milliseconds(1)));
     CHECK(!paused.Read(t).fresh);
     CHECK(paused.Publish(p.id,axes,13,64,7,t));
     gear=StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation);

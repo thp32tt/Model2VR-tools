@@ -64,6 +64,8 @@ if ($WheelProbeId -and ($WheelProbeId.Length -gt 1024 -or $WheelProbeId -match '
 }
 if ($CaptureDirectory) {
     $driveCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaDriveCheck.exe') $false
+    $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
+    if ($WheelProbeId) { $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false }
     $CaptureDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CaptureDirectory)
     if (Test-Path -LiteralPath $CaptureDirectory) { throw 'Capture directory already exists; choose a new path.' }
 }
@@ -153,6 +155,34 @@ try {
             } finally { $ErrorActionPreference=$previousPreference }
         } else {
             Write-Warning 'No drive timeline file; check capture start time and game log.'
+        }
+    }
+    if ($CaptureDirectory) {
+        # Read-only independent evidence checks; neither a missing trace nor a
+        # metadata match changes the real game exit or proves hardware success.
+        function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report) {
+            if (!(Test-Path -LiteralPath $Trace -PathType Leaf)) {
+                Write-Warning "No capture file: $Trace"; return
+            }
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $lines=@(& $Tool @Arguments 2>&1)
+                $code=$LASTEXITCODE
+                if ($code -ne 0) { Write-Warning "Capture report rejected ($code): $Trace"; return }
+                $lines | ForEach-Object { $_.ToString() } |
+                    Set-Content -LiteralPath $Report -Encoding UTF8 -ErrorAction Stop
+            } catch { Write-Warning "Capture report failed: $_" }
+            finally { $ErrorActionPreference=$previousPreference }
+        }
+        $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
+        Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt')
+        if ($Mode -eq 'VR') {
+            Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
+        }
+        if ($WheelProbeId) {
+            $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
+            Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
         }
     }
     if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }

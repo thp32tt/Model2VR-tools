@@ -53,18 +53,22 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
     }
     Require(in.eof()&&!in.bad()&&!records.empty(),"no complete camera records");return records;
 }
+enum class Match { Absent, Mixed, Match };
+Match MatchRecord(const Record& r,const DaytonaViewProfile& p){
+    bool found=false;
+    for(const auto& g:r.groups){
+        const auto q=ConvertDaytonaBridgeProfile(g.p);
+        if(!SameDaytonaView(p,q.window,q.viewport,q.center))continue;
+        if(!DaytonaObjectFocusMatches(p,g.kind==1,q.focus[0],q.focus[1]))return Match::Mixed;
+        found=true;
+    }
+    return found?Match::Match:Match::Absent;
+}
 bool Candidate(const Record& r,const Group& g){
     const auto& p=g.p;
     if(g.kind!=1||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
        std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6)return false;
-    // Match the actual BuildLiveStereo selection rule: same viewport and
-    // center cannot contain an unknown/direct group or a different focus.
-    for(const auto& other:r.groups){const auto& q=other.p;
-        if(q.window==p.window&&std::equal(q.viewport,q.viewport+4,p.viewport)&&
-           std::equal(q.center,q.center+2,p.center)&&
-           (other.kind!=1||q.focus[0]!=p.focus[0]||q.focus[1]!=p.focus[1]))return false;
-    }
-    return true;
+    return MatchRecord(r,ConvertDaytonaBridgeProfile(p))==Match::Match;
 }
 void Prefix(std::ostream& out,const DaytonaBridgeProfile& p){
     out<<p.window;for(auto v:p.viewport)out<<' '<<v;for(auto v:p.center)out<<' '<<v;
@@ -77,6 +81,20 @@ void Inspect(const std::vector<Record>& records){
         std::cout<<r.id<<'\t'<<i+1<<'\t'<<(Candidate(r,g)?"CANDIDATE":"REJECTED")<<'\t';
         Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\n';}
     std::cout<<"Observed metadata only; camera axes and metric calibration UNTESTED\n";
+}
+void MatchTrace(const std::vector<Record>& records,const DaytonaViewProfile& p){
+    unsigned matched=0,mixed=0,absent=0;
+    std::cout<<"parse\tmetadata_match\n";
+    for(const auto& r:records){
+        const auto result=MatchRecord(r,p);
+        const char* label="ABSENT";
+        if(result==Match::Match){++matched;label="MATCH";}
+        else if(result==Match::Mixed){++mixed;label="MIXED_OR_FOCUS_MISMATCH";}
+        else ++absent;
+        std::cout<<r.id<<'\t'<<label<<'\n';
+    }
+    std::cout<<"matched\t"<<matched<<"\nmixed\t"<<mixed<<"\nabsent\t"<<absent
+        <<"\nMetadata only; actual live geometry, camera axes and metric calibration UNTESTED\n";
 }
 void WriteNew(const std::filesystem::path& path,const std::string& profile){
 #ifdef _WIN32
@@ -93,6 +111,11 @@ template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){
             Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
+        if(argc==4&&std::filesystem::path(argv[1])=="--match"){
+            DaytonaBridgeProfile p{};
+            Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[2]),p),"invalid camera profile");
+            MatchTrace(ReadTrace(std::filesystem::path(argv[3])),ConvertDaytonaBridgeProfile(p));return 0;
+        }
         if(argc==12&&std::filesystem::path(argv[1])=="--build"){
             const auto records=ReadTrace(std::filesystem::path(argv[2]));
             std::int64_t id=0;unsigned index=0;
@@ -110,7 +133,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
         DaytonaBridgeProfile p{};
         Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[1]),p),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

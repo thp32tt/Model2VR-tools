@@ -20,6 +20,14 @@ struct DaytonaViewProfile {
     std::array<int,3> axes{};
     double units_per_m=0,near_m=0,far_m=0;
 };
+// Shared selection contract for the actual stereo producer and capture checker.
+inline bool SameDaytonaView(const DaytonaViewProfile& p,int window,
+    const std::array<int,4>& viewport,const std::array<int,2>& center) noexcept {
+    return p.window==window&&p.viewport==viewport&&p.center==center;
+}
+inline bool DaytonaObjectFocusMatches(const DaytonaViewProfile& p,bool object,float fx,float fy) noexcept {
+    return object&&fx==p.focus[0]&&fy==p.focus[1];
+}
 inline bool Bounded(double x){return std::isfinite(x)&&std::abs(x)<=1e12;}
 inline bool ValidateView(const DaytonaViewProfile& p){
     if(p.window<0||p.window>255||!Bounded(p.focus[0])||!Bounded(p.focus[1])||

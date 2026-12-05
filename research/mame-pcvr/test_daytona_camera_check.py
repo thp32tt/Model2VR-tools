@@ -42,6 +42,19 @@ with tempfile.TemporaryDirectory() as tmp:
     cli(*args)
     assert output.read_text().split() == "0 0 0 495 383 248 192 240 250 1 2 -3 1 0.01 100".split()
     cli(output)
+    match = cli("--match", output, trace)
+    assert b"1\tMATCH" in match and b"matched\t1" in match
+    mixed = raw.replace("G\t1\t", "G\t0\t")
+    absent = raw.replace("G\t0\t", "G\t2\t")
+    second = mixed.split("\n", 1)[1].replace("BEGIN\t1\t", "BEGIN\t2\t").replace("END\t1", "END\t2")
+    third = absent.split("\n", 1)[1].replace("BEGIN\t1\t", "BEGIN\t3\t").replace("END\t1", "END\t3")
+    trace.write_bytes((raw + second + third).encode())
+    match = cli("--match", output, trace)
+    assert b"2\tMIXED_OR_FOCUS_MISMATCH" in match and b"3\tABSENT" in match
+    assert b"matched\t1" in match and b"mixed\t1" in match and b"absent\t1" in match
+    trace.write_bytes((raw + second[:-1]).encode())
+    assert not cli("--match", output, trace, expected=1)
+    trace.write_bytes(raw.encode())
     prior = output.read_bytes()
     cli(*args, expected=1)
     assert output.read_bytes() == prior

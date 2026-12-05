@@ -69,9 +69,9 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                 const auto& prev=s.polygons[idx-1];
                 if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return false;
             }
-            if(poly.window!=p.window||poly.viewport!=p.viewport||poly.center!=p.center)continue;
-            if(poly.source.kind!=GeometryKind::Object||poly.source.focus_x!=p.focus[0]||
-                poly.source.focus_y!=p.focus[1])return false;
+            if(!SameDaytonaView(p,poly.window,poly.viewport,poly.center))continue;
+            if(!DaytonaObjectFocusMatches(p,poly.source.kind==GeometryKind::Object,
+                poly.source.focus_x,poly.source.focus_y))return false;
             for(float x:poly.source.matrix)if(!std::isfinite(x))return false;
             Triangle t;
             t.polygon=idx;t.bucket=static_cast<std::uint16_t>(poly.bucket);
