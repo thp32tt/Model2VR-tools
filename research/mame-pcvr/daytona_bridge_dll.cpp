@@ -86,11 +86,11 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const Da
 }
 extern "C" __declspec(dllexport) uint64_t DAYTONA_BRIDGE_CALL DaytonaVRSceneEpoch(){
     if(status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load())return 0;
-    return box.ProducerEpoch();
+    return box.SubscriberEpoch();
 }
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(const DaytonaBridgeFrame* f,uint64_t epoch){
     if(!epoch||status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load()||
-       box.ProducerEpoch()!=epoch)return 0;
+       box.SubscriberEpoch()!=epoch)return 0;
     auto scene=ImportBridgeFrame(f);
     if(!scene||stop_requested.load())return 0;
     // Publish rechecks the original token under the mailbox lock. Never

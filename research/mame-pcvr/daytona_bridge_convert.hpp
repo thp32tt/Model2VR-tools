@@ -68,6 +68,16 @@ inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
 inline bool ExportBridgeFrameForEpoch(const LiveScene& s,uint64_t epoch,DaytonaBridgePublishEpoch publish){
     return epoch&&publish&&ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){return publish(f,epoch);});
 }
+// A complete source snapshot can age while converting its polygon buffer.
+// Check its original source lease immediately before the synchronous ABI
+// call; do not renew the lease just because conversion has finished.
+inline bool ExportBridgeLeaseForEpoch(DaytonaSceneMailbox& source,const DaytonaSceneLease& lease,
+    uint64_t frame,uint64_t remote,DaytonaBridgePublishEpoch publish){
+    if(!remote||!publish||!lease.scene||lease.scene->frame!=frame||!source.Valid(lease))return false;
+    return ExportBridgeFrameWith(*lease.scene,[&](const DaytonaBridgeFrame* f){
+        return source.Valid(lease)?publish(f,remote):0;
+    });
+}
 inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f){
     if(!f||!BridgeFrameShape(*f))return {};
     try{

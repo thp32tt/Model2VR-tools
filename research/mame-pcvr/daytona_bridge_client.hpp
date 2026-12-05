@@ -90,8 +90,9 @@ public:
         }
         if(old_epoch!=producer_.Epoch())
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
-        auto snapshot=DaytonaScenes().Acquire(producer_.Epoch());
-        return snapshot&&snapshot->frame==frame&&ExportBridgeFrameForEpoch(*snapshot,producer_.RemoteEpoch(),publish_);
+        auto& source=DaytonaScenes();
+        const auto lease=source.AcquireLease(producer_.Epoch());
+        return ExportBridgeLeaseForEpoch(source,lease,frame,producer_.RemoteEpoch(),publish_);
     }
     // Called by the same MAME owner as Forward, never concurrently with
     // export of a scene. Reset the source epoch and revoke DLL-side leases.

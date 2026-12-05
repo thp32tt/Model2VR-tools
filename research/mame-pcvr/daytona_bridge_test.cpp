@@ -47,13 +47,13 @@ int main(){
     // previously acquired lease without destroying the XR subscription.
     DaytonaSceneMailbox destination;
     const auto xr_epoch=destination.Subscribe();
-    if(!destination.Publish(xr_epoch,std::make_unique<LiveScene>(s)))return 20;
+    if(destination.SubscriberEpoch()!=xr_epoch||!destination.Publish(xr_epoch,std::make_unique<LiveScene>(s)))return 20;
     const auto lease=destination.AcquireLease(xr_epoch,std::chrono::seconds(5));
     if(!destination.Valid(lease))return 21;
     auto rewind=std::make_unique<LiveScene>(s);rewind->frame=2;
     if(destination.Publish(xr_epoch,std::make_unique<LiveScene>(*rewind)))return 22;
     destination.InvalidateTimeline();
-    if(destination.Valid(lease)||destination.Acquire(xr_epoch)||destination.ProducerEpoch()!=xr_epoch)return 23;
+    if(destination.Valid(lease)||destination.Acquire(xr_epoch)||destination.ProducerEpoch()!=xr_epoch||destination.SubscriberEpoch()!=xr_epoch)return 23;
     if(!destination.Publish(xr_epoch,std::move(rewind))||destination.Valid(lease))return 24;
     const auto fresh=destination.AcquireLease(xr_epoch);
     if(!fresh.scene||fresh.scene->frame!=2||!destination.Valid(fresh))return 25;
@@ -77,15 +77,27 @@ int main(){
        destination.Publish(next_xr,std::make_unique<LiveScene>(s)))return 31;
     const auto after_stop=destination.Subscribe();
     if(!after_stop||after_stop==next_xr||destination.Valid(stop_lease))return 32;
-    if(!destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 33;
+    if(destination.SubscriberEpoch()!=after_stop||!destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 33;
     const auto closing_lease=destination.AcquireLease(after_stop,std::chrono::seconds(5));
     destination.DisableSubscriptions();destination.DisableSubscriptions();
     // An XR READY arriving after Stop must not recreate the subscriber.
-    if(destination.Subscribe()||destination.ProducerEpoch()||destination.Valid(closing_lease)||
+    if(destination.Subscribe()||destination.ProducerEpoch()||destination.SubscriberEpoch()||destination.Valid(closing_lease)||
        destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 34;
     destination.EnableSubscriptions();const auto new_start=destination.Subscribe();
     if(!new_start||new_start==after_stop||destination.Valid(closing_lease)||
        destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 35;
+    if(destination.SubscriberEpoch()!=new_start||!destination.Publish(new_start,std::make_unique<LiveScene>(s)))return 36;
+    const auto export_lease=destination.AcquireLease(new_start,std::chrono::seconds(5));
+    received_epoch=0;
+    auto expired_lease=export_lease;expired_lease.expires=std::chrono::steady_clock::now()-std::chrono::seconds(1);
+    if(ExportBridgeLeaseForEpoch(destination,expired_lease,s.frame,42,AcceptEpoch)||received_epoch||
+       ExportBridgeLeaseForEpoch(destination,export_lease,s.frame+1,42,AcceptEpoch)||received_epoch||
+       ExportBridgeLeaseForEpoch(destination,export_lease,s.frame,0,AcceptEpoch)||received_epoch)return 37;
+    if(!ExportBridgeLeaseForEpoch(destination,export_lease,s.frame,43,AcceptEpoch)||received_epoch!=43)return 38;
+    destination.InvalidateTimeline();received_epoch=0;
+    if(destination.SubscriberEpoch()!=new_start||ExportBridgeLeaseForEpoch(destination,export_lease,s.frame,43,AcceptEpoch)||received_epoch)return 39;
+    destination.Unsubscribe(new_start);
+    if(destination.SubscriberEpoch())return 40;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
     if(imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12)return 2;
     if(ExportBridgeFrame(s,BadVersion))return 3;
