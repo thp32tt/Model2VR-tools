@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_drive_bus.hpp"
+#include <charconv>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <string_view>
+#include <vector>
+using namespace model2vr_mame;
+namespace {
+void Require(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
+template<class T> T Number(std::string_view field){
+    T v{};const auto result=std::from_chars(field.data(),field.data()+field.size(),v);
+    Require(!field.empty()&&result.ec==std::errc{}&&result.ptr==field.data()+field.size(),"invalid numeric field");
+    return v;
+}
+std::array<std::string_view,7> Fields(const std::string& line){
+    std::array<std::string_view,7> fields{};
+    std::string_view remaining(line);
+    for(std::size_t i=0;i<fields.size();++i){
+        const auto pos=remaining.find('\t');
+        if(i+1==fields.size()){Require(pos==std::string_view::npos,"too many fields");fields[i]=remaining;}
+        else{Require(pos!=std::string_view::npos,"missing field");fields[i]=remaining.substr(0,pos);remaining.remove_prefix(pos+1);}
+    }
+    return fields;
+}
+struct Segment{
+    std::uint64_t first=0,last=0;
+    std::int64_t startSec=0,startAtto=0,endSec=0,endAtto=0;
+};
+void Inspect(const std::filesystem::path& path){
+    Require(std::filesystem::is_regular_file(path),"not a regular timeline trace");
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline trace");
+    in.seekg(0);
+    std::string line;
+    auto next=[&](){
+        if(!std::getline(in,line))return false;
+        Require(!in.eof()&&line.size()<=128&&line.find('\0')==std::string::npos,"partial or invalid timeline row");
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        return true;
+    };
+    Require(next(),"missing timeline header");
+    unsigned version=0;
+    if(line=="M2DRIVETIMELINE1\tdaytona")version=1;
+    else if(line=="M2DRIVETIMELINE2\tdaytona")version=2;
+    else if(line=="M2DRIVETIMELINE3\tdaytona")version=3;
+    Require(version!=0,"unknown timeline format");
+    std::uint64_t count=0;
+    std::int64_t sec=0,atto=0;
+    bool exit=false;
+    std::map<std::pair<char,unsigned>,std::uint64_t> counts;
+    std::vector<Segment> segments;
+    while(next()){
+        Require(!exit&&count<DaytonaDriveBusTrace::Limit,"row after exit or row limit exceeded");
+        const auto f=Fields(line);
+        const auto id=Number<std::uint64_t>(f[0]);
+        const auto s=Number<std::int64_t>(f[1]),t=Number<std::int64_t>(f[2]);
+        Require(f[3].size()==1,"invalid event kind");
+        const char kind=f[3][0];
+        const auto channel=Number<unsigned>(f[4]),value=Number<unsigned>(f[5]),source=Number<unsigned>(f[6]);
+        Require(id==count+1&&s>=0&&t>=0&&t<1000000000000000000LL,"invalid sequence or timestamp");
+        Require(DaytonaDriveEventValid(kind,channel,value,source)&&
+                (version>=2||(kind!='O'&&kind!='T'))&&(version>=3||kind!='L'),"invalid event for timeline version");
+        const bool boundary=DaytonaDriveBoundary(kind,channel);
+        Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
+        if(!count||boundary)segments.push_back({id,id,s,t,s,t});
+        auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
+        ++counts[{kind,channel}];
+        ++count;sec=s;atto=t;
+        exit=kind=='L'&&channel==4;
+    }
+    Require(in.eof()&&!in.bad()&&count>0,"empty or unreadable timeline");
+    // Only emit results after complete structural validation. A valid prefix
+    // without terminal exit is still useful but never proof of completeness.
+    std::cout<<"version\t"<<version<<"\nrows\t"<<count<<"\nsegments\t"<<segments.size()
+             <<"\ntermination\t"<<(exit?"EXIT_RECORDED":count==DaytonaDriveBusTrace::Limit?"LIMIT_REACHED":"UNKNOWN")<<'\n';
+    std::cout<<"segment\tfirst_row\tlast_row\tstart_sec\tstart_atto\tend_sec\tend_atto\n";
+    for(std::size_t i=0;i<segments.size();++i){const auto& g=segments[i];
+        std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
+    std::cout<<"event\tchannel\tobservations\n";
+    for(const auto& entry:counts)std::cout<<entry.first.first<<'\t'<<entry.first.second<<'\t'<<entry.second<<'\n';
+    std::cout<<"Raw emulated observations only; motor protocol and FFB UNTESTED\n";
+}
+template<class Char> int Run(int argc,Char** argv){
+    if(argc!=2){std::cerr<<"Usage: DaytonaDriveCheck <drive-timeline.tsv>\n";return 2;}
+    try{Inspect(std::filesystem::path(argv[1]));return 0;}
+    catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+}
+}
+#ifdef _WIN32
+int wmain(int argc,wchar_t** argv){return Run(argc,argv);}
+#else
+int main(int argc,char** argv){return Run(argc,argv);}
+#endif

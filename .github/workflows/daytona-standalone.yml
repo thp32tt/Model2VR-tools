@@ -37,6 +37,8 @@ jobs:
           /tmp/daytona-camera
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
           /tmp/daytona-bus
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_check.cpp -o /tmp/daytona-drive-check
+          python3 test_daytona_drive_check.py /tmp/daytona-drive-check
           g++ -std=c++17 -Wall -Wextra -Werror -pthread daytona_bridge_test.cpp -o /tmp/daytona-bridge
           /tmp/daytona-bridge
           g++ -std=c++17 -Wall -Wextra -Werror daytona_bridge_producer_test.cpp -o /tmp/daytona-bridge-producer
@@ -151,6 +153,8 @@ jobs:
           python research/mame-pcvr/test_daytona_camera_check.py .\build\Release\DaytonaCameraCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_camera_probe_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python research/mame-pcvr/test_daytona_drive_check.py .\build\Release\DaytonaDriveCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
