@@ -44,7 +44,8 @@ class DaytonaXrRuntime {
     std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
     std::unique_ptr<DaytonaLiveRenderer> live_;
     bool Owner()const{return std::this_thread::get_id()==owner_;}
-    bool Fail(){error_=true;return false;}
+    void RevokeScene(){if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
+    bool Fail(){error_=true;RevokeScene();return false;}
     bool CreateGraphics(){
         PFN_xrGetD3D11GraphicsRequirementsKHR requirements=nullptr;
         if(XR_FAILED(xrGetInstanceProcAddr(instance_,"xrGetD3D11GraphicsRequirementsKHR",
@@ -141,12 +142,19 @@ class DaytonaXrRuntime {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
-                running_=true;recenter_.Request();break;
+                running_=true;recenter_.Request();
+                // Each running session gets fresh producer ownership. No
+                // scene captured before STOPPING may leak into the next READY.
+                epoch_=mailbox_.Subscribe();
+                if(!epoch_)return Fail();
+                last_scene_status_=DaytonaSceneStatus::NotEvaluated;
+                break;
             }
             case DaytonaSessionAction::End:
+                RevokeScene();
                 if(xrEndSession(session_)!=XR_SUCCESS)return Fail();
                 running_=false;break;
-            case DaytonaSessionAction::Exit:exit_=true;return true;
+            case DaytonaSessionAction::Exit:RevokeScene();exit_=true;return true;
             case DaytonaSessionAction::Lost:
                 std::cerr<<"DaytonaVR: OpenXR session loss pending\n";return Fail();
             default:break;
@@ -208,8 +216,6 @@ public:
             renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
             if(!renderer_->Initialize())return Fail();
             live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
-            epoch_=mailbox_.Subscribe();
-            if(!epoch_)return Fail();
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
             if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
                 std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
@@ -224,7 +230,7 @@ public:
     bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
-        if(!running_){exit_=true;return true;}
+        if(!running_){RevokeScene();exit_=true;return true;}
         if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
@@ -250,7 +256,7 @@ public:
     // destroy session from a different thread or during an active frame.
     void Close(){
         if(!Owner())return;
-        if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}
+        RevokeScene();
         live_.reset();renderer_.reset();
         menu_.Close();
         if(context_)context_->ClearState();

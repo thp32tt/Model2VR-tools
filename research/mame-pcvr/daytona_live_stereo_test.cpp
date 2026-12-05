@@ -90,7 +90,7 @@ int main(){
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
     DiagnosticD3D11Renderer renderer(d.Get(),c.Get());CHECK(renderer.Initialize());
-    DaytonaLiveRenderer live(box,renderer);
+    DaytonaLiveRenderer live(box,renderer,std::chrono::seconds(5));
     auto fresh=std::make_unique<LiveScene>(*source);fresh->frame=21;CHECK(box.Publish(epoch,std::move(fresh)));
     PreviewEyePair pair;CHECK(live.Render(epoch,profile,eyes,128,128,pair,true));
     CHECK(pair.frame==21&&pair.colors[0].Get()!=pair.colors[1].Get());
@@ -116,6 +116,17 @@ int main(){
     CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
 #endif
-    box.Unsubscribe(epoch);CHECK(!box.Acquire(epoch));
+    auto lease=box.AcquireLease(epoch,std::chrono::seconds(5));CHECK(lease.scene&&box.Valid(lease));
+    auto expired=lease;expired.expires={};CHECK(!box.Valid(expired));
+    CHECK(!box.AcquireLease(epoch,std::chrono::milliseconds(0)).scene);
+    auto successor=std::make_unique<LiveScene>(*source);successor->frame=lease.scene->frame+1;
+    CHECK(box.Publish(epoch,std::move(successor))&&box.Valid(lease));
+    CHECK(box.AcquireLease(epoch,std::chrono::seconds(5)).scene->frame==lease.scene->frame+1);
+    box.Unsubscribe(epoch);CHECK(!box.Acquire(epoch)&&!box.Valid(lease));
+    const auto restarted=box.Subscribe();CHECK(restarted&&restarted!=epoch&&!box.Valid(lease));
+    auto restart_scene=std::make_unique<LiveScene>(*source);restart_scene->frame=1;
+    CHECK(box.Publish(restarted,std::move(restart_scene)));
+    CHECK(box.AcquireLease(restarted,std::chrono::seconds(5)).scene->frame==1);
+    box.Unsubscribe(restarted);
     return 0;
 }

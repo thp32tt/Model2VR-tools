@@ -26,6 +26,14 @@ struct LiveScene {
     std::vector<LivePolygon> polygons;
     std::vector<std::uint8_t> material,background,foreground;
 };
+// A lease identifies the exact scene and its original publication deadline.
+// A newer scene may arrive while this frame is rendered; it must not renew
+// the age of this lease or invalidate a still-fresh in-flight scene.
+struct DaytonaSceneLease {
+    std::shared_ptr<const LiveScene> scene;
+    std::uint64_t epoch=0;
+    std::chrono::steady_clock::time_point expires{};
+};
 // One in-process subscriber. No borrowed MAME memory, no queue backlog.
 // Producer drops on contention rather than waiting for the XR consumer.
 class DaytonaSceneMailbox {
@@ -65,12 +73,20 @@ public:
         latest_.swap(snapshot);published_=Clock::now();
         return true;
     }
-    std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
+    DaytonaSceneLease AcquireLease(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
         std::lock_guard<std::mutex> lock(mutex_);
         if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0||
            Clock::now()-published_>max_age)return {};
-        return latest_;
+        return {latest_,epoch,published_+max_age};
+    }
+    bool Valid(const DaytonaSceneLease& lease) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return active_&&lease.scene&&lease.epoch==epoch_&&Clock::now()<=lease.expires;
+    }
+    std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
+        std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
+        return AcquireLease(epoch,max_age).scene;
     }
 };
 inline DaytonaSceneMailbox& DaytonaScenes() {

@@ -30,5 +30,7 @@ int main(){
     const auto ready=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready);
     CHECK(waiting!=rejected&&rejected!=failed&&failed!=ready&&waiting!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Ready)=="SCENE: BOTH EYES READY");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Expired)=="SCENE: FRAME EXPIRED");
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Expired)!=ready);
     return 0;
 }

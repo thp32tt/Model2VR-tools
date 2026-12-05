@@ -148,7 +148,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return tracking_unavailable();
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     PreviewEyePair pair;
-    const auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles);
+    DaytonaSceneLease lease;
+    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease);
+    if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;
     if(observation)*observation=scene_status;
     // A lost D3D11 device cannot recover by retrying the same renderer.
     // End this frame without layers and let the owner revoke the scene epoch.
@@ -169,7 +171,10 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         waited[e]=true;
         if(index[e]>=targets[e].images.size()){ok=false;break;}
     }
-    if(ok){
+    // A successful wait can take longer than the original scene lifetime.
+    // Release the waited images normally but do not copy or submit old pixels.
+    bool expired=ok&&!live.Valid(lease);
+    if(ok&&!expired){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
         ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&
             XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height,targets[1].format);
@@ -185,6 +190,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(xr.release(targets[e].chain,&ri)!=XR_SUCCESS)ok=false;
     }
     if(!ok)return end(false,DaytonaXrResult::SessionError);
+    // Release may also block. Never advertise the earlier Ready menu on an
+    // expired scene; refresh it independently after both releases.
+    if(expired||!live.Valid(lease)){
+        menu_ready=false;
+        const bool menu_ok=prepare_menu(DaytonaSceneStatus::Expired);
+        return end(false,menu_ok?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
+    }
     for(unsigned e=0;e<2;++e){
         auto& p=projection[e];p.type=XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
         // Submit the ORIGINAL runtime poses, not the camera-local transform.

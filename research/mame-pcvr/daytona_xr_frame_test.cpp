@@ -10,6 +10,8 @@ static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true;
 static XrSwapchain timeout_chain=XR_NULL_HANDLE;
 static unsigned timeouts_remaining=0;
+static DaytonaSceneMailbox* revoke_box=nullptr;
+static std::uint64_t revoke_epoch=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
@@ -43,6 +45,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainIma
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
     calls[count++]=c==left?5:c==right?7:12;if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
     if(c==timeout_chain&&timeouts_remaining){--timeouts_remaining;return XR_TIMEOUT_EXPIRED;}
+    if(c==right&&revoke_box){revoke_box->Unsubscribe(revoke_epoch);revoke_box=nullptr;}
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
@@ -96,7 +99,8 @@ int main(){
         D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
     DiagnosticD3D11Renderer renderer(d.Get(),c.Get());CHECK(renderer.Initialize());
     DaytonaSceneMailbox box;const auto epoch=box.Subscribe();CHECK(epoch);
-    DaytonaLiveRenderer live(box,renderer);
+    // WARP fixtures intentionally allow slow CI machines; production keeps 100 ms.
+    DaytonaLiveRenderer live(box,renderer,std::chrono::seconds(5));
     std::array<DaytonaXrTarget,2> targets{};
     std::array<ComPtr<ID3D11Texture2D>,2> tex;
     for(unsigned e=0;e<2;++e){
@@ -108,7 +112,7 @@ int main(){
     }
     const DaytonaViewProfile profile{1,{0,0,496,384},{248,192},{200,200},{1,2,-3},1,.01,100};
     const XrPosef anchor{{0,0,0,1},{0,1.5f,0}};
-    auto fresh=[&](unsigned number){
+    auto fresh=[&](unsigned number,std::uint64_t target_epoch=0){
         auto s=std::make_unique<LiveScene>();s->frame=number;s->clip={0,0,1,1};
         s->material.resize(MaterialBytes);s->background.resize(16);s->foreground.resize(16);
         for(unsigned i=3;i<16;i+=4)s->background[i]=255;
@@ -121,7 +125,7 @@ int main(){
         LivePolygon p;p.window=1;p.viewport=profile.viewport;p.center=profile.center;p.corners=3;p.luma=128;
         float matrix[12]={1,0,0,0,1,0,0,0,1,0,0,0};p.source=GeometrySource::Object(200,200,matrix);
         p.vertices[0]={-100,-100,1,0,0};p.vertices[1]={100,-100,1,0,0};p.vertices[2]={0,100,1,0,0};
-        s->polygons.push_back(p);return box.Publish(epoch,std::move(s));
+        s->polygons.push_back(p);return box.Publish(target_epoch?target_epoch:epoch,std::move(s));
     };
     const DaytonaXrCalls xr{Wait,Begin,Locate,Acquire,WaitImage,Release,End,LocateSpace};
     CHECK(fresh(1));
@@ -308,5 +312,18 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,active_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&active_anchor,&schedule)==DaytonaXrResult::Empty);
     CHECK(anchor_locates==2&&!schedule.Due(123)&&schedule.Due(124));
+    // Revocation after both eye acquisitions: both waited images must be
+    // released, no stale projection and no fatal runtime error.
+    const auto restart_epoch=box.Subscribe();CHECK(restart_epoch&&fresh(1,restart_epoch));
+    revoke_box=&box;revoke_epoch=restart_epoch;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),restart_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::Empty);
+    CHECK(observation==DaytonaSceneStatus::Expired&&submitted==0&&count==10&&calls[7]==8&&calls[8]==9&&calls[9]==10);
+    CHECK(!box.ProducerEpoch()&&!revoke_box);
+    const auto resumed_epoch=box.Subscribe();CHECK(resumed_epoch&&resumed_epoch!=restart_epoch&&fresh(1,resumed_epoch));
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(submitted==1&&count==10);
+    box.Unsubscribe(resumed_epoch);
     return 0;
 }
