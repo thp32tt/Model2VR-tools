@@ -98,6 +98,9 @@ jobs:
           grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'save_item(NAME(m_daytona_paddle_previous))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaBusWrite(0x40 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'driveio2.out_ph_callback().set(FUNC(model2_state::daytona_drive_output<71>))' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'driveio1.out_cnt0_callback().set(FUNC(model2_state::daytona_drive_control<32>))' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'driveio1.out_pd_callback().set(FUNC(model2_state::driveio_port_w))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'subdevice<msm6253_device>("driveadc")->d0_r(space)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaDriveTransaction(false,0x80 + offset' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'subdevice<msm6253_device>("driveadc")->address_w(offset, data)' /tmp/daytona-mame/src/mame/sega/model2.cpp

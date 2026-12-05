@@ -59,7 +59,10 @@ public:
     }
 };
 // Optional single chronology for real original callbacks. No inferred motor
-// meaning: C=main command, P=board port D, R/W=Z80 bus, A=cabinet ADC/gear.
+// meaning: C=main command, P=board 1 port D, R/W=Z80 bus, A=cabinet ADC/gear.
+// O=original 315-5296 port callback (0x20..27 or 0x40..47, excluding 0x23=P),
+// T=original CNT level callback (0x20..22 or 0x40..42). Reset and direction
+// changes can emit callbacks too; a level is not a direction, PWM or torque.
 // Record before bus writes and after original reads; nested port callbacks
 // retain their actual call order even when emulated timestamps are equal.
 class DaytonaDriveTimeline {
@@ -79,7 +82,12 @@ public:
         if(!file_||stopped_||count_>=DaytonaDriveBusTrace::Limit)return false;
         const bool bus=(channel>=0x20&&channel<=0x2f)||(channel>=0x40&&channel<=0x4f)||
                        (channel>=0x80&&channel<=0x83);
+        const bool output=((channel>=0x20&&channel<=0x27&&channel!=0x23)||
+                           (channel>=0x40&&channel<=0x47));
+        const bool control=((channel>=0x20&&channel<=0x22)||(channel>=0x40&&channel<=0x42));
         const bool valid=((kind=='C'||kind=='P')&&channel==0&&source==0)||
+                         (kind=='O'&&output&&source==0)||
+                         (kind=='T'&&control&&source==0&&value<=1)||
                          ((kind=='R'||kind=='W')&&bus&&source==0)||
                          (kind=='A'&&channel<4&&source<4);
         if(!valid||value>255||sec<0||atto<0||atto>=1000000000000000000LL||
@@ -92,7 +100,7 @@ public:
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE1\tdaytona\n")<0){stopped_=true;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE2\tdaytona\n")<0){stopped_=true;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){

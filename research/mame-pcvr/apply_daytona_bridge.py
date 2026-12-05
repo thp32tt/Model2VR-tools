@@ -123,6 +123,8 @@ def patch_header(original):
         "\tu8 daytona_steer_r();\n\tu8 daytona_accel_r();\n\tu8 daytona_brake_r();\n\tvoid daytona_output_w(u8 data);")
     return replace_once(s,"\tvoid driveio_port_w(u8 data);",
         "\tvoid driveio_port_w(u8 data);\n"
+        "\ttemplate <unsigned Channel> void daytona_drive_output(u8 data);\n"
+        "\ttemplate <unsigned Channel> void daytona_drive_control(int state);\n"
         "\tvoid daytona_driveio1_w(offs_t offset, u8 data);\n"
         "\tvoid daytona_driveio2_w(offs_t offset, u8 data);\n"
         "\tvoid daytona_driveadc_w(offs_t offset, u8 data);\n"
@@ -245,7 +247,29 @@ def patch_driver(original):
             "\t\tconst auto t=machine().time();\n"
             f"\t\tmodel2vr_mame::RecordDaytonaDriveTransaction(false,0x{base:02x} + offset,data,t.seconds(),t.attoseconds());\n"
             "\t}\n\treturn data;\n}\n\n")
+    # Use the original 315-5296 device's emitted callbacks, not guessed
+    # latch/DDR math. Existing board 1 port D remains the P event.
+    wrappers+=(
+        "template <unsigned Channel>\nvoid model2_state::daytona_drive_output(u8 data)\n{\n"
+        "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tconst auto t=machine().time();\n"
+        "\t\tmodel2vr_mame::RecordDaytonaTimeline('O',Channel,data,0,t.seconds(),t.attoseconds());\n"
+        "\t}\n}\n\n"
+        "template <unsigned Channel>\nvoid model2_state::daytona_drive_control(int state)\n{\n"
+        "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
+        "\t\tconst auto t=machine().time();\n"
+        "\t\tmodel2vr_mame::RecordDaytonaTimeline('T',Channel,state,0,t.seconds(),t.attoseconds());\n"
+        "\t}\n}\n\n")
     s=replace_once(s,"void model2_state::drive_io_map(address_map &map)",wrappers+"void model2_state::drive_io_map(address_map &map)")
+    chip2='\tSEGA_315_5296(config, "driveio2"); // unknown clock'
+    pin_config='\tsega_315_5296_device &driveio2(SEGA_315_5296(config, "driveio2")); // unknown clock\n'
+    for chip,base in (("driveio1",0x20),("driveio2",0x40)):
+        for port,letter in enumerate("abcdefgh"):
+            if chip=="driveio1" and port==3: continue
+            pin_config+=f"\t{chip}.out_p{letter}_callback().set(FUNC(model2_state::daytona_drive_output<{base+port}>));\n"
+        for pin in range(3):
+            pin_config+=f"\t{chip}.out_cnt{pin}_callback().set(FUNC(model2_state::daytona_drive_control<{base+pin}>));\n"
+    s=replace_once(s,chip2,pin_config.rstrip("\n"))
     for tag,reader,writer,read_wrapper,write_wrapper in (
         ("driveio1","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio1_r","daytona_driveio1_w"),
         ("driveio2","sega_315_5296_device::read","sega_315_5296_device::write","daytona_driveio2_r","daytona_driveio2_w"),
