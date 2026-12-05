@@ -134,11 +134,23 @@ private:
         if(stopped_||count_>=8192)return false;
         if(seen_&&now<observed_){stopped_=true;return false;}
         if(!seen_)origin_=now;
+        const bool gap=seen_&&live_&&live&&now-observed_>std::chrono::milliseconds(250);
         seen_=true;observed_=now;
+        if(gap){
+            // A stopped provider may resume without an explicit Lost callback.
+            // Mark the gap before accepting samples in a new calibration segment.
+            const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
+            if(std::fprintf(file_,"%u\t%lld\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",count_+1,static_cast<long long>(ms))<0||
+               std::fflush(file_)!=0){stopped_=true;return false;}
+            ++count_;live_=false;written_=now;
+            if(count_>=8192)return false;
+        }
         if(count_&&live==live_){
             if(!live)return true;
-            if(axes==axes_&&available==available_&&buttons==buttons_&&button_count==button_count_)return true;
-            if(now-written_<std::chrono::milliseconds(50))return true;
+            const bool digital_change=available!=available_||buttons!=buttons_||button_count!=button_count_;
+            if(!digital_change&&axes==axes_)return true;
+            // Fast paddle/gear edges must not be lost to analog sampling cadence.
+            if(!digital_change&&now-written_<std::chrono::milliseconds(50))return true;
         }
         if(!count_&&std::fprintf(file_,"M2WHEELPROBE1\t%s\n",id_.c_str())<0){stopped_=true;return false;}
         const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
@@ -158,6 +170,7 @@ public:
     bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                  std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
         if(!Matches(id))return false;
+        for(auto axis:axes)if(axis< -65536||axis>65536)return Lost(id,now);
         const unsigned count=button_count<32?button_count:32;
         const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
         return Record(true,axes,available,buttons&mask,count,now);

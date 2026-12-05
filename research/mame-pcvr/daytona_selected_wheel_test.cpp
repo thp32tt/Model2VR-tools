@@ -52,6 +52,8 @@ int main(){
     CHECK(probe.Publish("MOZA exact id",axes,13,2,7,now));
     axes[0]=60000;
     CHECK(probe.Publish("MOZA exact id",axes,13,0xffffffffu,7,now+std::chrono::milliseconds(10)));
+    CHECK(probe.Publish("MOZA exact id",axes,13,0,7,now+std::chrono::milliseconds(20)));
+    CHECK(probe.Publish("MOZA exact id",axes,13,0xffffffffu,7,now+std::chrono::milliseconds(30)));
     CHECK(probe.Publish("MOZA exact id",axes,13,0xffffffffu,7,now+std::chrono::milliseconds(50)));
     CHECK(probe.Lost("MOZA exact id",now+std::chrono::milliseconds(51)));
     CHECK(probe.Lost("MOZA exact id",now+std::chrono::milliseconds(52)));
@@ -61,9 +63,26 @@ int main(){
     std::rewind(f);
     for(const char* row:{"M2WHEELPROBE1\tMOZA exact id\n",
         "1\t0\tS\t13\t7\t2\t-60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
-        "2\t50\tS\t13\t7\t127\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
-        "3\t51\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
-        "4\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        "2\t10\tS\t13\t7\t127\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "3\t20\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "4\t30\tS\t13\t7\t127\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "5\t51\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "6\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe gap(f,"ID");
+    CHECK(gap.Publish("ID",axes,13,0,7,now));
+    CHECK(gap.Publish("ID",axes,13,0,7,now+std::chrono::milliseconds(250)));
+    CHECK(gap.Publish("ID",axes,13,0,7,now+std::chrono::milliseconds(501)));
+    axes[0]=65537;
+    CHECK(gap.Publish("ID",axes,13,0,7,now+std::chrono::milliseconds(502)));
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tID\n",
+        "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t501\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "3\t501\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "4\t502\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     return 0;

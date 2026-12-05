@@ -26,6 +26,8 @@ struct Row {
 };
 struct Trace {std::string id;std::vector<Row> rows;};
 Trace ReadTrace(const std::filesystem::path& path){
+    std::error_code ec;
+    Require(std::filesystem::is_regular_file(path,ec)&&!ec,"wheel trace must be a regular file");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=2*1024*1024,"missing or oversized wheel trace");
     in.seekg(0);std::string line;Trace t;
