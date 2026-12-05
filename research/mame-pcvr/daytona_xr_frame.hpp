@@ -165,8 +165,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     for(unsigned e=0;e<2;++e){
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
-        XrSwapchainImageWaitInfo swi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};swi.timeout=XR_INFINITE_DURATION;
-        if(xr.wait_image(targets[e].chain,&swi)!=XR_SUCCESS){ok=false;break;}
+        if(!DaytonaWaitImage(targets[e].chain,xr.wait_image)){ok=false;break;}
         waited[e]=true;
         if(index[e]>=targets[e].images.size()){ok=false;break;}
     }

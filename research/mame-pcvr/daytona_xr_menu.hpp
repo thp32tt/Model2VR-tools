@@ -27,6 +27,23 @@ inline DXGI_FORMAT DaytonaSelectXrColorFormat(const std::vector<int64_t>& format
         for(auto available:formats)if(available==preferred)return preferred;
     return DXGI_FORMAT_UNKNOWN;
 }
+// Retry only XR_TIMEOUT_EXPIRED on the same already-acquired image.
+// A timeout is not a successful wait; do not copy or release that image.
+// Three finite waits replace an unbounded application-side wait. A runtime
+// may exceed its requested timeout; this is not a hard wall-clock guarantee.
+inline constexpr XrDuration DaytonaImageWaitNs=250000000;
+inline constexpr unsigned DaytonaImageWaitAttempts=3;
+inline bool DaytonaWaitImage(XrSwapchain chain,PFN_xrWaitSwapchainImage wait){
+    if(!chain||!wait)return false;
+    XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wi.timeout=DaytonaImageWaitNs;
+    for(unsigned attempt=0;attempt<DaytonaImageWaitAttempts;++attempt){
+        const auto result=wait(chain,&wi);
+        if(result==XR_SUCCESS)return true;
+        if(result!=XR_TIMEOUT_EXPIRED)return false;
+    }
+    return false; // caller must terminate the session, not acquire again
+}
 enum class DaytonaMenuFrameResult { Unavailable, Ready, SessionError };
 // Separate head-locked settings layer. Only the XR owner accesses this object.
 class DaytonaXrMenu {
@@ -85,13 +102,13 @@ public:
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             D3D11_SUBRESOURCE_DATA init{};init.pSysMem=pixels.data();init.SysMemPitch=DaytonaMenuWidth*4;
-            if(FAILED(device->CreateTexture2D(&desc,&init,src.GetAddressOf())))return DaytonaMenuFrameResult::Unavailable;
+            if(FAILED(device->CreateTexture2D(&desc,&init,src.GetAddressOf())))
+                return FAILED(device->GetDeviceRemovedReason())?DaytonaMenuFrameResult::SessionError:DaytonaMenuFrameResult::Unavailable;
         }catch(...){return DaytonaMenuFrameResult::Unavailable;}
         std::uint32_t index=0;
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(acquire(chain_,&ai,&index)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
-        XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
-        if(wait(chain_,&wi)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
+        if(!DaytonaWaitImage(chain_,wait))return DaytonaMenuFrameResult::SessionError;
         bool ok=false;
         if(index<images_.size()&&images_[index].texture){
             auto* dst=images_[index].texture;

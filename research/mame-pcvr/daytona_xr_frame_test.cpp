@@ -8,6 +8,8 @@ static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
 static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true;
+static XrSwapchain timeout_chain=XR_NULL_HANDLE;
+static unsigned timeouts_remaining=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
@@ -39,7 +41,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainIma
     calls[count++]=c==left?4:c==right?6:11;*i=0;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
-    calls[count++]=c==left?5:c==right?7:12;if(i->timeout!=XR_INFINITE_DURATION)return XR_ERROR_VALIDATION_FAILURE;
+    calls[count++]=c==left?5:c==right?7:12;if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
+    if(c==timeout_chain&&timeouts_remaining){--timeouts_remaining;return XR_TIMEOUT_EXPIRED;}
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
@@ -150,6 +153,16 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==2&&calls[1]==2);
     begin_result=XR_SUCCESS;
+    // Retry the same right-eye image once, without a second acquisition.
+    timeout_chain=right;timeouts_remaining=1;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(count==11&&submitted==1&&calls[5]==6&&calls[6]==7&&calls[7]==7&&calls[8]==8&&calls[9]==9);
+    // Exhaustion: release only the successfully waited left eye, submit no
+    // layers and report fatal session error so the owner destroys the chain.
+    timeouts_remaining=DaytonaImageWaitAttempts;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
+    CHECK(count==11&&submitted==0&&calls[6]==7&&calls[7]==7&&calls[8]==7&&calls[9]==8&&calls[10]==10);
+    timeout_chain=XR_NULL_HANDLE;
     // Unequal runtime recommendations must preserve both viewports, textures
     // and submitted rects; right-eye shape mismatch must reject the whole pair.
     D3D11_TEXTURE2D_DESC asym{};tex[1]->GetDesc(&asym);asym.Width=160;asym.Height=96;
@@ -191,11 +204,14 @@ int main(){
     DaytonaXrMenu menu;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;CHECK(fresh(6));
+    // F11 upload follows the same timeout contract; retry without reacquire.
+    timeout_chain=menu_chain;timeouts_remaining=1;
     DaytonaSceneStatus observation{};
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::Submitted);
     CHECK(observation==DaytonaSceneStatus::Ready);
-    CHECK(count==13&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[12]==10);
+    CHECK(count==14&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==13&&calls[13]==10);
+    timeout_chain=XR_NULL_HANDLE;
     menu_desc.Usage=D3D11_USAGE_STAGING;menu_desc.BindFlags=0;menu_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> menu_readback;
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_readback.GetAddressOf())));
@@ -235,6 +251,12 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    timeout_chain=menu_chain;timeouts_remaining=DaytonaImageWaitAttempts;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::SessionError);
+    CHECK(count==8&&submitted==0&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==12&&calls[7]==10);
+    timeout_chain=XR_NULL_HANDLE;menu.Close();
     // The sRGB-only fallback must work in the actual frame and menu caller,
     // with concrete or typeless runtime images. Mismatched concrete format
     // must reject the entire pair, not partially copy.
