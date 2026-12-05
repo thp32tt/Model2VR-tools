@@ -2,6 +2,7 @@
 #pragma once
 #include "model2vr_geometry_source.hpp"
 #include "model2vr_material.hpp"
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -47,7 +48,7 @@ class DaytonaSceneMailbox {
     std::atomic<std::uint64_t> subscriber_epoch_{0};
     bool active_=false,have_frame_=false,subscriptions_enabled_=true;
     std::shared_ptr<const LiveScene> latest_;
-    Clock::time_point published_{};
+    Clock::time_point published_{},source_expires_=Clock::time_point::max();
 public:
     std::uint64_t Subscribe() {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -89,7 +90,8 @@ public:
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         return lock.owns_lock()&&active_?epoch_:0;
     }
-    bool Publish(std::uint64_t epoch,std::unique_ptr<LiveScene> scene) {
+    bool Publish(std::uint64_t epoch,std::unique_ptr<LiveScene> scene,
+        Clock::time_point source_expires=Clock::time_point::max()) {
         if(!scene||scene->polygons.empty()||scene->polygons.size()>32768||
             scene->material.size()!=MaterialBytes)return false;
         const auto& c=scene->clip;
@@ -98,22 +100,24 @@ public:
         if(scene->background.size()!=size||scene->foreground.size()!=size)return false;
         std::shared_ptr<const LiveScene> snapshot(std::move(scene));
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
-        if(!lock.owns_lock()||!active_||epoch!=epoch_||
+        const auto now=Clock::now();
+        if(!lock.owns_lock()||!active_||epoch!=epoch_||now>=source_expires||
            (have_frame_&&snapshot->frame<=last_frame_))return false;
         last_frame_=snapshot->frame;have_frame_=true;
-        latest_.swap(snapshot);published_=Clock::now();
+        latest_.swap(snapshot);published_=now;source_expires_=source_expires;
         return true;
     }
     DaytonaSceneLease AcquireLease(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0||
-           Clock::now()-published_>max_age)return {};
-        return {latest_,epoch,published_+max_age,timeline_};
+        if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0)return {};
+        const auto expires=std::min(published_+max_age,source_expires_);
+        if(Clock::now()>=expires)return {};
+        return {latest_,epoch,expires,timeline_};
     }
     bool Valid(const DaytonaSceneLease& lease) {
         std::lock_guard<std::mutex> lock(mutex_);
-        return active_&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<=lease.expires;
+        return active_&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<lease.expires;
     }
     std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {

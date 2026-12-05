@@ -23,7 +23,7 @@ namespace model2vr_mame {
 class DaytonaBridgeClient {
     HMODULE module_=nullptr;
     DaytonaBridgeStart start_=nullptr;
-    DaytonaBridgePublishEpoch publish_=nullptr;
+    DaytonaBridgePublishDeadline publish_=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch_=nullptr;
     DaytonaBridgeStop stop_=nullptr;
     DaytonaBridgeStatus status_=nullptr;
@@ -60,7 +60,7 @@ public:
                 std::cerr<<"DaytonaVR: renderer DLL load failed ("<<error<<"); desktop only\n";
                 return false;
             }
-            if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublishEpoch",publish_)||
+            if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublishDeadline",publish_)||
                !Resolve("DaytonaVRSceneEpoch",scene_epoch_)||
                !Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||
                !Resolve("DaytonaVRInvalidate",invalidate_)||start_(&profile)!=1){
@@ -92,7 +92,12 @@ public:
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
         auto& source=DaytonaScenes();
         const auto lease=source.AcquireLease(producer_.Epoch());
-        return ExportBridgeLeaseForEpoch(source,lease,frame,producer_.RemoteEpoch(),publish_);
+        return ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch(),[](){
+            LARGE_INTEGER ticks{},frequency{};
+            if(!QueryPerformanceFrequency(&frequency)||!QueryPerformanceCounter(&ticks)||
+               ticks.QuadPart<=0||frequency.QuadPart<=0)return BridgeClockSample{};
+            return BridgeClockSample{static_cast<uint64_t>(ticks.QuadPart),static_cast<uint64_t>(frequency.QuadPart)};
+        },publish_);
     }
     // Called by the same MAME owner as Forward, never concurrently with
     // export of a scene. Reset the source epoch and revoke DLL-side leases.

@@ -88,15 +88,24 @@ extern "C" __declspec(dllexport) uint64_t DAYTONA_BRIDGE_CALL DaytonaVRSceneEpoc
     if(status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load())return 0;
     return box.SubscriberEpoch();
 }
-extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(const DaytonaBridgeFrame* f,uint64_t epoch){
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishDeadline(const DaytonaBridgeFrame* f,uint64_t epoch,uint64_t deadline){
     if(!epoch||status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load()||
        box.SubscriberEpoch()!=epoch)return 0;
+    const auto now=BridgeClock::now();
+    LARGE_INTEGER ticks{},frequency{};
+    if(!QueryPerformanceFrequency(&frequency)||!QueryPerformanceCounter(&ticks)||
+       ticks.QuadPart<=0||frequency.QuadPart<=0)return 0;
+    const auto expires=DecodeBridgeDeadline(now,{static_cast<uint64_t>(ticks.QuadPart),
+        static_cast<uint64_t>(frequency.QuadPart)},deadline);
+    if(expires<=BridgeClock::now())return 0;
     auto scene=ImportBridgeFrame(f);
     if(!scene||stop_requested.load())return 0;
     // Publish rechecks the original token under the mailbox lock. Never
     // acquire a newer epoch after import, even if XR has restarted.
-    try{return box.Publish(epoch,std::move(scene))?1:0;}catch(...){return 0;}
+    try{return box.Publish(epoch,std::move(scene),expires)?1:0;}catch(...){return 0;}
 }
+// Epoch-only callers cannot establish original source freshness.
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(const DaytonaBridgeFrame*,uint64_t){return 0;}
 // An older, unmatched EXE cannot prove which XR session owned its capture.
 // Preserve the export for ABI discovery but reject untagged publication.
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const DaytonaBridgeFrame*){return 0;}

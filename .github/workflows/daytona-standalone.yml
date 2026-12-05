@@ -99,8 +99,8 @@ jobs:
           test -f /tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp
           test -f /tmp/daytona-mame/src/mame/sega/daytona_native_path.hpp
           grep -F 'producer_.AdmitSession(status,remote)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
-          grep -F 'ExportBridgeLeaseForEpoch(source,lease,frame,producer_.RemoteEpoch(),publish_)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
-          grep -F 'DaytonaVRPublishEpoch' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch()' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'DaytonaVRPublishDeadline' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'StepSelectedDaytonaGear(batch,res,m_gearsel,previous,generation)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'm_gearsel=gear; m_daytona_paddle_previous=previous; m_daytona_wheel_generation=generation;' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'Shift Up (Paddle)' /tmp/daytona-mame/src/mame/sega/model2.cpp

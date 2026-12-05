@@ -13,6 +13,10 @@ static uint64_t received_epoch=0;
 static int DAYTONA_BRIDGE_CALL AcceptEpoch(const DaytonaBridgeFrame* f,uint64_t epoch){
     received_epoch=epoch;return Accept(f);
 }
+static uint64_t received_deadline=0;
+static int DAYTONA_BRIDGE_CALL AcceptDeadline(const DaytonaBridgeFrame* f,uint64_t epoch,uint64_t deadline){
+    received_deadline=deadline;return AcceptEpoch(f,epoch);
+}
 static int DAYTONA_BRIDGE_CALL BadVersion(const DaytonaBridgeFrame* f){
     auto invalid=*f;++invalid.version;return ImportBridgeFrame(&invalid)?1:0;
 }
@@ -96,6 +100,26 @@ int main(){
     if(!ExportBridgeLeaseForEpoch(destination,export_lease,s.frame,43,AcceptEpoch)||received_epoch!=43)return 38;
     destination.InvalidateTimeline();received_epoch=0;
     if(destination.SubscriberEpoch()!=new_start||ExportBridgeLeaseForEpoch(destination,export_lease,s.frame,43,AcceptEpoch)||received_epoch)return 39;
+    // Delayed ABI import cannot renew the source lifetime; an expired
+    // candidate cannot evict the most recent complete frame.
+    const auto now=BridgeClock::now();
+    const BridgeClockSample sample{10000000,10000000};
+    const auto deadline=EncodeBridgeDeadline(sample,now,now+std::chrono::milliseconds(80));
+    if(deadline!=10800000||EncodeBridgeDeadline(sample,now,now)||
+       DecodeBridgeDeadline(now,sample,deadline+1000000)!=BridgeClock::time_point{})return 41;
+    const auto decoded=DecodeBridgeDeadline(now,{10400000,10000000},deadline);
+    if(decoded!=now+std::chrono::milliseconds(40)||
+       DecodeBridgeDeadline(now,{deadline,10000000},deadline)!=BridgeClock::time_point{})return 42;
+    if(!destination.Publish(new_start,std::make_unique<LiveScene>(s),now+std::chrono::seconds(4)))return 43;
+    const auto capped=destination.AcquireLease(new_start,std::chrono::seconds(10));
+    if(!capped.scene||capped.expires!=now+std::chrono::seconds(4))return 44;
+    auto later=std::make_unique<LiveScene>(s);++later->frame;
+    if(destination.Publish(new_start,std::move(later),now-std::chrono::seconds(1))||
+       destination.Acquire(new_start)->frame!=s.frame)return 45;
+    received_deadline=0;
+    if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){return sample;},AcceptDeadline)||
+       received_epoch!=44||received_deadline!=11000000)return 46;
+    if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[](){return BridgeClockSample{};},AcceptDeadline))return 47;
     destination.Unsubscribe(new_start);
     if(destination.SubscriberEpoch())return 40;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
@@ -116,13 +140,14 @@ int main(){
     DaytonaBridgeInvalidate invalidate=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch=nullptr;
     DaytonaBridgePublishEpoch publish_epoch=nullptr;
+    DaytonaBridgePublishDeadline publish_deadline=nullptr;
     if(!get("DaytonaVRStart",start)||!get("DaytonaVRPublish",publish)||
        !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
        !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
-       !get("DaytonaVRPublishEpoch",publish_epoch))return 8;
+       !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline))return 8;
     DaytonaBridgeProfile bad{};
     if(start(&bad)||publish(nullptr)||status()!=DAYTONA_BRIDGE_STOPPED)return 9;
-    invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED||scene_epoch()||publish_epoch(nullptr,1))return 26;
+    invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED||scene_epoch()||publish_epoch(nullptr,1)||publish_deadline(nullptr,1,1))return 26;
     stop();FreeLibrary(h);
 #endif
     return 0;

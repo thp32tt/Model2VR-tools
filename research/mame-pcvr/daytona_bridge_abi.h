@@ -50,6 +50,9 @@ typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeInvalidate)(void);
  * epoch, not an emulated frame number. Zero never admits a frame. */
 typedef uint64_t (DAYTONA_BRIDGE_CALL *DaytonaBridgeSceneEpoch)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishEpoch)(const DaytonaBridgeFrame*,uint64_t);
+/* Deadline is an absolute Windows QueryPerformanceCounter tick in this
+ * process, not a C++ steady_clock epoch or a renewed relative timeout. */
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishDeadline)(const DaytonaBridgeFrame*,uint64_t,uint64_t);
 /* STARTING is a nonterminal wait for XR readiness, including between sessions.
  * RUNNING permits live scene publication; STOPPED and ERROR disarm capture. */
 enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNING=2,

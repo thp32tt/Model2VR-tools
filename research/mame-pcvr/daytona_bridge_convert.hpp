@@ -78,6 +78,40 @@ inline bool ExportBridgeLeaseForEpoch(DaytonaSceneMailbox& source,const DaytonaS
         return source.Valid(lease)?publish(f,remote):0;
     });
 }
+// Independent EXE/DLL toolchains need not share a steady_clock epoch.
+// Encode using a QPC sample taken BEFORE the producer steady-clock sample;
+// decode using a local steady-clock sample taken BEFORE the DLL QPC sample.
+// Integer truncation and sample ordering conservatively shorten the budget.
+struct BridgeClockSample { uint64_t ticks=0,frequency=0; };
+using BridgeClock=std::chrono::steady_clock;
+inline bool ValidBridgeClock(BridgeClockSample s){
+    return s.ticks&&s.frequency>=10&&s.frequency<=1000000000ull;
+}
+inline uint64_t EncodeBridgeDeadline(BridgeClockSample s,BridgeClock::time_point now,
+    BridgeClock::time_point expires){
+    if(!ValidBridgeClock(s)||expires<=now)return 0;
+    const auto us=std::chrono::duration_cast<std::chrono::microseconds>(
+        std::min(expires-now,std::chrono::duration_cast<BridgeClock::duration>(std::chrono::milliseconds(100)))).count();
+    const auto ticks=static_cast<uint64_t>(us)*s.frequency/1000000ull;
+    return ticks&&s.ticks<=UINT64_MAX-ticks?s.ticks+ticks:0;
+}
+inline BridgeClock::time_point DecodeBridgeDeadline(BridgeClock::time_point now,
+    BridgeClockSample s,uint64_t deadline){
+    if(!ValidBridgeClock(s)||deadline<=s.ticks||deadline-s.ticks>s.frequency/10)return {};
+    const auto us=(deadline-s.ticks)*1000000ull/s.frequency;
+    return us?now+std::chrono::microseconds(us):BridgeClock::time_point{};
+}
+template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMailbox& source,
+    const DaytonaSceneLease& lease,uint64_t frame,uint64_t remote,Sample sample,
+    DaytonaBridgePublishDeadline publish){
+    if(!remote||!publish||!lease.scene||lease.scene->frame!=frame||!source.Valid(lease))return false;
+    return ExportBridgeFrameWith(*lease.scene,[&](const DaytonaBridgeFrame* f){
+        if(!source.Valid(lease))return 0;
+        const auto counter=sample();
+        const auto deadline=EncodeBridgeDeadline(counter,BridgeClock::now(),lease.expires);
+        return deadline?publish(f,remote,deadline):0;
+    });
+}
 inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f){
     if(!f||!BridgeFrameShape(*f))return {};
     try{
