@@ -74,7 +74,8 @@ inline bool DaytonaDriveEventValid(char kind,unsigned channel,unsigned value,uns
                          (kind=='T'&&control&&source==0&&value<=1)||
                          ((kind=='R'||kind=='W')&&bus&&source==0)||
                          (kind=='A'&&channel<4&&source<4)||
-                         (kind=='L'&&channel<=4&&value==0&&source==0));
+                         (kind=='L'&&channel<=4&&value==0&&source==0)||
+                         (kind=='V'&&channel>0&&value==0&&source==0));
 }
 // Optional single chronology for real original callbacks. No inferred motor
 // meaning: C=main command, P=board 1 port D, R/W=Z80 bus, A=cabinet ADC/gear.
@@ -107,6 +108,7 @@ class DaytonaDriveTimeline {
     std::int64_t seconds_=0,attoseconds_=0;
     std::array<unsigned,4> cabinet_{{1024,1024,1024,1024}};
     bool observed_=false;
+    unsigned last_camera_parse_=0,camera_markers_=0;
     DaytonaTimelineState state_;
 public:
     explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false) noexcept
@@ -131,17 +133,23 @@ public:
         // Arm once on emulated time. Once recording, preserve explicit reset/
         // postload boundaries even when the restored clock precedes the arm time.
         if(!observed_&&sec<start_sec_)return true;
+        // V marks a successfully written camera parse from this same launch.
+        // No motor meaning; never rewind/reuse a parse identifier.
+        if(kind=='V'&&(channel<=last_camera_parse_||camera_markers_>=600)){
+            state_=DaytonaTimelineState::InvalidEvent;return false;
+        }
         if(boundary)cabinet_.fill(1024);
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE3\tdaytona\n")<0){state_=DaytonaTimelineState::IoError;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE4\tdaytona\n")<0){state_=DaytonaTimelineState::IoError;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
             state_=DaytonaTimelineState::IoError;return false;
         }
         if(kind=='A')cabinet_[channel]=code;
+        if(kind=='V'){last_camera_parse_=channel;++camera_markers_;}
         ++count_;
         state_=(kind=='L'&&channel==4)?DaytonaTimelineState::ExitRecorded:
             count_==DaytonaDriveBusTrace::Limit?DaytonaTimelineState::LimitReached:DaytonaTimelineState::Recording;
@@ -187,6 +195,10 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
     static Sink sink;
     sink.trace.Record(kind,channel,value,source,sec,atto);
     if(!sink.trace.Active())sink.Report();
+}
+inline void RecordDaytonaCameraMarker(std::uint64_t parse,std::int64_t sec,std::int64_t atto) noexcept {
+    if(parse&&parse<=std::numeric_limits<unsigned>::max())
+        RecordDaytonaTimeline('V',static_cast<unsigned>(parse),0,0,sec,atto);
 }
 inline void RecordDaytonaDriveLifecycle(DaytonaDriveLifecycle event,std::int64_t sec,std::int64_t atto) noexcept {
     RecordDaytonaTimeline('L',static_cast<unsigned>(event),0,0,sec,atto);

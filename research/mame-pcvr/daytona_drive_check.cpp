@@ -54,13 +54,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     if(line=="M2DRIVETIMELINE1\tdaytona")version=1;
     else if(line=="M2DRIVETIMELINE2\tdaytona")version=2;
     else if(line=="M2DRIVETIMELINE3\tdaytona")version=3;
+    else if(line=="M2DRIVETIMELINE4\tdaytona")version=4;
     Require(version!=0,"unknown timeline format");
     std::uint64_t count=0;
     std::int64_t sec=0,atto=0;
     bool exit=false;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
-    std::vector<Observation> window;
+    std::vector<Observation> window,camera;
+    unsigned last_camera_parse=0;
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
         Require(!exit&&count<DaytonaDriveBusTrace::Limit,"row after exit or row limit exceeded");
@@ -72,11 +74,17 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         const auto channel=Number<unsigned>(f[4]),value=Number<unsigned>(f[5]),source=Number<unsigned>(f[6]);
         Require(id==count+1&&s>=0&&t>=0&&t<1000000000000000000LL,"invalid sequence or timestamp");
         Require(DaytonaDriveEventValid(kind,channel,value,source)&&
-                (version>=2||(kind!='O'&&kind!='T'))&&(version>=3||kind!='L'),"invalid event for timeline version");
+                (version>=2||(kind!='O'&&kind!='T'))&&(version>=3||kind!='L')&&
+                (version>=4||kind!='V'),"invalid event for timeline version");
         const bool boundary=DaytonaDriveBoundary(kind,channel);
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
+        if(kind=='V'){
+            Require(channel>last_camera_parse&&camera.size()<600,"invalid camera marker order or count");
+            last_camera_parse=channel;
+            camera.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
+        }
         ++counts[{kind,channel}];
         if(first&&id>=first&&id<=last)
             window.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
@@ -94,6 +102,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
     std::cout<<"event\tchannel\tobservations\n";
     for(const auto& entry:counts)std::cout<<entry.first.first<<'\t'<<entry.first.second<<'\t'<<entry.second<<'\n';
+    if(version>=4){
+        std::cout<<"camera_parse\trow\tepoch\tsec\tatto\n";
+        for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
+        std::cout<<"Camera marker links only within the same launch; missing markers do not imply missing geometry\n";
+    }
     if(first){
         // Preserve the original sequence, emulated clock and lifecycle epoch.
         // Nearby values are observations, not a decoded motor command.

@@ -15,11 +15,11 @@ int main(){
     probe.Capture(obj,3,0,view,center,src);
     probe.Capture(obj,4,0,view,center,src);
     probe.Capture(obj,3,1,view,center,GeometrySource::Direct());
-    CHECK(probe.Seal(true,1,2)&&!probe.Active());
+    CHECK(probe.Seal(true,1,2)&&!probe.Active()&&probe.LastSealedParse()==1);
     for(int i=0;i<59;++i){probe.Begin();CHECK(!probe.Active());}
     probe.Begin();CHECK(probe.Active());
     probe.Capture(obj,3,0,view,center,src);
-    CHECK(!probe.Seal(false,2,0));
+    CHECK(!probe.Seal(false,2,0)&&probe.LastSealedParse()==1);
     std::rewind(f);char line[256]{};
     for(const char* expected:{"M2CAMERA1\tdaytona\n","BEGIN\t1\t1\t2\t2\t3\n",
         "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t2\t7\t-1\t8\n",

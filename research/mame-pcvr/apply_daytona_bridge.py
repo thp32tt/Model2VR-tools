@@ -75,7 +75,7 @@ def patch_dinput(original):
 def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',
-        '#include "model2vr_scene_tap.hpp"\n#include "daytona_camera_probe.hpp"\n#ifdef _WIN32\n#include "daytona_bridge_client.hpp"\n#endif')
+        '#include "model2vr_scene_tap.hpp"\n#include "daytona_camera_probe.hpp"\n#include "daytona_drive_bus.hpp"\n#ifdef _WIN32\n#include "daytona_bridge_client.hpp"\n#endif')
     # Capture original rasterizer input before the four arcade view planes.
     # Geometry parsing and the original desktop polygon list remain intact.
     s=replace_once(s,"\tif (cull == false)\n\t{",
@@ -104,7 +104,9 @@ def patch_video(original):
         "\tm_raster->model2vr_preclip.Seal(end_code);\n"
         "\tif (model2vr_mame::DaytonaCameraObservations().Active()) {\n"
         "\t\tconst auto t=machine().time();\n"
-        "\t\tmodel2vr_mame::DaytonaCameraObservations().Seal(end_code,t.seconds(),t.attoseconds());\n\t}\n}")
+        "\t\tauto &camera=model2vr_mame::DaytonaCameraObservations();\n"
+        "\t\tif (camera.Seal(end_code,t.seconds(),t.attoseconds()))\n"
+        "\t\t\tmodel2vr_mame::RecordDaytonaCameraMarker(camera.LastSealedParse(),t.seconds(),t.attoseconds());\n\t}\n}")
     s=replace_once(s,"\tm_raster = std::make_unique<raster_state>();",
         "\tm_raster = std::make_unique<raster_state>();\n"
         "\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_preclip_invalidate), this));")

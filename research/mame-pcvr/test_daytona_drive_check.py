@@ -28,6 +28,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert rows[:4] == [b"3\t1\t1\t1\tO\t64\t9\t0", b"4\t1\t1\t1\tT\t66\t1\t0",
                             b"5\t2\t0\t0\tL\t3\t0\t0", b"6\t2\t0\t0\tA\t0\t128\t2"]
         assert len(rows) == 5 and rows[-1].startswith(b"Raw emulated")
+    v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
+        "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
+    assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")
+    for bad in (v4.replace("TIMELINE4","TIMELINE3"),v4.replace("V\t8","V\t4"),
+                v4.replace("V\t4\t0\t0","V\t4\t1\t0"),v4.replace("V\t4","V\t0")):
+        run(bad,1)
     for args in (("--window", "0", "0"), ("--window", "0", "1"), ("--window", "6", "5"),
                  ("--window", "1", "4097"), ("--window", "1", "65537"), ("--window", "1", "8"),
                  ("--window", "-1", "2"), ("--window", "1x", "2"), ("--other", "1", "2")):

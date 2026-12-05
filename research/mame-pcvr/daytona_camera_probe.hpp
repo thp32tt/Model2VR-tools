@@ -40,7 +40,7 @@ class DaytonaCameraProbe {
     };
     std::array<Group,64> groups_{};
     unsigned size_=0,polys_=0,records_=0;
-    std::uint64_t parse_=0,eligible_=0;
+    std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
     const int start_seconds_,sample_parses_;
     bool active_=false,stopped_=false;
     std::FILE* file_=nullptr;
@@ -63,6 +63,7 @@ public:
         active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
     }
     bool Active()const noexcept{return active_;}
+    std::uint64_t LastSealedParse()const noexcept{return sealed_parse_;}
     template<class Object,class View,class Center>
     void Capture(const Object& object,unsigned corners,int window,const View& view,
                  const Center& center,const GeometrySource& source) noexcept {
@@ -108,7 +109,7 @@ public:
             s<<"END\t"<<parse_<<'\n';
             Invalidate();
             if(!s||!Write(s.str())){stopped_=true;return false;}
-            ++records_;return true;
+            ++records_;sealed_parse_=parse_;return true;
         }catch(...){Invalidate();stopped_=true;return false;}
     }
 };

@@ -35,7 +35,7 @@ int main(){
     if(!all.Record('A',0,128,3,4,3)||all.Record('C',0,1,0,4,2)||
        all.Record('W',0x23,1,0,5,0))return 15;
     std::rewind(f);
-    const char* timeline[]={"M2DRIVETIMELINE3\tdaytona\n","1\t4\t0\tA\t0\t128\t2\n",
+    const char* timeline[]={"M2DRIVETIMELINE4\tdaytona\n","1\t4\t0\tA\t0\t128\t2\n",
         "2\t4\t0\tC\t0\t42\t0\n","3\t4\t0\tW\t35\t7\t0\n","4\t4\t0\tP\t0\t7\t0\n",
         "5\t4\t0\tR\t128\t1\t0\n","6\t4\t0\tR\t128\t1\t0\n","7\t4\t2\tA\t0\t128\t3\n"};
     for(const auto* row:timeline)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 16;
@@ -48,7 +48,7 @@ int main(){
     if(!armed.Record('A',0,128,2,29,999999999999999999LL)||
        !armed.Record('A',0,128,2,30,0)||!armed.Record('W',0x40,255,0,30,0))return 21;
     std::rewind(f);
-    const char* armed_rows[]={"M2DRIVETIMELINE3\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n","2\t30\t0\tW\t64\t255\t0\n"};
+    const char* armed_rows[]={"M2DRIVETIMELINE4\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n","2\t30\t0\tW\t64\t255\t0\n"};
     for(const auto* row:armed_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 22;
     if(std::fgets(line,sizeof(line),f)||armed.Record('W',0x40,1,0,29,0))return 23;
     if(DaytonaTimelineStart(nullptr)!=0||DaytonaTimelineStart("")!=0||
@@ -61,7 +61,7 @@ int main(){
        !pins.Record('O',0x47,0,0,6,0)||!pins.Record('T',0x42,1,0,6,0)||
        !pins.Record('P',0,7,0,6,0))return 26;
     std::rewind(f);
-    const char* pin_rows[]={"M2DRIVETIMELINE3\tdaytona\n","1\t6\t0\tW\t79\t255\t0\n",
+    const char* pin_rows[]={"M2DRIVETIMELINE4\tdaytona\n","1\t6\t0\tW\t79\t255\t0\n",
         "2\t6\t0\tO\t64\t9\t0\n","3\t6\t0\tO\t71\t0\t0\n",
         "4\t6\t0\tT\t66\t1\t0\n","5\t6\t0\tP\t0\t7\t0\n"};
     for(const auto* row:pin_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 27;
@@ -77,7 +77,7 @@ int main(){
        !lifecycle.Record('L',3,0,0,20,0)||!lifecycle.Record('A',0,128,2,20,0)||
        !lifecycle.Record('L',4,0,0,20,1)||lifecycle.Record('C',0,0,0,20,2))return 32;
     std::rewind(f);
-    const char* life_rows[]={"M2DRIVETIMELINE3\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n",
+    const char* life_rows[]={"M2DRIVETIMELINE4\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n",
         "2\t30\t1\tL\t0\t0\t0\n","3\t30\t1\tL\t1\t0\t0\n",
         "4\t20\t0\tL\t3\t0\t0\n","5\t20\t0\tA\t0\t128\t2\n",
         "6\t20\t1\tL\t4\t0\t0\n"};
@@ -98,5 +98,16 @@ int main(){
         if(!pending.Record('R',0x20,0,0,1,static_cast<std::int64_t>(i)))return 39;
     if(pending.State()!=DaytonaTimelineState::LimitReached||pending.Count()!=DaytonaDriveBusTrace::Limit||
        pending.Record('L',4,0,0,2,0))return 40;
+    std::fclose(f);f=std::tmpfile();if(!f)return 41;
+    DaytonaDriveTimeline camera(f,10);
+    if(!camera.Record('V',2,0,0,9,0)||camera.Count()!=0||
+       !camera.Record('V',4,0,0,10,0)||!camera.Record('L',3,0,0,1,0)||
+       !camera.Record('V',8,0,0,1,1)||camera.Record('V',4,0,0,1,2)||
+       camera.State()!=DaytonaTimelineState::InvalidEvent)return 42;
+    std::rewind(f);
+    for(const char* row:{"M2DRIVETIMELINE4\tdaytona\n","1\t10\t0\tV\t4\t0\t0\n",
+        "2\t1\t0\tL\t3\t0\t0\n","3\t1\t1\tV\t8\t0\t0\n"})
+        if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 43;
+    if(std::fgets(line,sizeof(line),f))return 44;
     std::fclose(f);return 0;
 }
