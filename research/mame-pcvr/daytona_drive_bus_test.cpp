@@ -83,5 +83,20 @@ int main(){
         "6\t20\t1\tL\t4\t0\t0\n"};
     for(const auto* row:life_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 33;
     if(std::fgets(line,sizeof(line),f))return 34;
+    if(lifecycle.State()!=DaytonaTimelineState::ExitRecorded||lifecycle.Count()!=6||
+       invalid.State()!=DaytonaTimelineState::InvalidEvent||
+       all.State()!=DaytonaTimelineState::ClockRewind||armed.State()!=DaytonaTimelineState::ClockRewind)return 35;
+    std::fclose(f);
+    DaytonaDriveTimeline disabled(nullptr),open_failed(nullptr,0,true),bad_start(nullptr,-1,true);
+    if(disabled.State()!=DaytonaTimelineState::Disabled||open_failed.State()!=DaytonaTimelineState::OpenFailed||
+       bad_start.State()!=DaytonaTimelineState::InvalidStart||open_failed.Record('C',0,1,0,0,0))return 36;
+    f=std::tmpfile();if(!f)return 37;
+    DaytonaDriveTimeline pending(f,1);
+    if(!pending.Record('C',0,1,0,0,0)||pending.State()!=DaytonaTimelineState::Waiting||
+       pending.Count()!=0||!pending.Record('C',0,1,0,1,0)||pending.State()!=DaytonaTimelineState::Recording)return 38;
+    for(std::uint64_t i=1;i<DaytonaDriveBusTrace::Limit;++i)
+        if(!pending.Record('R',0x20,0,0,1,static_cast<std::int64_t>(i)))return 39;
+    if(pending.State()!=DaytonaTimelineState::LimitReached||pending.Count()!=DaytonaDriveBusTrace::Limit||
+       pending.Record('L',4,0,0,2,0))return 40;
     std::fclose(f);return 0;
 }

@@ -146,7 +146,7 @@ try {
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
                 } else {
                     Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
-                    $driveReport | ForEach-Object { Write-Warning $_.ToString() }
+                    $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }
                 }
             } catch {
                 Write-Warning "Drive trace postflight failed: $_"

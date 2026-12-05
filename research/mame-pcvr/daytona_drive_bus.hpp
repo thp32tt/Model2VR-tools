@@ -83,26 +83,50 @@ inline bool DaytonaDriveEventValid(char kind,unsigned channel,unsigned value,uns
 // changes can emit callbacks too; a level is not a direction, PWM or torque.
 // Record before bus writes and after original reads; nested port callbacks
 // retain their actual call order even when emulated timestamps are equal.
+enum class DaytonaTimelineState { Disabled, InvalidStart, OpenFailed, Waiting, Recording,
+    InvalidEvent, ClockRewind, IoError, LimitReached, ExitRecorded };
+inline const char* DaytonaTimelineStateName(DaytonaTimelineState state) noexcept {
+    switch(state){
+    case DaytonaTimelineState::Disabled:return "DISABLED";
+    case DaytonaTimelineState::InvalidStart:return "INVALID_START";
+    case DaytonaTimelineState::OpenFailed:return "OPEN_FAILED";
+    case DaytonaTimelineState::Waiting:return "WAITING_FOR_START";
+    case DaytonaTimelineState::Recording:return "RECORDING";
+    case DaytonaTimelineState::InvalidEvent:return "INVALID_EVENT";
+    case DaytonaTimelineState::ClockRewind:return "CLOCK_REWIND";
+    case DaytonaTimelineState::IoError:return "IO_ERROR";
+    case DaytonaTimelineState::LimitReached:return "LIMIT_REACHED";
+    case DaytonaTimelineState::ExitRecorded:return "EXIT_RECORDED";
+    }
+    return "UNKNOWN";
+}
 class DaytonaDriveTimeline {
     std::FILE* file_;
     std::int64_t start_sec_;
     std::uint64_t count_=0;
     std::int64_t seconds_=0,attoseconds_=0;
     std::array<unsigned,4> cabinet_{{1024,1024,1024,1024}};
-    bool observed_=false,stopped_=false;
+    bool observed_=false;
+    DaytonaTimelineState state_;
 public:
-    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0) noexcept
-        :file_(file),start_sec_(start_sec),stopped_(start_sec<0){}
+    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false) noexcept
+        :file_(file),start_sec_(start_sec),state_(start_sec<0?DaytonaTimelineState::InvalidStart:
+            file?DaytonaTimelineState::Waiting:requested?DaytonaTimelineState::OpenFailed:DaytonaTimelineState::Disabled){}
+    DaytonaTimelineState State()const noexcept{return state_;}
+    std::uint64_t Count()const noexcept{return count_;}
+    bool Active()const noexcept{return state_==DaytonaTimelineState::Waiting||state_==DaytonaTimelineState::Recording;}
     DaytonaDriveTimeline(const DaytonaDriveTimeline&)=delete;
     DaytonaDriveTimeline& operator=(const DaytonaDriveTimeline&)=delete;
     bool Record(char kind,unsigned channel,unsigned value,unsigned source,
                 std::int64_t sec,std::int64_t atto) noexcept {
-        if(!file_||stopped_||count_>=DaytonaDriveBusTrace::Limit)return false;
+        if(!Active())return false;
         const bool boundary=DaytonaDriveBoundary(kind,channel);
         if(!DaytonaDriveEventValid(kind,channel,value,source)||sec<0||atto<0||
-           atto>=1000000000000000000LL||
-           (observed_&&!boundary&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_)))){
-            stopped_=true;return false;
+           atto>=1000000000000000000LL){
+            state_=DaytonaTimelineState::InvalidEvent;return false;
+        }
+        if(observed_&&!boundary&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_))){
+            state_=DaytonaTimelineState::ClockRewind;return false;
         }
         // Arm once on emulated time. Once recording, preserve explicit reset/
         // postload boundaries even when the restored clock precedes the arm time.
@@ -111,15 +135,16 @@ public:
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE3\tdaytona\n")<0){stopped_=true;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE3\tdaytona\n")<0){state_=DaytonaTimelineState::IoError;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
-            stopped_=true;return false;
+            state_=DaytonaTimelineState::IoError;return false;
         }
         if(kind=='A')cabinet_[channel]=code;
         ++count_;
-        if(kind=='L'&&channel==4)stopped_=true;
+        state_=(kind=='L'&&channel==4)?DaytonaTimelineState::ExitRecorded:
+            count_==DaytonaDriveBusTrace::Limit?DaytonaTimelineState::LimitReached:DaytonaTimelineState::Recording;
         return true;
     }
 };
@@ -138,17 +163,30 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
                                   std::int64_t sec,std::int64_t atto) noexcept {
     struct Sink {
         std::int64_t start;
+        bool requested;
         std::FILE* file;
         DaytonaDriveTimeline trace;
+        bool reported=false;
+        static bool Requested() noexcept {
+            const auto* path=DaytonaPathEnv("MODEL2VR_DAYTONA_DRIVE_TIMELINE");
+            return path&&*path;
+        }
         static std::FILE* Open(std::int64_t start) noexcept {
             return start>=0?DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_TIMELINE"):nullptr;
         }
         Sink():start(DaytonaTimelineStart(std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS"))),
-            file(Open(start)),trace(file,start){}
-        ~Sink(){if(file)std::fclose(file);}
+            requested(Requested()),file(requested?Open(start):nullptr),trace(file,start,requested){}
+        void Report() noexcept {
+            if(!requested||reported)return;
+            reported=true;
+            std::fprintf(stderr,"Daytona drive timeline: %s, rows=%llu (raw evidence; no torque)\n",
+                DaytonaTimelineStateName(trace.State()),static_cast<unsigned long long>(trace.Count()));
+        }
+        ~Sink(){Report();if(file)std::fclose(file);}
     };
     static Sink sink;
     sink.trace.Record(kind,channel,value,source,sec,atto);
+    if(!sink.trace.Active())sink.Report();
 }
 inline void RecordDaytonaDriveLifecycle(DaytonaDriveLifecycle event,std::int64_t sec,std::int64_t atto) noexcept {
     RecordDaytonaTimeline('L',static_cast<unsigned>(event),0,0,sec,atto);
