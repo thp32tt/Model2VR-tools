@@ -79,13 +79,22 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const Da
     try{worker=std::thread(Run,profile);return 1;}
     catch(...){status.store(DAYTONA_BRIDGE_ERROR);return 0;}
 }
-extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const DaytonaBridgeFrame* f){
+extern "C" __declspec(dllexport) uint64_t DAYTONA_BRIDGE_CALL DaytonaVRSceneEpoch(){
     if(status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load())return 0;
-    const auto epoch=box.ProducerEpoch();if(!epoch)return 0;
+    return box.ProducerEpoch();
+}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(const DaytonaBridgeFrame* f,uint64_t epoch){
+    if(!epoch||status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load()||
+       box.ProducerEpoch()!=epoch)return 0;
     auto scene=ImportBridgeFrame(f);
     if(!scene||stop_requested.load())return 0;
+    // Publish rechecks the original token under the mailbox lock. Never
+    // acquire a newer epoch after import, even if XR has restarted.
     try{return box.Publish(epoch,std::move(scene))?1:0;}catch(...){return 0;}
 }
+// An older, unmatched EXE cannot prove which XR session owned its capture.
+// Preserve the export for ABI discovery but reject untagged publication.
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const DaytonaBridgeFrame*){return 0;}
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStatus(){return status.load();}
 extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRInvalidate(){
     // Same synchronous MAME owner as Publish. XR consumers only hold leases.

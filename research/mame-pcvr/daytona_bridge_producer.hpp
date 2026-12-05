@@ -9,13 +9,13 @@ namespace model2vr_mame {
 // revokes both. Never unsubscribe a different owner's mailbox epoch.
 template<class Mailbox> class DaytonaBridgeProducer {
     Mailbox& box_;
-    uint64_t epoch_=0;
+    uint64_t epoch_=0,remote_epoch_=0;
     bool armed_=false,paused_=false;
 public:
     explicit DaytonaBridgeProducer(Mailbox& box):box_(box){}
     DaytonaBridgeProducer(const DaytonaBridgeProducer&)=delete;
     DaytonaBridgeProducer& operator=(const DaytonaBridgeProducer&)=delete;
-    void Suspend(){if(epoch_)box_.Unsubscribe(epoch_);epoch_=0;}
+    void Suspend(){if(epoch_)box_.Unsubscribe(epoch_);epoch_=0;remote_epoch_=0;}
     void Stop(){Suspend();armed_=false;paused_=false;}
     // The MAME pause/exit notifier may run while screen_update continues.
     // Do not re-subscribe until a real resume, even if XR reports RUNNING.
@@ -26,6 +26,18 @@ public:
     void Arm(){Stop();armed_=true;}
     bool Armed()const noexcept{return armed_;}
     uint64_t Epoch()const noexcept{return epoch_;}
+    uint64_t RemoteEpoch()const noexcept{return remote_epoch_;}
+    // XR can stop and start entirely between emulator screen updates.
+    // A new remote epoch must invalidate the source snapshot even if both
+    // observed statuses are RUNNING; never relabel an old captured frame.
+    bool AdmitSession(int status,uint64_t remote){
+        if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
+        if(!remote){Suspend();return false;}
+        if(remote_epoch_!=remote)Suspend();
+        if(!Admit(status))return false;
+        remote_epoch_=remote;
+        return true;
+    }
     bool Admit(int status){
         if(!armed_)return false;
         if(status==DAYTONA_BRIDGE_STARTING){Suspend();return false;}

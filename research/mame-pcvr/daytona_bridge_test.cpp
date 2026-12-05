@@ -9,6 +9,10 @@ static std::unique_ptr<LiveScene> imported;
 static int DAYTONA_BRIDGE_CALL Accept(const DaytonaBridgeFrame* f){
     imported=ImportBridgeFrame(f);return imported?1:0;
 }
+static uint64_t received_epoch=0;
+static int DAYTONA_BRIDGE_CALL AcceptEpoch(const DaytonaBridgeFrame* f,uint64_t epoch){
+    received_epoch=epoch;return Accept(f);
+}
 static int DAYTONA_BRIDGE_CALL BadVersion(const DaytonaBridgeFrame* f){
     auto invalid=*f;++invalid.version;return ImportBridgeFrame(&invalid)?1:0;
 }
@@ -56,6 +60,16 @@ int main(){
     if(!ExportBridgeFrame(s,Accept)||!imported||imported->frame!=25||
         imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12||
         imported->polygons[0].source.focus_y!=180)return 1;
+    if(ExportBridgeFrameForEpoch(s,0,AcceptEpoch)||received_epoch||
+       !ExportBridgeFrameForEpoch(s,42,AcceptEpoch)||received_epoch!=42)return 27;
+    // A captured frame carries the OLD remote epoch even after the DLL
+    // mailbox is reopened. The old frame must not appear in the new session.
+    destination.Unsubscribe(xr_epoch);
+    const auto next_xr=destination.Subscribe();
+    if(!next_xr||next_xr==xr_epoch||
+       destination.Publish(xr_epoch,std::make_unique<LiveScene>(s))||
+       destination.Acquire(next_xr))return 28;
+    if(!destination.Publish(next_xr,std::make_unique<LiveScene>(s)))return 29;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
     if(imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12)return 2;
     if(ExportBridgeFrame(s,BadVersion))return 3;
@@ -72,12 +86,15 @@ int main(){
     DaytonaBridgeStart start=nullptr;DaytonaBridgePublish publish=nullptr;
     DaytonaBridgeStop stop=nullptr;DaytonaBridgeStatus status=nullptr;
     DaytonaBridgeInvalidate invalidate=nullptr;
+    DaytonaBridgeSceneEpoch scene_epoch=nullptr;
+    DaytonaBridgePublishEpoch publish_epoch=nullptr;
     if(!get("DaytonaVRStart",start)||!get("DaytonaVRPublish",publish)||
        !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
-       !get("DaytonaVRInvalidate",invalidate))return 8;
+       !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
+       !get("DaytonaVRPublishEpoch",publish_epoch))return 8;
     DaytonaBridgeProfile bad{};
     if(start(&bad)||publish(nullptr)||status()!=DAYTONA_BRIDGE_STOPPED)return 9;
-    invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED)return 26;
+    invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED||scene_epoch()||publish_epoch(nullptr,1))return 26;
     stop();FreeLibrary(h);
 #endif
     return 0;

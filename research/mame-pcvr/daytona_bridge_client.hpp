@@ -23,7 +23,8 @@ namespace model2vr_mame {
 class DaytonaBridgeClient {
     HMODULE module_=nullptr;
     DaytonaBridgeStart start_=nullptr;
-    DaytonaBridgePublish publish_=nullptr;
+    DaytonaBridgePublishEpoch publish_=nullptr;
+    DaytonaBridgeSceneEpoch scene_epoch_=nullptr;
     DaytonaBridgeStop stop_=nullptr;
     DaytonaBridgeStatus status_=nullptr;
     DaytonaBridgeInvalidate invalidate_=nullptr;
@@ -59,7 +60,8 @@ public:
                 std::cerr<<"DaytonaVR: renderer DLL load failed ("<<error<<"); desktop only\n";
                 return false;
             }
-            if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublish",publish_)||
+            if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublishEpoch",publish_)||
+               !Resolve("DaytonaVRSceneEpoch",scene_epoch_)||
                !Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||
                !Resolve("DaytonaVRInvalidate",invalidate_)||start_(&profile)!=1){
                 std::cerr<<"DaytonaVR: renderer ABI/profile start rejected; desktop only\n";
@@ -74,20 +76,22 @@ public:
         }
     }
     bool Forward(uint64_t frame){
-        if(!producer_.Armed()||!publish_||!status_)return false;
+        if(!producer_.Armed()||!publish_||!status_||!scene_epoch_)return false;
         const int status=status_();
-        const bool was_active=producer_.Epoch()!=0;
-        if(!producer_.Admit(status)){
+        const auto remote=status==DAYTONA_BRIDGE_RUNNING?scene_epoch_():0;
+        const auto old_epoch=producer_.Epoch();
+        const bool was_active=old_epoch!=0;
+        if(!producer_.AdmitSession(status,remote)){
             if(!producer_.Armed())
                 std::cerr<<"DaytonaVR: renderer stopped or failed ("<<status<<"); desktop continues, scene capture disabled\n";
             else if(was_active)
                 std::cerr<<"DaytonaVR: XR session not ready; live capture suspended, desktop continues\n";
             return false;
         }
-        if(!was_active)
+        if(old_epoch!=producer_.Epoch())
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
         auto snapshot=DaytonaScenes().Acquire(producer_.Epoch());
-        return snapshot&&snapshot->frame==frame&&ExportBridgeFrame(*snapshot,publish_);
+        return snapshot&&snapshot->frame==frame&&ExportBridgeFrameForEpoch(*snapshot,producer_.RemoteEpoch(),publish_);
     }
     // Called by the same MAME owner as Forward, never concurrently with
     // export of a scene. Reset the source epoch and revoke DLL-side leases.
@@ -104,7 +108,7 @@ public:
         producer_.Stop();
         if(stop_)stop_();
         if(module_)FreeLibrary(module_);
-        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;status_=nullptr;invalidate_=nullptr;
+        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;status_=nullptr;invalidate_=nullptr;scene_epoch_=nullptr;
     }
 };
 inline DaytonaBridgeClient& DaytonaBridge(){static DaytonaBridgeClient c;return c;}

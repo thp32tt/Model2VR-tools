@@ -44,5 +44,20 @@ int main(){
     gate.SetPaused(true);if(gate.Admit(DAYTONA_BRIDGE_ERROR)||gate.Armed())return 24;
     gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 25;
     gate.Stop();
+    // No observable STARTING between remote sessions: old source epoch
+    // still must be revoked. Zero token never creates ownership.
+    gate.Arm();
+    if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,0)||box.active)return 26;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,41)||gate.RemoteEpoch()!=41)return 27;
+    const auto session_a=gate.Epoch();
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,41)||gate.Epoch()!=session_a)return 28;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,42)||gate.Epoch()==session_a||gate.RemoteEpoch()!=42)return 29;
+    if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,0)||box.active||gate.RemoteEpoch())return 30;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,42))return 31;
+    gate.SetPaused(true);
+    if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()||box.active)return 32;
+    gate.SetPaused(false);
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()!=43)return 33;
+    if(gate.AdmitSession(DAYTONA_BRIDGE_ERROR,43)||gate.RemoteEpoch()||gate.Armed())return 34;
     return 0;
 }

@@ -32,8 +32,8 @@ inline bool BridgePolygonValid(const DaytonaBridgePolygon& p){
         for(float x:p.vertices[j])if(!std::isfinite(x)||std::abs(x)>1e12f)return false;
     return true;
 }
-inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
-    if(!publish||s.polygons.empty()||s.polygons.size()>32768||
+template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Publish publish){
+    if(s.polygons.empty()||s.polygons.size()>32768||
        s.material.size()!=MaterialBytes||s.background.size()>512u*512u*4u||
        s.foreground.size()!=s.background.size())return false;
     try{
@@ -61,6 +61,12 @@ inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
         f.polygons=polys.data();f.material=s.material.data();f.background=s.background.data();f.foreground=s.foreground.data();
         return BridgeFrameShape(f)&&publish(&f)==1;
     }catch(...){return false;}
+}
+inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
+    return publish&&ExportBridgeFrameWith(s,publish);
+}
+inline bool ExportBridgeFrameForEpoch(const LiveScene& s,uint64_t epoch,DaytonaBridgePublishEpoch publish){
+    return epoch&&publish&&ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){return publish(f,epoch);});
 }
 inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f){
     if(!f||!BridgeFrameShape(*f))return {};

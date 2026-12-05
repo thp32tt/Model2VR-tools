@@ -46,6 +46,10 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStatus)(void);
 /* Additive lifecycle export. Exact packaged client/renderer pairing is
  * required; v1 profile/frame layout and status numbers are unchanged. */
 typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeInvalidate)(void);
+/* Additive session-bound publication. The token is an opaque DLL mailbox
+ * epoch, not an emulated frame number. Zero never admits a frame. */
+typedef uint64_t (DAYTONA_BRIDGE_CALL *DaytonaBridgeSceneEpoch)(void);
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishEpoch)(const DaytonaBridgeFrame*,uint64_t);
 /* STARTING is a nonterminal wait for XR readiness, including between sessions.
  * RUNNING permits live scene publication; STOPPED and ERROR disarm capture. */
 enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNING=2,
