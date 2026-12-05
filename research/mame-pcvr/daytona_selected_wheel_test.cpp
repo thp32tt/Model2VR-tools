@@ -143,6 +143,25 @@ int main(){
     CHECK(!dropped.sample.fresh&&dropped.count==0&&dropped.sample.generation==1);
     CHECK(overflow.Publish(p.id,axes,13,64,7,t));
     CHECK(!overflow.ReadGear(true,t+std::chrono::milliseconds(251)).sample.fresh);
+    // Continuing analog polls cannot extend the age of queued paddle edges.
+    SelectedWheelState aged(p);
+    CHECK(aged.Publish(p.id,axes,13,0,7,t));
+    CHECK(aged.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(1)));
+    CHECK(aged.Publish(p.id,axes,13,0,7,t+std::chrono::milliseconds(100)));
+    CHECK(aged.Publish(p.id,axes,13,0,7,t+std::chrono::milliseconds(250)));
+    CHECK(aged.ReadGear(false,t+std::chrono::milliseconds(250)).count==3);
+    CHECK(!aged.ReadGear(true,t+std::chrono::milliseconds(251)).sample.fresh);
+    CHECK(aged.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(252)));
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(aged.ReadGear(true,t+std::chrono::milliseconds(252)),0,gear,previous,generation)==0);
+    SelectedWheelState aged_poll(p);
+    CHECK(aged_poll.Publish(p.id,axes,13,0,7,t));
+    CHECK(aged_poll.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(200)));
+    CHECK(aged_poll.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(251)));
+    const auto renewed=aged_poll.ReadGear(true,t+std::chrono::milliseconds(251));
+    CHECK(renewed.sample.fresh&&renewed.sample.generation==1&&renewed.count==1);
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(renewed,0,gear,previous,generation)==0);
     auto fallback=Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
     CHECK(fallback.mode==SelectedWheelMode::Explicit&&!fallback.GearOverride());
     CHECK(Parse("ID\n0 0 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);

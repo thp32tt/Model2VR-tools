@@ -106,12 +106,17 @@ private:
     Clock::time_point admission_floor_=Clock::time_point::min();
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
     std::size_t gear_count_=0;
+    Clock::time_point gear_first_{};
     void Clear()noexcept {
         if(sample_.fresh)++generation_;
-        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;
+        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;gear_first_={};
     }
     void Expire(Clock::time_point now)noexcept{
         if(sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250)))Clear();
+    }
+    // Fresh analog polls must not keep an unconsumed old gear journal alive.
+    void ExpireGear(Clock::time_point now)noexcept {
+        if(gear_count_&&(now<gear_first_||now-gear_first_>std::chrono::milliseconds(250)))Clear();
     }
 public:
     explicit SelectedWheelState(SelectedWheelProfile profile={}):profile_(std::move(profile)){Clear();}
@@ -142,6 +147,7 @@ public:
         const auto count=std::min(button_count,32u);
         if(sample_.fresh&&(now-last_>std::chrono::milliseconds(250)||
             available!=last_available_||count!=last_button_count_))Clear();
+        ExpireGear(now);
         SelectedWheelSample next{profile_.mode,true,profile_.GearOverride(),{},0,generation_};
         for(unsigned i=0;i<profile_.buttons.size();++i){
             const auto b=profile_.buttons[i];if(b<0)continue;
@@ -156,6 +162,7 @@ public:
             // Overflow means the ordering is no longer trustworthy. Fail
             // closed for the entire sample and re-arm on the next generation.
             if(gear_count_==gear_transitions_.size()){Clear();return false;}
+            if(!gear_count_)gear_first_=now;
             gear_transitions_[gear_count_++]=next.gear_bits;
         }
         sample_=next;last_=now;last_available_=available;last_button_count_=count;return true;
@@ -173,8 +180,9 @@ public:
         if(profile_.mode!=SelectedWheelMode::Explicit){batch.sample=Read(now);return batch;}
         std::lock_guard<std::mutex> lock(mutex_);
         Expire(now);
+        ExpireGear(now);
         batch.sample=sample_;batch.transitions=gear_transitions_;batch.count=gear_count_;
-        if(consume)gear_count_=0;
+        if(consume){gear_count_=0;gear_first_={};}
         return batch;
     }
     // Reset/postload revokes the complete selected input, not merely its
