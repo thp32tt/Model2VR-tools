@@ -200,10 +200,11 @@ public:
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
                !CreateTargets(props.graphicsProperties))return Fail();
             // Optional additional compositor layer; failure preserves game projection.
-            if(props.graphicsProperties.maxLayerCount>=2&&
+            const bool menu_supported=props.graphicsProperties.maxLayerCount>=2&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
-               props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight)
-                menu_.Open(session_,view_,{},color_format_);
+               props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
+            if(!menu_supported||!menu_.Open(session_,view_,{},color_format_))
+                std::cerr<<"DaytonaVR: F11 compositor menu unavailable; game projection retained\n";
             renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
             if(!renderer_->Initialize())return Fail();
             live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);

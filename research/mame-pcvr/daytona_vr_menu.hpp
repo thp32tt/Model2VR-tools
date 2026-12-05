@@ -6,13 +6,14 @@
 #include <vector>
 namespace model2vr_mame {
 // Render status describes software evidence only, not physical headset output.
-enum class DaytonaSceneStatus {NotEvaluated,NoSnapshot,Rejected,RenderError,Ready};
+enum class DaytonaSceneStatus {NotEvaluated,NoSnapshot,Rejected,RenderError,Ready,TrackingUnavailable};
 inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) noexcept {
     switch(s){
     case DaytonaSceneStatus::NoSnapshot:return "SCENE: WAITING FOR GAME";
     case DaytonaSceneStatus::Rejected:return "SCENE: PROFILE OR DATA REJECTED";
     case DaytonaSceneStatus::RenderError:return "SCENE: D3D11 RENDER FAILED";
     case DaytonaSceneStatus::Ready:return "SCENE: BOTH EYES READY";
+    case DaytonaSceneStatus::TrackingUnavailable:return "SCENE: WAITING FOR TRACKING";
     default:return "SCENE: NOT EVALUATED";
     }
 }

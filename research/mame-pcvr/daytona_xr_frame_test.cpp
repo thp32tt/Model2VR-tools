@@ -204,6 +204,25 @@ int main(){
     const auto* pixel=static_cast<const std::uint8_t*>(map.pData);
     const bool pixel_ok=pixel[0]==25&&pixel[1]==69&&pixel[2]==88&&pixel[3]==255;
     c->Unmap(menu_readback.Get(),0);CHECK(pixel_ok);
+    // LOCAL tracking loss can still submit a VIEW-space settings quad.
+    // No game eye acquisition and no recenter commit until tracking returns.
+    DaytonaRecenterSchedule lost_schedule;lost_schedule.Request();
+    XrPosef lost_anchor=anchor;
+    tracked=false;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::TrackingUnavailable&&lost_schedule.Due(123));
+    CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    tracked=true;anchor_tracked=false;count=0;
+    const auto locates_before=anchor_locates;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(anchor_locates==locates_before+1&&lost_schedule.Due(123)&&count==4&&submitted==1);
+    anchor_tracked=true;anchor_locates=0;count=0;CHECK(fresh(7));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
+    CHECK(!lost_schedule.Due(123)&&count==13&&submitted==2&&observation==DaytonaSceneStatus::Ready);
+    anchor_locates=0;
     // No valid scene: the settings quad still appears; no game eye is submitted.
     box.Unsubscribe(epoch);count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
