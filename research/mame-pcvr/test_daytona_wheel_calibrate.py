@@ -54,4 +54,19 @@ with tempfile.TemporaryDirectory() as tmp:
     run("--validate", out)
     out.write_bytes(original + b" " * (4097 - len(original)))
     run("--validate", out, ok=False)
-print("wheel calibration executable: explicit measured samples, loss and malformed input checks PASS (synthetic only)")
+    native = root / "한글 native.txt"
+    good = b"40 120 200 1 220 40 35 210\r\n"
+    native.write_bytes(good)
+    run("--validate-native", native)
+    run("--validate", native, ok=False)
+    for bad in (b"", b"40 40 200 1 220 40 35 210", b"40 120 200 2 220 40 35 210",
+                b"40 120 200 1 220 220 35 210", b"40 120 200 1 220 40 35 225",
+                good + b"extra", good + b" " * 4096, original):
+        native.write_bytes(bad)
+        run("--validate-native", native, ok=False)
+    native.write_bytes(good + b" " * (4096 - len(good)))
+    run("--validate-native", native)
+    native.unlink()
+    run("--validate-native", native, ok=False)
+    run("--validate-native", root, ok=False)
+print("wheel calibration executable: selected and native profile checks PASS (synthetic only)")

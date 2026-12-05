@@ -49,7 +49,12 @@ if ($WheelProfile) {
     & $calibrator --validate $WheelProfile
     if ($LASTEXITCODE -ne 0) { throw 'Invalid selected wheel profile. No game or VR session started.' }
 }
-if ($NativeInputProfile) { $NativeInputProfile=Get-LocalPath $NativeInputProfile $false }
+if ($NativeInputProfile) {
+    $NativeInputProfile=Get-LocalPath $NativeInputProfile $false
+    $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false
+    & $calibrator --validate-native $NativeInputProfile
+    if ($LASTEXITCODE -ne 0) { throw 'Invalid native MAME input profile. No game or VR session started.' }
+}
 if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
 if (($WheelProbeId -or $DriveStartSeconds) -and !$CaptureDirectory) {
     throw 'Wheel probe and delayed drive capture require a new output directory.'
@@ -58,6 +63,7 @@ if ($WheelProbeId -and ($WheelProbeId.Length -gt 1024 -or $WheelProbeId -match '
     throw 'Use the exact single-line DirectInput device ID from the verbose log.'
 }
 if ($CaptureDirectory) {
+    $driveCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaDriveCheck.exe') $false
     $CaptureDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CaptureDirectory)
     if (Test-Path -LiteralPath $CaptureDirectory) { throw 'Capture directory already exists; choose a new path.' }
 }
@@ -123,6 +129,31 @@ try {
     } else {
         & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
         $gameExit=$LASTEXITCODE
+    }
+    if ($CaptureDirectory) {
+        # Evidence checks never replace the actual game exit code. A missing
+        # or invalid optional capture is not evidence of a successful trace.
+        $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
+        if (Test-Path -LiteralPath $timeline -PathType Leaf) {
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $driveReport=@(& $driveCheck $timeline 2>&1)
+                $driveExit=$LASTEXITCODE
+                if ($driveExit -eq 0) {
+                    $driveReport | ForEach-Object { $_.ToString() } |
+                        Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
+                    Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
+                } else {
+                    Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
+                    $driveReport | ForEach-Object { Write-Warning $_.ToString() }
+                }
+            } catch {
+                Write-Warning "Drive trace postflight failed: $_"
+            } finally { $ErrorActionPreference=$previousPreference }
+        } else {
+            Write-Warning 'No drive timeline file; check capture start time and game log.'
+        }
     }
     if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }
 } finally {

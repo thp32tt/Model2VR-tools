@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_selected_wheel.hpp"
+#include "daytona_native_calibration.hpp"
 #include <charconv>
 #include <set>
 #include <sstream>
@@ -103,7 +104,10 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
-        Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
+        if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
+            Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
+                DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
+        Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
         WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args));
