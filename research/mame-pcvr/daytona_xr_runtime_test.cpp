@@ -7,7 +7,8 @@ int main(){
        SessionAction(XR_SESSION_STATE_STOPPING,true)!=DaytonaSessionAction::End||
        SessionAction(XR_SESSION_STATE_STOPPING,false)!=DaytonaSessionAction::None||
        SessionAction(XR_SESSION_STATE_FOCUSED,true)!=DaytonaSessionAction::None||
-       SessionAction(XR_SESSION_STATE_LOSS_PENDING,true)!=DaytonaSessionAction::Exit||
+       SessionAction(XR_SESSION_STATE_LOSS_PENDING,true)!=DaytonaSessionAction::Lost||
+       SessionAction(XR_SESSION_STATE_LOSS_PENDING,false)!=DaytonaSessionAction::Lost||
        SessionAction(XR_SESSION_STATE_EXITING,false)!=DaytonaSessionAction::Exit)return 1;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);

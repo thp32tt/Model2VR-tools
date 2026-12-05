@@ -6,6 +6,8 @@ static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
+static XrResult begin_result=XR_SUCCESS;
+static bool should_render=true;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
@@ -20,9 +22,9 @@ static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
 static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSession,const XrFrameWaitInfo*,XrFrameState* s){
-    calls[count++]=1;s->shouldRender=XR_TRUE;s->predictedDisplayTime=123;return XR_SUCCESS;
+    calls[count++]=1;s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;return XR_SUCCESS;
 }
-static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return XR_SUCCESS;}
+static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return begin_result;}
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
     uint32_t cap,uint32_t* n,XrView* v){
     calls[count++]=3;if(i->displayTime!=123||cap!=2)return XR_ERROR_VALIDATION_FAILURE;
@@ -137,6 +139,17 @@ int main(){
         CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
     }
     CHECK(pixels[0]!=pixels[1]);
+    // A no-render frame still balances wait/begin/end; never acquires images.
+    should_render=false;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);
+    CHECK(count==3&&calls[0]==1&&calls[1]==2&&calls[2]==10&&submitted==0);
+    should_render=true;begin_result=XR_FRAME_DISCARDED;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);
+    CHECK(count==3&&calls[2]==10&&submitted==0);
+    begin_result=XR_ERROR_SESSION_LOST;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
+    CHECK(count==2&&calls[1]==2);
+    begin_result=XR_SUCCESS;
     // Unequal runtime recommendations must preserve both viewports, textures
     // and submitted rects; right-eye shape mismatch must reject the whole pair.
     D3D11_TEXTURE2D_DESC asym{};tex[1]->GetDesc(&asym);asym.Width=160;asym.Height=96;

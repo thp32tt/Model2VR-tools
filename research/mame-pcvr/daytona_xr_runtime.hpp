@@ -11,13 +11,13 @@
 namespace model2vr_mame {
 // Pure transition policy is shared with the headless test. Session methods
 // are invoked by one XR thread, never by the MAME screen-update thread.
-enum class DaytonaSessionAction {None,Begin,End,Exit};
+enum class DaytonaSessionAction {None,Begin,End,Exit,Lost};
 inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
     switch(s){
     case XR_SESSION_STATE_READY: return running?DaytonaSessionAction::None:DaytonaSessionAction::Begin;
     case XR_SESSION_STATE_STOPPING: return running?DaytonaSessionAction::End:DaytonaSessionAction::None;
-    case XR_SESSION_STATE_EXITING:
-    case XR_SESSION_STATE_LOSS_PENDING: return DaytonaSessionAction::Exit;
+    case XR_SESSION_STATE_EXITING:return DaytonaSessionAction::Exit;
+    case XR_SESSION_STATE_LOSS_PENDING:return DaytonaSessionAction::Lost;
     default:return DaytonaSessionAction::None;
     }
 }
@@ -30,7 +30,7 @@ class DaytonaXrRuntime {
     XrSession session_=XR_NULL_HANDLE;
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
-    bool running_=false,exit_=false,error_=false;
+    bool running_=false,exit_=false,error_=false,events_pending_=false;
     DaytonaRecenterSchedule recenter_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
@@ -110,12 +110,17 @@ class DaytonaXrRuntime {
         return true;
     }
     bool Poll(){
+        // Never submit using stale lifecycle/space state if a bounded poll
+        // pass stops before the runtime reports an empty event queue.
+        events_pending_=true;
         for(unsigned i=0;i<64;++i){
             XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
             const auto r=xrPollEvent(instance_,&event);
-            if(r==XR_EVENT_UNAVAILABLE)return true;
+            if(r==XR_EVENT_UNAVAILABLE){events_pending_=false;return true;}
             if(r!=XR_SUCCESS)return Fail();
-            if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){exit_=true;return true;}
+            if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){
+                std::cerr<<"DaytonaVR: OpenXR instance loss pending\n";return Fail();
+            }
             // A dropped lifecycle or reference-space event invalidates the
             // recenter/session history. Do not continue with a stale anchor.
             if(event.type==XR_TYPE_EVENT_DATA_EVENTS_LOST){
@@ -135,13 +140,15 @@ class DaytonaXrRuntime {
             case DaytonaSessionAction::Begin:{
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-                if(XR_FAILED(xrBeginSession(session_,&bi)))return Fail();
+                if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
                 running_=true;recenter_.Request();break;
             }
             case DaytonaSessionAction::End:
-                if(XR_FAILED(xrEndSession(session_)))return Fail();
+                if(xrEndSession(session_)!=XR_SUCCESS)return Fail();
                 running_=false;break;
             case DaytonaSessionAction::Exit:exit_=true;return true;
+            case DaytonaSessionAction::Lost:
+                std::cerr<<"DaytonaVR: OpenXR session loss pending\n";return Fail();
             default:break;
             }
         }
@@ -193,8 +200,7 @@ public:
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
                !CreateTargets(props.graphicsProperties))return Fail();
             // Optional additional compositor layer; failure preserves game projection.
-            if(
-               props.graphicsProperties.maxLayerCount>=2&&
+            if(props.graphicsProperties.maxLayerCount>=2&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight)
                 menu_.Open(session_,view_,{},color_format_);
@@ -213,19 +219,19 @@ public:
             return true;
         }catch(...){return Fail();}
     }
-    bool Focused()const{return Owner()&&!error_&&!exit_&&running_&&state_==XR_SESSION_STATE_FOCUSED;}
+    bool Focused()const{return Owner()&&!error_&&!exit_&&!events_pending_&&running_&&state_==XR_SESSION_STATE_FOCUSED;}
     bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
         if(!running_){exit_=true;return true;}
-        if(XR_FAILED(xrRequestExitSession(session_)))return Fail();
+        if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
     DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false){
         if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(exit_)return DaytonaRuntimeTick::Exit;
-        if(!running_)return DaytonaRuntimeTick::Idle;
+        if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
