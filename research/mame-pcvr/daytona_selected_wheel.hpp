@@ -181,6 +181,9 @@ public:
     void ResetGear(Clock::time_point now=Clock::now()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
+        // A poll that started before reset/postload may finish later. Keep
+        // the last admitted level, but reject any delayed pre-boundary poll.
+        admission_floor_=std::max(admission_floor_,now);
         Expire(now);gear_count_=0;
         if(sample_.fresh&&sample_.gear_override)gear_transitions_[gear_count_++]=sample_.gear_bits;
     }

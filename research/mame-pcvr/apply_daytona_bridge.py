@@ -26,6 +26,13 @@ def patch_dinput(original):
     s=original.decode("utf-8")
     s=replace_once(s,'#include "input_dinput.h"',
         '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"')
+    # The upstream helper can recover DIERR_INPUTLOST/NOTACQUIRED and
+    # return DI_OK in the same poll. Expose that boundary before Acquire;
+    # exact selected/probe IDs filter unrelated devices.
+    s=replace_once(s,"\t\tresult = m_device->Acquire();",
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t\tresult = m_device->Acquire();")
     s=replace_once(s,"void dinput_joystick_device::reset()\n{",
         "void dinput_joystick_device::reset()\n{\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
@@ -33,6 +40,9 @@ def patch_dinput(original):
     start=s.index("void dinput_joystick_device::poll(bool relative_reset)")
     end=s.index("void dinput_joystick_device::configure(input_device &device)",start)
     segment=s[start:end]
+    segment=replace_once(segment,"\t// poll the device first",
+        "\tconst auto daytona_poll_started = model2vr_mame::SelectedWheelState::Clock::now();\n"
+        "\t// poll the device first")
     segment=replace_once(segment,"\t\t}\n\t}\n}\n\n",
         "\t\t}\n"
         "\t\tauto &selected = model2vr_mame::SelectedDaytonaWheel();\n"
@@ -47,7 +57,7 @@ def patch_dinput(original):
         "\t\t\tconst auto count=std::min<unsigned>(m_caps.dwButtons, sizeof(m_joystick.state.rgbButtons));\n"
         "\t\t\tstd::uint32_t buttons=0;\n"
         "\t\t\tfor (unsigned b=0;b<count&&b<32;++b) if (m_joystick.state.rgbButtons[b]&0x80) buttons|=std::uint32_t(1)<<b;\n"
-        "\t\t\tselected.Publish(id(),axes,available,buttons,count);\n"
+        "\t\t\tselected.Publish(id(),axes,available,buttons,count,daytona_poll_started);\n"
         "\t\t\tprobe.Publish(id(),axes,available,buttons,count);\n"
         "\t\t}\n"
         "\t} else {\n"

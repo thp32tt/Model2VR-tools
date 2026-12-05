@@ -86,6 +86,29 @@ int main(){
     CHECK(gear==1);
     paused.ResetGear(t);previous=0x60; // postload preserves saved gear, not old edges
     CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation)==1);
+    // The actual provider supplies poll-start time, not publication time.
+    // A delayed poll must not replay a paddle across reset/postload.
+    SelectedWheelState reset_boundary(p);
+    const auto boundary=t+std::chrono::milliseconds(10);
+    CHECK(reset_boundary.Publish(p.id,axes,13,0,7,t));
+    reset_boundary.ResetGear(boundary);
+    CHECK(!reset_boundary.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(9)));
+    CHECK(reset_boundary.ReadGear(false,boundary).count==1);
+    previous=0x60;generation=0;gear=0;
+    CHECK(reset_boundary.Publish(p.id,axes,13,0,7,boundary));
+    CHECK(reset_boundary.Publish(p.id,axes,13,64,7,boundary));
+    CHECK(StepSelectedDaytonaGear(reset_boundary.ReadGear(true,boundary),0,gear,previous,generation)==1);
+    // Successful reacquisition in the same provider poll still revokes
+    // queued edges and suppresses a held paddle on the new generation.
+    SelectedWheelState recovered(p);
+    CHECK(recovered.Publish(p.id,axes,13,0,7,t));
+    CHECK(recovered.Publish(p.id,axes,13,64,7,t));
+    recovered.Lost(p.id);
+    CHECK(recovered.Publish(p.id,axes,13,64,7,boundary));
+    const auto recovered_batch=recovered.ReadGear(true,boundary);
+    CHECK(recovered_batch.sample.generation==1&&recovered_batch.count==1);
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(recovered_batch,0,gear,previous,generation)==0);
     // Capability changes with the same device ID revoke queued gear edges.
     SelectedWheelState changed(p);
     CHECK(changed.Publish(p.id,axes,13,0,7,t));
