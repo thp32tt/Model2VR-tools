@@ -3,6 +3,7 @@
 #include "daytona_native_path.hpp"
 #include <filesystem>
 #include "daytona_wheel_input.hpp"
+#include "daytona_cabinet_controls.hpp"
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -63,6 +64,32 @@ struct SelectedWheelSample {
     std::uint8_t gear_bits=0;
     std::uint64_t generation=0; // increments at each observed live-to-lost boundary
 };
+// Preserve transitions between MAME gearbox reads. This is a bounded
+// chronological journal, not a second DirectInput owner or force producer.
+struct SelectedWheelGearBatch {
+    static constexpr std::size_t Capacity=32;
+    SelectedWheelSample sample{};
+    std::array<std::uint8_t,Capacity> transitions{};
+    std::size_t count=0;
+};
+inline std::uint8_t StepSelectedDaytonaGear(const SelectedWheelGearBatch& batch,std::uint8_t native_buttons,
+    std::uint8_t current,std::uint8_t& previous,std::uint64_t& generation) noexcept {
+    const auto& selected=batch.sample;
+    if(selected.mode!=SelectedWheelMode::Native){
+        if(generation!=selected.generation){
+            generation=selected.generation;current=0;previous=0x60;
+        }
+        if(!selected.fresh){previous=0x60;return 0;}
+        if(selected.gear_override){
+            for(std::size_t i=0;i<batch.count&&i<batch.transitions.size();++i)
+                current=DaytonaGearStep(batch.transitions[i],current,previous);
+            // A held button does not repeat, but a direct selector remains
+            // authoritative on subsequent reads.
+            return DaytonaGearStep(selected.gear_bits,current,previous);
+        }
+    }
+    return DaytonaGearStep(native_buttons,current,previous);
+}
 class SelectedWheelState {
 public:
     using Clock=std::chrono::steady_clock;
@@ -72,9 +99,14 @@ private:
     SelectedWheelSample sample_;
     Clock::time_point last_{};
     std::uint64_t generation_=0;
+    std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
+    std::size_t gear_count_=0;
     void Clear()noexcept {
         if(sample_.fresh)++generation_;
-        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};
+        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;
+    }
+    void Expire(Clock::time_point now)noexcept{
+        if(sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250)))Clear();
     }
 public:
     explicit SelectedWheelState(SelectedWheelProfile profile={}):profile_(std::move(profile)){Clear();}
@@ -102,13 +134,37 @@ public:
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
             Clear();return false;
         }
+        if(next.gear_override&&(!sample_.fresh||next.gear_bits!=sample_.gear_bits)){
+            // Overflow means the ordering is no longer trustworthy. Fail
+            // closed for the entire sample and re-arm on the next generation.
+            if(gear_count_==gear_transitions_.size()){Clear();return false;}
+            gear_transitions_[gear_count_++]=next.gear_bits;
+        }
         sample_=next;last_=now;return true;
     }
     SelectedWheelSample Read(Clock::time_point now=Clock::now()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0};
         std::lock_guard<std::mutex> lock(mutex_);
-        if(sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250)))Clear();
+        Expire(now);
         return sample_;
+    }
+    // ADC reads never consume the journal. Debugger reads may inspect it,
+    // but only a normal emulated gearbox read commits consumption.
+    SelectedWheelGearBatch ReadGear(bool consume=true,Clock::time_point now=Clock::now()){
+        SelectedWheelGearBatch batch;
+        if(profile_.mode!=SelectedWheelMode::Explicit){batch.sample=Read(now);return batch;}
+        std::lock_guard<std::mutex> lock(mutex_);
+        Expire(now);
+        batch.sample=sample_;batch.transitions=gear_transitions_;batch.count=gear_count_;
+        if(consume)gear_count_=0;
+        return batch;
+    }
+    // Reset is a new arcade latch boundary: never replay old paddle edges.
+    void ResetGear(Clock::time_point now=Clock::now()){
+        if(profile_.mode!=SelectedWheelMode::Explicit)return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        Expire(now);gear_count_=0;
+        if(sample_.fresh&&sample_.gear_override)gear_transitions_[gear_count_++]=sample_.gear_bits;
     }
 };
 // Read-only calibration of an explicitly selected existing DirectInput device.

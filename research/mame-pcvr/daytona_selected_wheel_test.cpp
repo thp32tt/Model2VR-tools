@@ -32,6 +32,47 @@ int main(){
     CHECK(second.fresh&&second.generation==first.generation+1);
     CHECK(reconnect.Publish(p.id,axes,13,64,7,now+std::chrono::seconds(1)));
     CHECK(reconnect.Read(now+std::chrono::seconds(1)).generation==second.generation+1);
+    // A complete fast paddle press/release must survive unrelated ADC and
+    // read-only debugger accesses before the next actual gearbox read.
+    SelectedWheelState journal(p);
+    std::uint8_t previous=0x60,gear=0;std::uint64_t generation=0;
+    CHECK(journal.Publish(p.id,axes,13,0,7,now));
+    CHECK(journal.Publish(p.id,axes,13,64,7,now+std::chrono::milliseconds(1)));
+    CHECK(journal.Publish(p.id,axes,13,0,7,now+std::chrono::milliseconds(2)));
+    CHECK(journal.Publish(p.id,axes,13,64,7,now+std::chrono::milliseconds(3)));
+    CHECK(journal.Publish(p.id,axes,13,0,7,now+std::chrono::milliseconds(4)));
+    const auto t=now+std::chrono::milliseconds(4);
+    CHECK(journal.Read(t).fresh&&journal.Read(t).gear_bits==0);
+    auto peek=journal.ReadGear(false,t);
+    CHECK(peek.count==5&&peek.transitions[1]==0x40&&peek.transitions[4]==0);
+    auto preview_previous=previous;auto preview_generation=generation;
+    CHECK(StepSelectedDaytonaGear(peek,0,gear,preview_previous,preview_generation)==2);
+    const auto consumed=journal.ReadGear(true,t);
+    CHECK(consumed.count==5);
+    gear=StepSelectedDaytonaGear(consumed,0,gear,previous,generation);CHECK(gear==2);
+    const auto held=journal.ReadGear(true,t);
+    CHECK(held.count==0&&StepSelectedDaytonaGear(held,0,gear,previous,generation)==2);
+    // Direct fourth wins over simultaneous up; a held input never repeats.
+    CHECK(journal.Publish(p.id,axes,13,0x50,7,t));
+    gear=StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation);CHECK(gear==4);
+    journal.Lost(p.id);
+    CHECK(journal.Publish(p.id,axes,13,64,7,t));
+    gear=StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation);
+    CHECK(gear==0&&previous==0x40);
+    CHECK(journal.Publish(p.id,axes,13,0,7,t));
+    CHECK(journal.Publish(p.id,axes,13,64,7,t));
+    journal.ResetGear(t);previous=0x60;gear=0;
+    CHECK(StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation)==0);
+    // Journal overflow and expired samples fail closed instead of replaying
+    // stale or arbitrarily truncated shifts.
+    SelectedWheelState overflow(p);
+    for(unsigned i=0;i<SelectedWheelGearBatch::Capacity;++i)
+        CHECK(overflow.Publish(p.id,axes,13,i%2?64:0,7,t));
+    CHECK(!overflow.Publish(p.id,axes,13,0,7,t));
+    auto dropped=overflow.ReadGear(true,t);
+    CHECK(!dropped.sample.fresh&&dropped.count==0&&dropped.sample.generation==1);
+    CHECK(overflow.Publish(p.id,axes,13,64,7,t));
+    CHECK(!overflow.ReadGear(true,t+std::chrono::milliseconds(251)).sample.fresh);
     auto fallback=Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
     CHECK(fallback.mode==SelectedWheelMode::Explicit&&!fallback.GearOverride());
     CHECK(Parse("ID\n0 0 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);
