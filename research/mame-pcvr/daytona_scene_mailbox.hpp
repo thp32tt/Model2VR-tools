@@ -55,6 +55,13 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(active_&&epoch==epoch_){active_=false;latest_.reset();have_frame_=false;}
     }
+    // The DLL stop owner may revoke an active subscriber immediately while
+    // the XR thread is inside a blocking runtime call. Unlike ProducerEpoch,
+    // this does not drop on contention or require the caller to know a token.
+    void RevokeCurrent() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        active_=false;latest_.reset();have_frame_=false;
+    }
     // Reset/load is serialized with the single producer's Publish call.
     // Keep the XR subscriber's epoch, but revoke every outstanding lease
     // and allow a new emulated frame sequence (including lower numbers).

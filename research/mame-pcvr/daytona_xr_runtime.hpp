@@ -7,6 +7,7 @@
 #include <memory>
 #include <iostream>
 #include <thread>
+#include <functional>
 
 namespace model2vr_mame {
 // Pure transition policy is shared with the headless test. Session methods
@@ -22,6 +23,9 @@ inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
     }
 }
 enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
+// Invoked on the XR owner only AFTER event polling. The caller may update
+// settings and request recenter using the freshly observed focus state.
+using DaytonaFrameControls=std::function<void(bool,bool&,bool&)>;
 // A READY event alone is not enough: drain the entire bounded event queue
 // before granting a fresh scene epoch. A pending exit never grants one.
 inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch) noexcept {
@@ -250,9 +254,12 @@ public:
         if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
-    DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false){
+    DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={}){
         if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
+        if(exit_||events_pending_||!running_||exit_requested_){
+            if(controls)controls(false,flat_tiles,show_menu);
+        }
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
         if(exit_requested_){
@@ -266,6 +273,7 @@ public:
             if(!epoch_){Fail();return DaytonaRuntimeTick::Error;}
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
+        if(controls)controls(Focused(),flat_tiles,show_menu);
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,

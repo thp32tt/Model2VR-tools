@@ -43,18 +43,22 @@ void Run(DaytonaViewProfile profile) noexcept {
                 report("exit deadline exceeded");runtime.Close();
                 status.store(DAYTONA_BRIDGE_ERROR);return;
             }
-            // The XR owner alone changes settings. Preserve MAME's desktop
-            // input bindings; no control actions while unfocused.
-            DWORD foreground_pid=0;
-            GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
-            const bool old_flat=menu.FlatTiles();
-            const auto action=menu.Poll(!exiting&&foreground_pid==GetCurrentProcessId()&&runtime.Focused(),
-                (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-                (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
-            if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
-            if(old_flat!=menu.FlatTiles()&&settings.Enabled()&&!settings.Save(menu.FlatTiles()))
-                std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
-            const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible());
+            // Tick drains current lifecycle/focus events before invoking
+            // controls. Do not apply a key against last tick's stale focus.
+            const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible(),
+                [&](bool focused,bool& flat,bool& visible){
+                    DWORD foreground_pid=0;
+                    GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
+                    const bool old_flat=menu.FlatTiles();
+                    const auto action=menu.Poll(focused&&!exiting&&!stop_requested.load()&&
+                        foreground_pid==GetCurrentProcessId(),
+                        (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
+                        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
+                    if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
+                    if(old_flat!=menu.FlatTiles()&&settings.Enabled()&&!settings.Save(menu.FlatTiles()))
+                        std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
+                    flat=menu.FlatTiles();visible=menu.Visible();
+                });
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){report("frame error");status.store(DAYTONA_BRIDGE_ERROR);return;}
             status.store(!exiting&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING);
@@ -103,6 +107,9 @@ extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRInvalidate(){
 extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRStop(){
     std::lock_guard<std::mutex> guard(lifecycle);
     stop_requested.store(true);
+    // Stop is called by the synchronous MAME owner. Invalidate old leases
+    // before waiting for XR, which may still be blocked in a runtime call.
+    box.RevokeCurrent();
     if(worker.joinable())worker.join();
     status.store(DAYTONA_BRIDGE_STOPPED);
 }

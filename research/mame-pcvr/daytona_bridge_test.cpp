@@ -70,6 +70,13 @@ int main(){
        destination.Publish(xr_epoch,std::make_unique<LiveScene>(s))||
        destination.Acquire(next_xr))return 28;
     if(!destination.Publish(next_xr,std::make_unique<LiveScene>(s)))return 29;
+    const auto stop_lease=destination.AcquireLease(next_xr,std::chrono::seconds(5));
+    if(!destination.Valid(stop_lease))return 30;
+    destination.RevokeCurrent();destination.RevokeCurrent();
+    if(destination.Valid(stop_lease)||destination.ProducerEpoch()||
+       destination.Publish(next_xr,std::make_unique<LiveScene>(s)))return 31;
+    const auto after_stop=destination.Subscribe();
+    if(!after_stop||after_stop==next_xr||destination.Valid(stop_lease))return 32;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
     if(imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12)return 2;
     if(ExportBridgeFrame(s,BadVersion))return 3;
