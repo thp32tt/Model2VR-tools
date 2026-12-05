@@ -226,7 +226,10 @@ public:
             return true;
         }catch(...){return Fail();}
     }
-    bool Focused()const{return Owner()&&!error_&&!exit_&&!events_pending_&&running_&&state_==XR_SESSION_STATE_FOCUSED;}
+    // Instance/session creation alone is not readiness. Only a running
+    // session with an owned scene epoch may request live producer work.
+    bool SceneReady()const{return Owner()&&!error_&&!exit_&&!events_pending_&&running_&&epoch_!=0;}
+    bool Focused()const{return SceneReady()&&state_==XR_SESSION_STATE_FOCUSED;}
     bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;

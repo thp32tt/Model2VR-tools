@@ -18,7 +18,8 @@ void Run(DaytonaViewProfile profile) noexcept {
     try{
         DaytonaXrRuntime runtime(box);
         if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
-        status.store(DAYTONA_BRIDGE_RUNNING);
+        // Remain STARTING until the first actual READY/begin-session and
+        // scene ownership. Do not make MAME capture scenes for an idle XR.
         bool exiting=false;
         std::uint64_t projections=0,menu_only=0,empty=0;
         const auto report=[&](const char* reason){
@@ -56,6 +57,7 @@ void Run(DaytonaViewProfile profile) noexcept {
             const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible());
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){report("frame error");status.store(DAYTONA_BRIDGE_ERROR);return;}
+            status.store(!exiting&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING);
             if(tick==DaytonaRuntimeTick::Frame){
                 if(++projections==1)report("first stereo projection submitted");
             }else if(tick==DaytonaRuntimeTick::MenuOnly){

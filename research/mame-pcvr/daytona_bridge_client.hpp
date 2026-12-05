@@ -78,6 +78,8 @@ public:
         if(!producer_.Admit(status)){
             if(!producer_.Armed())
                 std::cerr<<"DaytonaVR: renderer stopped or failed ("<<status<<"); desktop continues, scene capture disabled\n";
+            else if(was_active)
+                std::cerr<<"DaytonaVR: XR session not ready; live capture suspended, desktop continues\n";
             return false;
         }
         if(!was_active)

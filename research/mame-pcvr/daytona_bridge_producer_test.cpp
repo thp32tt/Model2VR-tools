@@ -25,7 +25,10 @@ int main(){
     box.Unsubscribe(foreign);gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 12;
     if(gate.Admit(12345)||box.active||gate.Armed())return 13;
     gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 14;
-    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.active||gate.Armed())return 15;
-    gate.Stop();gate.Stop();if(box.unsubs!=5)return 16;
+    const auto suspended=gate.Epoch();
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.active||!gate.Armed())return 15;
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.unsubs!=5)return 16;
+    if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==suspended||!gate.Armed())return 17;
+    gate.Stop();gate.Stop();if(box.unsubs!=6)return 18;
     return 0;
 }

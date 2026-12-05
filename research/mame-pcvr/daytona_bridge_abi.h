@@ -43,6 +43,8 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStart)(const DaytonaBridgeProfile
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublish)(const DaytonaBridgeFrame*);
 typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeStop)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStatus)(void);
+/* STARTING is a nonterminal wait for XR readiness, including between sessions.
+ * RUNNING permits live scene publication; STOPPED and ERROR disarm capture. */
 enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNING=2,
        DAYTONA_BRIDGE_ERROR=-1 };
 #ifdef __cplusplus

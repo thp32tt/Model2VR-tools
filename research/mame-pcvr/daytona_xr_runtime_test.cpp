@@ -12,7 +12,7 @@ int main(){
        SessionAction(XR_SESSION_STATE_EXITING,false)!=DaytonaSessionAction::Exit)return 1;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
-    if(runtime.Open(DaytonaViewProfile{})||runtime.Focused()||runtime.RequestRecenter()||
+    if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.Focused()||runtime.RequestRecenter()||
        runtime.RequestExit()||runtime.Tick()!=DaytonaRuntimeTick::Error||mailbox.ProducerEpoch()!=0)return 2;
     runtime.Close();runtime.Close();
     return 0;

@@ -34,6 +34,10 @@ int main(){
     if(gate.Admit(DAYTONA_BRIDGE_ERROR)||local.ProducerEpoch()||local.Acquire(first))return 13;
     if(gate.Admit(DAYTONA_BRIDGE_RUNNING))return 14;
     gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==first||local.Acquire(gate.Epoch()))return 15;
+    const auto running=gate.Epoch();
+    if(!local.Publish(running,std::make_unique<LiveScene>(s)))return 17;
+    if(gate.Admit(DAYTONA_BRIDGE_STARTING)||!gate.Armed()||local.ProducerEpoch()||local.Acquire(running))return 18;
+    if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==running||local.Acquire(gate.Epoch()))return 19;
     gate.Stop();if(local.ProducerEpoch())return 16;
     if(!ExportBridgeFrame(s,Accept)||!imported||imported->frame!=25||
         imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12||
