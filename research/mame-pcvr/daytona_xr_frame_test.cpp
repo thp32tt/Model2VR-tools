@@ -3,6 +3,7 @@
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static unsigned calls[16]{},count=0,submitted=0;
+static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true;
 static unsigned anchor_locates=0;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
@@ -49,6 +50,11 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
             auto* p=reinterpret_cast<const XrCompositionLayerProjection*>(i->layers[j]);
             if(j!=0||p->viewCount!=2||p->space!=space||p->views[0].pose.position.y!=1.5f||
                p->views[1].subImage.swapchain!=right)return XR_ERROR_VALIDATION_FAILURE;
+            for(unsigned e=0;e<2;++e){
+                const auto& rect=p->views[e].subImage.imageRect.extent;
+                if(rect.width!=expected_extents[e].width||rect.height!=expected_extents[e].height)
+                    return XR_ERROR_VALIDATION_FAILURE;
+            }
         }else if(i->layers[j]->type==XR_TYPE_COMPOSITION_LAYER_QUAD){
             auto* p=reinterpret_cast<const XrCompositionLayerQuad*>(i->layers[j]);
             if(p->space!=space||p->subImage.swapchain!=menu_chain||p->eyeVisibility!=XR_EYE_VISIBILITY_BOTH||
@@ -123,10 +129,30 @@ int main(){
         CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
     }
     CHECK(pixels[0]!=pixels[1]);
-    tracked=false;count=0;CHECK(fresh(2));
+    // Unequal runtime recommendations must preserve both viewports, textures
+    // and submitted rects; right-eye shape mismatch must reject the whole pair.
+    D3D11_TEXTURE2D_DESC asym{};tex[1]->GetDesc(&asym);asym.Width=160;asym.Height=96;
+    ComPtr<ID3D11Texture2D> asym_right;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&asym,nullptr,asym_right.GetAddressOf())));
+    targets[1].width=160;targets[1].height=96;targets[1].images[0].texture=asym_right.Get();
+    expected_extents[1]={160,96};count=0;CHECK(fresh(2));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(count==10&&submitted==1);
+    asym.Usage=D3D11_USAGE_STAGING;asym.BindFlags=0;asym.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> asym_staging;CHECK(SUCCEEDED(d->CreateTexture2D(&asym,nullptr,asym_staging.GetAddressOf())));
+    c->CopyResource(asym_staging.Get(),asym_right.Get());D3D11_MAPPED_SUBRESOURCE asym_map{};
+    CHECK(SUCCEEDED(c->Map(asym_staging.Get(),0,D3D11_MAP_READ,0,&asym_map)));
+    const auto* mid=static_cast<const std::uint8_t*>(asym_map.pData)+48*asym_map.RowPitch+80*4;
+    const bool asym_ok=mid[0]==17&&mid[1]==91&&mid[2]==203;
+    c->Unmap(asym_staging.Get(),0);CHECK(asym_ok);
+    targets[1].images[0].texture=tex[1].Get();count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
+    CHECK(count==10&&submitted==0);
+    targets[1].width=targets[1].height=128;expected_extents[1]={128,128};
+    tracked=false;count=0;CHECK(fresh(3));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);
     CHECK(count==4&&calls[3]==10&&submitted==0);
-    tracked=true;fail_right=true;count=0;CHECK(fresh(3));
+    tracked=true;fail_right=true;count=0;CHECK(fresh(4));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==9&&calls[7]==8&&calls[8]==10&&submitted==0);
     fail_right=false;
@@ -139,7 +165,7 @@ int main(){
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
-    count=0;CHECK(fresh(4));
+    count=0;CHECK(fresh(5));
     DaytonaSceneStatus observation{};
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::Submitted);

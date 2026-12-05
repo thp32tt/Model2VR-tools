@@ -14,11 +14,16 @@ public:
     DaytonaSceneStatus RenderDetailed(std::uint64_t epoch,const DaytonaViewProfile& view,
         const std::array<DaytonaEye,2>& eyes,unsigned width,unsigned height,
         PreviewEyePair& out,bool composite_layers=false){
+        return RenderDetailed(epoch,view,eyes,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
+    }
+    DaytonaSceneStatus RenderDetailed(std::uint64_t epoch,const DaytonaViewProfile& view,
+        const std::array<DaytonaEye,2>& eyes,const DaytonaEyeExtents& extents,
+        PreviewEyePair& out,bool composite_layers=false){
         auto snapshot=mailbox_.Acquire(epoch);
         if(!snapshot)return DaytonaSceneStatus::NoSnapshot;
         StereoPacket packet;
         if(!BuildLiveStereo(*snapshot,view,eyes,packet))return DaytonaSceneStatus::Rejected;
-        return renderer_.Render(packet,width,height,out,composite_layers)?
+        return renderer_.Render(packet,extents,out,composite_layers)?
             DaytonaSceneStatus::Ready:DaytonaSceneStatus::RenderError;
     }
     bool Render(std::uint64_t epoch,const DaytonaViewProfile& view,const std::array<DaytonaEye,2>& eyes,

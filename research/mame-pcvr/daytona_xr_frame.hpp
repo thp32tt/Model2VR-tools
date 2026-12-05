@@ -78,11 +78,15 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
-    const auto w=targets[0].width,h=targets[0].height;
-    if(!w||!h||w>16384||h>16384)return DaytonaXrResult::SessionError;
-    for(const auto& target:targets)
-        if(target.width!=w||target.height!=h||target.images.empty()||
+    DaytonaEyeExtents extents{};
+    for(unsigned e=0;e<2;++e){
+        const auto& target=targets[e];
+        if(!target.width||!target.height||
+           target.width>DiagnosticD3D11Renderer::MaxEyeDimension||
+           target.height>DiagnosticD3D11Renderer::MaxEyeDimension||target.images.empty()||
            target.format!=DXGI_FORMAT_R8G8B8A8_UNORM)return DaytonaXrResult::SessionError;
+        extents[e]={target.width,target.height};
+    }
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
@@ -130,7 +134,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     PreviewEyePair pair;
-    const auto scene_status=live.RenderDetailed(epoch,profile,eyes,w,h,pair,flat_tiles);
+    const auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles);
     if(observation)*observation=scene_status;
     if(show_menu&&menu){
         const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,scene_status);
@@ -151,8 +155,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     if(ok){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
-        ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,w,h)&&
-            XrCopyCompatible(pair.colors[1].Get(),r,context,w,h);
+        ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height)&&
+            XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height);
         if(ok){
             context->CopyResource(l,pair.colors[0].Get());context->CopyResource(r,pair.colors[1].Get());
             context->Flush();
@@ -169,7 +173,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         auto& p=projection[e];p.type=XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
         // Submit the ORIGINAL runtime poses, not the camera-local transform.
         p.pose=views[e].pose;p.fov=views[e].fov;p.subImage.swapchain=targets[e].chain;
-        p.subImage.imageRect.extent={static_cast<int32_t>(w),static_cast<int32_t>(h)};
+        p.subImage.imageRect.extent={static_cast<int32_t>(extents[e].width),static_cast<int32_t>(extents[e].height)};
     }
     layer.space=space;layer.viewCount=2;layer.views=projection.data();
     return end(true,DaytonaXrResult::Submitted);

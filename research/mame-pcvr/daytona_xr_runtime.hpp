@@ -81,19 +81,17 @@ class DaytonaXrRuntime {
         std::array<XrViewConfigurationView,2> views{};
         for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
         if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data()))||count!=2)return false;
-        // Current renderer shares a resolution, choose the smaller recommended
-        // pair within both runtime maxima. No assumption about Quest resolution.
-        const auto w=std::min({views[0].recommendedImageRectWidth,views[1].recommendedImageRectWidth,
-            views[0].maxImageRectWidth,views[1].maxImageRectWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
-        const auto h=std::min({views[0].recommendedImageRectHeight,views[1].recommendedImageRectHeight,
-            views[0].maxImageRectHeight,views[1].maxImageRectHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
-        if(!w||!h)return false;
+        // Preserve the recommended extent independently for each eye.
         if(XR_FAILED(xrEnumerateSwapchainFormats(session_,0,&count,nullptr))||!count||count>1024)return false;
         std::vector<int64_t> formats(count);
         if(XR_FAILED(xrEnumerateSwapchainFormats(session_,count,&count,formats.data()))||count>formats.size())return false;
         formats.resize(count);
         if(std::find(formats.begin(),formats.end(),DXGI_FORMAT_R8G8B8A8_UNORM)==formats.end())return false;
-        for(auto& t:targets_){
+        for(unsigned e=0;e<2;++e){
+            auto& t=targets_[e];const auto& v=views[e];
+            const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
+            const auto h=std::min({v.recommendedImageRectHeight,v.maxImageRectHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
+            if(!w||!h)return false;
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
             ci.format=DXGI_FORMAT_R8G8B8A8_UNORM;ci.sampleCount=1;ci.width=w;ci.height=h;
@@ -199,6 +197,7 @@ public:
             if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
                 std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
             std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
+                     <<" / "<<targets_[1].width<<"x"<<targets_[1].height
                      <<"; session created, projection not yet verified\n";
             return true;
         }catch(...){return Fail();}

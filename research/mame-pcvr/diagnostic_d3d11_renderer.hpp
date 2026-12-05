@@ -9,10 +9,15 @@
 #include <utility>
 namespace model2vr_mame {
 using Microsoft::WRL::ComPtr;
+struct DaytonaEyeExtent {
+    unsigned width=0,height=0;
+};
+using DaytonaEyeExtents=std::array<DaytonaEyeExtent,2>;
 struct PreviewEyePair {
     std::uint64_t frame=0;
     unsigned width=0,height=0;
     bool layer_composited=false;
+    DaytonaEyeExtents extents{};
     std::array<ComPtr<ID3D11Texture2D>,2> colors{};
 };
 struct PreviewVertex {
@@ -235,25 +240,35 @@ float4 PS(P p):SV_Target {
         ready_=true;return true;
     }
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
-        if(!ready_||!width||!height||width>MaxEyeDimension||height>MaxEyeDimension||
-           !p.total||!p.selected||p.selected>p.total)return false;
+        return Render(p,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
+    }
+    bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false){
+        if(!ready_||!p.total||!p.selected||p.selected>p.total)return false;
+        for(const auto& e:extents)
+            if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
         // Preflight and allocate both eyes before drawing; old output stays
         // untouched unless both new render targets have been produced.
         PreviewEyePair candidate;
-        candidate.frame=p.frame;candidate.width=width;candidate.height=height;
+        candidate.frame=p.frame;candidate.extents=extents;
+        // Legacy scalar dimensions describe a common size only.
+        if(extents[0].width==extents[1].width&&extents[0].height==extents[1].height){
+            candidate.width=extents[0].width;candidate.height=extents[0].height;
+        }
         candidate.layer_composited=composite_layers;
         std::array<ComPtr<ID3D11RenderTargetView>,2> rt;
         std::array<ComPtr<ID3D11DepthStencilView>,2> ds;
         std::array<ComPtr<ID3D11Buffer>,2> vb;
         std::array<std::vector<PreviewVertex>,2> vertices;
         D3D11_TEXTURE2D_DESC color{};
-        color.Width=width;color.Height=height;color.MipLevels=1;color.ArraySize=1;
+        color.MipLevels=1;color.ArraySize=1;
         color.Format=DXGI_FORMAT_R8G8B8A8_UNORM;color.SampleDesc.Count=1;
         color.Usage=D3D11_USAGE_DEFAULT;
         color.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
         D3D11_TEXTURE2D_DESC depth=color;
         depth.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;depth.BindFlags=D3D11_BIND_DEPTH_STENCIL;
         for(unsigned eye=0;eye<2;++eye){
+            color.Width=depth.Width=extents[eye].width;
+            color.Height=depth.Height=extents[eye].height;
             if(!BuildPreviewVertices(p,eye,vertices[eye]))return false;
             D3D11_BUFFER_DESC b{};
             b.ByteWidth=static_cast<UINT>(vertices[eye].size()*sizeof(PreviewVertex));
@@ -301,9 +316,7 @@ float4 PS(P p):SV_Target {
         ID3D11ShaderResourceView* material_srv=material_view.Get();
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->RSSetState(raster_.Get());
-        const D3D11_VIEWPORT vp{0,0,float(width),float(height),0,1};
-        context_->RSSetViewports(1,&vp);
-        auto draw_plane=[&](ID3D11RenderTargetView* target,unsigned layer){
+         auto draw_plane=[&](ID3D11RenderTargetView* target,unsigned layer){
             context_->OMSetRenderTargets(1,&target,nullptr);
             context_->OMSetDepthStencilState(nullptr,0);
             context_->IASetInputLayout(nullptr);
@@ -316,6 +329,8 @@ float4 PS(P p):SV_Target {
         const float clear[4]={0,0,0,1};
         const UINT stride=sizeof(PreviewVertex),offset=0;
         for(unsigned eye=0;eye<2;++eye){
+            const D3D11_VIEWPORT vp{0,0,float(extents[eye].width),float(extents[eye].height),0,1};
+            context_->RSSetViewports(1,&vp);
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
             context_->ClearDepthStencilView(ds[eye].Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
             ID3D11RenderTargetView* target=rt[eye].Get();
