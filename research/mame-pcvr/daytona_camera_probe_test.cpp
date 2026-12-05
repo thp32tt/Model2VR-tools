@@ -52,5 +52,22 @@ int main(){
     std::rewind(f);
     CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA1\tdaytona\n"));
     CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t4\t10\t0\t1\t1\n"));
+    std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe boundary(f,10,60);
+    boundary.Begin(10);CHECK(boundary.Active());
+    boundary.Capture(obj,3,0,view,center,src);
+    CHECK(boundary.Seal(true,10,0)&&boundary.LastSealedParse()==1);
+    boundary.Begin(11);CHECK(!boundary.Active());
+    boundary.ResetSampling();
+    boundary.Begin(9);CHECK(!boundary.Active());
+    boundary.Begin(10);CHECK(boundary.Active());
+    boundary.Capture(obj,3,0,view,center,src);
+    boundary.ResetSampling();
+    CHECK(!boundary.Seal(true,10,1)&&boundary.LastSealedParse()==1);
+    boundary.Begin(10);CHECK(boundary.Active());
+    boundary.Capture(obj,3,0,view,center,src);
+    CHECK(boundary.Seal(true,10,2)&&boundary.LastSealedParse()==5);
+    boundary.Begin(10);CHECK(!boundary.Active());
     std::fclose(f);return 0;
 }

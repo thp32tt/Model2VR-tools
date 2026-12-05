@@ -54,6 +54,9 @@ public:
     explicit DaytonaCameraProbe(std::FILE* file=nullptr,int start_seconds=0,int sample_parses=60) noexcept:
         start_seconds_(start_seconds),sample_parses_(sample_parses),file_(file){}
     void Invalidate() noexcept {active_=false;size_=0;polys_=0;}
+    // Lifecycle discontinuities discard partial geometry and restart sampling
+    // at the first eligible parse. Keep globally increasing IDs and limits.
+    void ResetSampling() noexcept {Invalidate();eligible_=0;}
     void Begin(std::int64_t sec=0) noexcept {
         Invalidate();
         if(!file_||stopped_||records_>=600||start_seconds_<0||sample_parses_<1||
