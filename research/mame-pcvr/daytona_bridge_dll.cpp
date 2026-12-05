@@ -58,10 +58,10 @@ void Run(DaytonaViewProfile profile) noexcept {
                     if(old_flat!=menu.FlatTiles()&&settings.Enabled()&&!settings.Save(menu.FlatTiles()))
                         std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
                     flat=menu.FlatTiles();visible=menu.Visible();
-                });
+                },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){report("frame error");status.store(DAYTONA_BRIDGE_ERROR);return;}
-            status.store(!exiting&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING);
+            status.store(!exiting&&!stop_requested.load()&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING);
             if(tick==DaytonaRuntimeTick::Frame){
                 if(++projections==1)report("first stereo projection submitted");
             }else if(tick==DaytonaRuntimeTick::MenuOnly){
@@ -79,6 +79,7 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const Da
     if(!ValidateView(profile))return 0;
     std::lock_guard<std::mutex> guard(lifecycle);
     if(worker.joinable())return 0;
+    box.EnableSubscriptions();
     stop_requested.store(false);status.store(DAYTONA_BRIDGE_STARTING);
     try{worker=std::thread(Run,profile);return 1;}
     catch(...){status.store(DAYTONA_BRIDGE_ERROR);return 0;}
@@ -109,7 +110,7 @@ extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRStop(){
     stop_requested.store(true);
     // Stop is called by the synchronous MAME owner. Invalidate old leases
     // before waiting for XR, which may still be blocked in a runtime call.
-    box.RevokeCurrent();
+    box.DisableSubscriptions();
     if(worker.joinable())worker.join();
     status.store(DAYTONA_BRIDGE_STOPPED);
 }

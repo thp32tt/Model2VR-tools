@@ -77,6 +77,15 @@ int main(){
        destination.Publish(next_xr,std::make_unique<LiveScene>(s)))return 31;
     const auto after_stop=destination.Subscribe();
     if(!after_stop||after_stop==next_xr||destination.Valid(stop_lease))return 32;
+    if(!destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 33;
+    const auto closing_lease=destination.AcquireLease(after_stop,std::chrono::seconds(5));
+    destination.DisableSubscriptions();destination.DisableSubscriptions();
+    // An XR READY arriving after Stop must not recreate the subscriber.
+    if(destination.Subscribe()||destination.ProducerEpoch()||destination.Valid(closing_lease)||
+       destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 34;
+    destination.EnableSubscriptions();const auto new_start=destination.Subscribe();
+    if(!new_start||new_start==after_stop||destination.Valid(closing_lease)||
+       destination.Publish(after_stop,std::make_unique<LiveScene>(s)))return 35;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
     if(imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12)return 2;
     if(ExportBridgeFrame(s,BadVersion))return 3;

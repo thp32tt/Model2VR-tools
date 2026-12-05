@@ -5,6 +5,7 @@
 #include <openxr/openxr_platform.h>
 #include "daytona_xr_menu.hpp"
 #include "daytona_recenter_schedule.hpp"
+#include <atomic>
 namespace model2vr_mame {
 struct DaytonaXrCalls {
     PFN_xrWaitFrame wait_frame=xrWaitFrame;
@@ -89,7 +90,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,
     const DaytonaViewProfile& profile,bool flat_tiles=false,
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
-    DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr){
+    DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
+    const std::atomic<bool>* stop_requested=nullptr){
+    const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
@@ -114,6 +117,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
         info.displayTime=state.predictedDisplayTime;info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         const XrCompositionLayerBaseHeader* layers[2]{};
+        // A stop may arrive during a blocking wait, render or release. No
+        // projection OR settings quad may escape that cancelled frame.
+        if(cancelled()){
+            submit=false;menu_ready=false;
+            if(result!=DaytonaXrResult::SessionError)result=DaytonaXrResult::Empty;
+            if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
+        }
         if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
         if(menu_ready&&result!=DaytonaXrResult::SessionError){
             layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu_layer);
@@ -123,12 +133,12 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         return xr.end_frame(session,&info)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
     };
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
-    if(!state.shouldRender)return end(false,DaytonaXrResult::Empty);
+    if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);
     // A VIEW-space settings quad is independent of LOCAL game tracking.
     // Do not submit stale world poses or commit a pending recenter on loss.
     auto prepare_menu=[&](DaytonaSceneStatus status){
         if(observation)*observation=status;
-        if(!show_menu||!menu)return true;
+        if(!show_menu||!menu||cancelled())return true;
         const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
         return result!=DaytonaMenuFrameResult::SessionError;
@@ -161,6 +171,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return tracking_unavailable();
+    if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     PreviewEyePair pair;
     DaytonaSceneLease lease;
@@ -175,11 +186,12 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             return end(false,DaytonaXrResult::SessionError);
     }
     if(!prepare_menu(scene_status))return end(false,DaytonaXrResult::SessionError);
-    if(scene_status!=DaytonaSceneStatus::Ready)return end(false,DaytonaXrResult::Empty);
+    if(scene_status!=DaytonaSceneStatus::Ready||cancelled())return end(false,DaytonaXrResult::Empty);
     std::array<unsigned,2> index{};std::array<bool,2> waited{};
-    bool ok=true;
+    bool ok=true,interrupted=false;
     // Both images must be acquired and waited before copying either eye.
     for(unsigned e=0;e<2;++e){
+        if(cancelled()){interrupted=true;break;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
         if(!DaytonaWaitImage(targets[e].chain,xr.wait_image)){ok=false;break;}
@@ -188,8 +200,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     // A successful wait can take longer than the original scene lifetime.
     // Release the waited images normally but do not copy or submit old pixels.
-    bool expired=ok&&!live.Valid(lease);
-    if(ok&&!expired){
+    interrupted=interrupted||cancelled();
+    bool expired=ok&&!interrupted&&!live.Valid(lease);
+    if(ok&&!expired&&!interrupted){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
         ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&
             XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height,targets[1].format);
@@ -205,6 +218,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(xr.release(targets[e].chain,&ri)!=XR_SUCCESS)ok=false;
     }
     if(!ok)return end(false,DaytonaXrResult::SessionError);
+    if(interrupted||cancelled())return end(false,DaytonaXrResult::Empty);
     // Release may also block. Never advertise the earlier Ready menu on an
     // expired scene; refresh it independently after both releases.
     if(expired||!live.Valid(lease)){

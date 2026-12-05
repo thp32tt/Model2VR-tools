@@ -2,6 +2,8 @@
 #include "daytona_xr_frame.hpp"
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+static std::atomic<bool> cancel_frame{false};
+static unsigned cancel_on_call=0;
 static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
@@ -26,7 +28,7 @@ static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
 static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSession,const XrFrameWaitInfo*,XrFrameState* s){
-    calls[count++]=1;s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;return XR_SUCCESS;
+    calls[count++]=1;if(cancel_on_call==1)cancel_frame.store(true);s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return begin_result;}
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
@@ -43,13 +45,13 @@ static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainIma
     calls[count++]=c==left?4:c==right?6:11;*i=0;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
-    calls[count++]=c==left?5:c==right?7:12;if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
+    calls[count++]=c==left?5:c==right?7:12;if(cancel_on_call==calls[count-1])cancel_frame.store(true);if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
     if(c==timeout_chain&&timeouts_remaining){--timeouts_remaining;return XR_TIMEOUT_EXPIRED;}
     if(c==right&&revoke_box){revoke_box->Unsubscribe(revoke_epoch);revoke_box=nullptr;}
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
-    calls[count++]=c==left?8:c==right?9:13;return XR_SUCCESS;
+    calls[count++]=c==left?8:c==right?9:13;if(cancel_on_call==calls[count-1])cancel_frame.store(true);return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
@@ -336,6 +338,27 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(submitted==1&&count==10);
+    // Actual frame cancellation after wait, during left-eye wait, and after
+    // right-eye release balances ownership without projecting old pixels.
+    for(unsigned trigger:{1u,5u,9u}){
+        cancel_frame.store(false);cancel_on_call=trigger;count=0;
+        CHECK(fresh(trigger+1,resumed_epoch));
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,&cancel_frame)==DaytonaXrResult::Empty);
+        CHECK(cancel_frame.load()&&submitted==0&&observation==DaytonaSceneStatus::NotEvaluated);
+        if(trigger==1)CHECK(count==3&&calls[2]==10);
+        if(trigger==5)CHECK(count==7&&calls[5]==8&&calls[6]==10);
+        if(trigger==9)CHECK(count==10&&calls[9]==10);
+    }
+    // Even an otherwise valid tracking-loss settings quad is suppressed
+    // if Stop arrives during its image release.
+    expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    cancel_frame.store(false);cancel_on_call=13;tracked=false;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,&cancel_frame)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&count==7&&calls[5]==13&&calls[6]==10&&submitted==0);
+    cancel_on_call=0;cancel_frame.store(false);tracked=true;menu.Close();
     box.Unsubscribe(resumed_epoch);
     return 0;
 }

@@ -272,9 +272,13 @@ public:
         if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
-    DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={}){
+    DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={},
+        const std::atomic<bool>* stop_requested=nullptr){
         if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
+        if(stop_requested&&stop_requested->load()&&!exit_&&!exit_requested_){
+            if(!RequestExit())return DaytonaRuntimeTick::Error;
+        }
         if(exit_||events_pending_||!running_||exit_requested_){
             controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
         }
@@ -288,14 +292,22 @@ public:
         }
         if(DaytonaMayGrantSceneEpoch(running_,events_pending_,exit_requested_||exit_,epoch_)){
             epoch_=mailbox_.Subscribe();
-            if(!epoch_){Fail();return DaytonaRuntimeTick::Error;}
+            if(!epoch_){
+                // Stop closes mailbox admission concurrently. This is a
+                // requested exit, not a renderer fault.
+                if(stop_requested&&stop_requested->load()){
+                    if(!RequestExit())return DaytonaRuntimeTick::Error;
+                    return DaytonaRuntimeTick::Idle;
+                }
+                Fail();return DaytonaRuntimeTick::Error;
+            }
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-            &menu_,show_menu&&Focused(),&observation);
+            &menu_,show_menu&&Focused(),&observation,stop_requested);
         if(observation!=DaytonaSceneStatus::NotEvaluated&&observation!=last_scene_status_){
             last_scene_status_=observation;
             std::cerr<<"DaytonaVR: "<<DaytonaSceneStatusLabel(observation)<<"; software evidence only\n";

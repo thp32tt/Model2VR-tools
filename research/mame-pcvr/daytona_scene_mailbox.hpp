@@ -41,13 +41,13 @@ class DaytonaSceneMailbox {
     using Clock=std::chrono::steady_clock;
     std::mutex mutex_;
     std::uint64_t epoch_=0,last_frame_=0,timeline_=0;
-    bool active_=false,have_frame_=false;
+    bool active_=false,have_frame_=false,subscriptions_enabled_=true;
     std::shared_ptr<const LiveScene> latest_;
     Clock::time_point published_{};
 public:
     std::uint64_t Subscribe() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if(active_||epoch_==UINT64_MAX)return 0;
+        if(!subscriptions_enabled_||active_||epoch_==UINT64_MAX)return 0;
         active_=true;have_frame_=false;latest_.reset();
         return ++epoch_;
     }
@@ -61,6 +61,16 @@ public:
     void RevokeCurrent() {
         std::lock_guard<std::mutex> lock(mutex_);
         active_=false;latest_.reset();have_frame_=false;
+    }
+    // Terminal DLL shutdown closes admission under the same lock as Subscribe.
+    // Only a new Start after worker join may reopen it; epoch never resets.
+    void DisableSubscriptions() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        subscriptions_enabled_=false;active_=false;latest_.reset();have_frame_=false;
+    }
+    void EnableSubscriptions() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        subscriptions_enabled_=true;
     }
     // Reset/load is serialized with the single producer's Publish call.
     // Keep the XR subscriber's epoch, but revoke every outstanding lease
