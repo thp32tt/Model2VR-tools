@@ -202,10 +202,11 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         return end(false,menu_ok?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
     }
     std::array<unsigned,2> index{};std::array<bool,2> waited{};
-    bool ok=true,interrupted=false;
+    bool ok=true,interrupted=false,expired=false;
     // Both images must be acquired and waited before copying either eye.
     for(unsigned e=0;e<2;++e){
         if(cancelled()){interrupted=true;break;}
+        if(!live.Valid(lease)){expired=true;break;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
         if(!DaytonaWaitImage(targets[e].chain,xr.wait_image)){ok=false;break;}
@@ -215,7 +216,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // A successful wait can take longer than the original scene lifetime.
     // Release the waited images normally but do not copy or submit old pixels.
     interrupted=interrupted||cancelled();
-    bool expired=ok&&!interrupted&&!live.Valid(lease);
+    expired=expired||(ok&&!interrupted&&!live.Valid(lease));
     if(ok&&!expired&&!interrupted){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
         ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&

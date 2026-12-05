@@ -82,6 +82,43 @@ void Inspect(const std::vector<Record>& records){
         Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\t'<<r.sec<<'\t'<<r.atto<<'\n';}
     std::cout<<"Observed metadata only; camera axes and metric calibration UNTESTED\n";
 }
+// Summarize exact observed view/focus keys across all complete records.
+// MatchRecord shares the live renderer's admission predicates; no inference
+// of cockpit, physical axes, metric scale or chronology across resets.
+void Candidates(const std::vector<Record>& records){
+    struct CandidateCount { DaytonaBridgeProfile p{}; unsigned matched=0,mixed=0,absent=0; };
+    std::vector<CandidateCount> keys;
+    for(const auto& r:records)for(const auto& g:r.groups){
+        if(!Candidate(r,g))continue;
+        const auto p=ConvertDaytonaBridgeProfile(g.p);
+        const auto it=std::find_if(keys.begin(),keys.end(),[&](const CandidateCount& k){
+            const auto q=ConvertDaytonaBridgeProfile(k.p);
+            return SameDaytonaView(p,q.window,q.viewport,q.center)&&p.focus==q.focus;
+        });
+        if(it==keys.end()){
+            Require(keys.size()<256,"too many distinct camera candidates; capture a shorter stable scene");
+            keys.push_back({g.p,0,0,0});
+        }
+    }
+    for(auto& k:keys)for(const auto& r:records){
+        switch(MatchRecord(r,ConvertDaytonaBridgeProfile(k.p))){
+            case Match::Match: ++k.matched;break;
+            case Match::Mixed: ++k.mixed;break;
+            case Match::Absent: ++k.absent;break;
+        }
+    }
+    std::stable_sort(keys.begin(),keys.end(),[](const CandidateCount& a,const CandidateCount& b){
+        return a.matched!=b.matched?a.matched>b.matched:a.mixed<b.mixed;
+    });
+    std::cout.imbue(std::locale::classic());
+    std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
+    std::cout<<"observed window viewport center focus\tmatched\tmixed\tabsent\trecords\n";
+    for(const auto& k:keys){
+        Prefix(std::cout,k.p);
+        std::cout<<'\t'<<k.matched<<'\t'<<k.mixed<<'\t'<<k.absent<<'\t'<<records.size()<<'\n';
+    }
+    std::cout<<"Metadata coverage only; camera axes and metric calibration UNTESTED\n";
+}
 void MatchTrace(const std::vector<Record>& records,const DaytonaViewProfile& p){
     unsigned matched=0,mixed=0,absent=0;
     std::cout<<"parse\tmetadata_match\tsec\tatto\n";
@@ -111,6 +148,8 @@ template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){
             Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
+        if(argc==3&&std::filesystem::path(argv[1])=="--candidates"){
+            Candidates(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if(argc==4&&std::filesystem::path(argv[1])=="--match"){
             DaytonaBridgeProfile p{};
             Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[2]),p),"invalid camera profile");
@@ -133,7 +172,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
         DaytonaBridgeProfile p{};
         Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[1]),p),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

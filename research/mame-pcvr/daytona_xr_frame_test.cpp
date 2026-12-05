@@ -14,6 +14,7 @@ static XrSwapchain timeout_chain=XR_NULL_HANDLE;
 static unsigned timeouts_remaining=0;
 static DaytonaSceneMailbox* revoke_box=nullptr;
 static DaytonaSceneMailbox* invalidate_on_menu=nullptr;
+static DaytonaSceneMailbox* invalidate_on_left=nullptr;
 static std::uint64_t revoke_epoch=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
@@ -48,6 +49,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainIma
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
     calls[count++]=c==left?5:c==right?7:12;if(cancel_on_call==calls[count-1])cancel_frame.store(true);if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
     if(c==timeout_chain&&timeouts_remaining){--timeouts_remaining;return XR_TIMEOUT_EXPIRED;}
+    if(c==left&&invalidate_on_left){invalidate_on_left->InvalidateTimeline();invalidate_on_left=nullptr;}
     if(c==menu_chain&&invalidate_on_menu){invalidate_on_menu->InvalidateTimeline();invalidate_on_menu=nullptr;}
     if(c==right&&revoke_box){revoke_box->Unsubscribe(revoke_epoch);revoke_box=nullptr;}
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
@@ -369,6 +371,14 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(!invalidate_on_menu&&observation==DaytonaSceneStatus::Expired&&submitted==1&&count==10);
     CHECK(calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==11&&calls[7]==12&&calls[8]==13&&calls[9]==10);
-    menu.Close();box.Unsubscribe(resumed_epoch);
+    menu.Close();
+    // Reset while the left image is waiting: release it without acquiring
+    // the right image or submitting either eye.
+    CHECK(fresh(12,resumed_epoch));invalidate_on_left=&box;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::Empty);
+    CHECK(!invalidate_on_left&&observation==DaytonaSceneStatus::Expired&&submitted==0&&count==7);
+    CHECK(calls[3]==4&&calls[4]==5&&calls[5]==8&&calls[6]==10);
+    box.Unsubscribe(resumed_epoch);
     return 0;
 }

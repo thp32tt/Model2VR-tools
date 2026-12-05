@@ -52,7 +52,12 @@ with tempfile.TemporaryDirectory() as tmp:
     match = cli("--match", output, trace)
     assert b"2\tMIXED_OR_FOCUS_MISMATCH" in match and b"3\tABSENT" in match
     assert b"matched\t1" in match and b"mixed\t1" in match and b"absent\t1" in match
+    coverage = cli("--candidates", trace)
+    assert b"0 0 0 495 383 248 192 240 250\t1\t1\t1\t3" in coverage
+    assert b"2 0 0 495 383 248 192 240 250\t1\t0\t2\t3" in coverage
+    assert coverage.index(b"2 0 0 495") < coverage.index(b"0 0 0 495")
     trace.write_bytes((raw + second[:-1]).encode())
+    assert not cli("--candidates", trace, expected=1)
     assert not cli("--match", output, trace, expected=1)
     trace.write_bytes(raw.encode())
     prior = output.read_bytes()
