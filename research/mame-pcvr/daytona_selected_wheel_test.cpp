@@ -84,8 +84,12 @@ int main(){
     CHECK(paused.Publish(p.id,axes,13,64,7,t));
     gear=StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation);
     CHECK(gear==1);
-    paused.ResetGear(t);previous=0x60; // postload preserves saved gear, not old edges
-    CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation)==1);
+    paused.ResetGear(t);previous=0x60;
+    CHECK(!paused.Read(t).fresh&&paused.Read(t).cabinet.steering==128&&
+          paused.Read(t).cabinet.gas==32&&paused.Read(t).cabinet.brake==32);
+    CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation)==0);
+    CHECK(paused.Publish(p.id,axes,13,64,7,t));
+    CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,0,previous,generation)==0);
     // The actual provider supplies poll-start time, not publication time.
     // A delayed poll must not replay a paddle across reset/postload.
     SelectedWheelState reset_boundary(p);
@@ -93,11 +97,22 @@ int main(){
     CHECK(reset_boundary.Publish(p.id,axes,13,0,7,t));
     reset_boundary.ResetGear(boundary);
     CHECK(!reset_boundary.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(9)));
-    CHECK(reset_boundary.ReadGear(false,boundary).count==1);
+    CHECK(reset_boundary.ReadGear(false,boundary).count==0&&!reset_boundary.Read(boundary).fresh);
     previous=0x60;generation=0;gear=0;
     CHECK(reset_boundary.Publish(p.id,axes,13,0,7,boundary));
     CHECK(reset_boundary.Publish(p.id,axes,13,64,7,boundary));
     CHECK(StepSelectedDaytonaGear(reset_boundary.ReadGear(true,boundary),0,gear,previous,generation)==1);
+    // Completion after the 250 ms budget cannot enqueue stale levels or
+    // edges. An obsolete failed poll cannot revoke a newer admitted sample.
+    SelectedWheelState delayed_poll(p);
+    CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,t,t+std::chrono::milliseconds(250)));
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));
+    CHECK(!delayed_poll.Read(t).fresh&&delayed_poll.ReadGear(false,t).count==0);
+    CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,boundary,boundary));
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));
+    CHECK(delayed_poll.Read(boundary).fresh);
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary-std::chrono::milliseconds(1)));
+    CHECK(!delayed_poll.Read(boundary).fresh);
     // Successful reacquisition in the same provider poll still revokes
     // queued edges and suppresses a held paddle on the new generation.
     SelectedWheelState recovered(p);
