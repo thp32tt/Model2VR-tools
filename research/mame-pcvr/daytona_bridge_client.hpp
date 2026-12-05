@@ -26,6 +26,7 @@ class DaytonaBridgeClient {
     DaytonaBridgePublish publish_=nullptr;
     DaytonaBridgeStop stop_=nullptr;
     DaytonaBridgeStatus status_=nullptr;
+    DaytonaBridgeInvalidate invalidate_=nullptr;
     DaytonaBridgeProducer<DaytonaSceneMailbox> producer_{DaytonaScenes()};
     template<class T> bool Resolve(const char* name,T& out){
         FARPROC proc=GetProcAddress(module_,name);
@@ -59,7 +60,8 @@ public:
                 return false;
             }
             if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublish",publish_)||
-               !Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||start_(&profile)!=1){
+               !Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||
+               !Resolve("DaytonaVRInvalidate",invalidate_)||start_(&profile)!=1){
                 std::cerr<<"DaytonaVR: renderer ABI/profile start rejected; desktop only\n";
                 Close();return false;
             }
@@ -87,11 +89,17 @@ public:
         auto snapshot=DaytonaScenes().Acquire(producer_.Epoch());
         return snapshot&&snapshot->frame==frame&&ExportBridgeFrame(*snapshot,publish_);
     }
+    // Called by the same MAME owner as Forward, never concurrently with
+    // export of a scene. Reset the source epoch and revoke DLL-side leases.
+    void InvalidateTimeline(){
+        producer_.Suspend();
+        if(invalidate_)invalidate_();
+    }
     void Close(){
         producer_.Stop();
         if(stop_)stop_();
         if(module_)FreeLibrary(module_);
-        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;status_=nullptr;
+        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;status_=nullptr;invalidate_=nullptr;
     }
 };
 inline DaytonaBridgeClient& DaytonaBridge(){static DaytonaBridgeClient c;return c;}

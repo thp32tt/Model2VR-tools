@@ -39,6 +39,20 @@ int main(){
     if(gate.Admit(DAYTONA_BRIDGE_STARTING)||!gate.Armed()||local.ProducerEpoch()||local.Acquire(running))return 18;
     if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==running||local.Acquire(gate.Epoch()))return 19;
     gate.Stop();if(local.ProducerEpoch())return 16;
+    // A save-state may rewind the original screen frame number. Revoke the
+    // previously acquired lease without destroying the XR subscription.
+    DaytonaSceneMailbox destination;
+    const auto xr_epoch=destination.Subscribe();
+    if(!destination.Publish(xr_epoch,std::make_unique<LiveScene>(s)))return 20;
+    const auto lease=destination.AcquireLease(xr_epoch,std::chrono::seconds(5));
+    if(!destination.Valid(lease))return 21;
+    auto rewind=std::make_unique<LiveScene>(s);rewind->frame=2;
+    if(destination.Publish(xr_epoch,std::make_unique<LiveScene>(*rewind)))return 22;
+    destination.InvalidateTimeline();
+    if(destination.Valid(lease)||destination.Acquire(xr_epoch)||destination.ProducerEpoch()!=xr_epoch)return 23;
+    if(!destination.Publish(xr_epoch,std::move(rewind))||destination.Valid(lease))return 24;
+    const auto fresh=destination.AcquireLease(xr_epoch);
+    if(!fresh.scene||fresh.scene->frame!=2||!destination.Valid(fresh))return 25;
     if(!ExportBridgeFrame(s,Accept)||!imported||imported->frame!=25||
         imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12||
         imported->polygons[0].source.focus_y!=180)return 1;
@@ -57,10 +71,13 @@ int main(){
     };
     DaytonaBridgeStart start=nullptr;DaytonaBridgePublish publish=nullptr;
     DaytonaBridgeStop stop=nullptr;DaytonaBridgeStatus status=nullptr;
+    DaytonaBridgeInvalidate invalidate=nullptr;
     if(!get("DaytonaVRStart",start)||!get("DaytonaVRPublish",publish)||
-       !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status))return 8;
+       !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
+       !get("DaytonaVRInvalidate",invalidate))return 8;
     DaytonaBridgeProfile bad{};
     if(start(&bad)||publish(nullptr)||status()!=DAYTONA_BRIDGE_STOPPED)return 9;
+    invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED)return 26;
     stop();FreeLibrary(h);
 #endif
     return 0;

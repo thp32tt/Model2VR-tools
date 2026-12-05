@@ -87,6 +87,10 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const 
     try{return box.Publish(epoch,std::move(scene))?1:0;}catch(...){return 0;}
 }
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStatus(){return status.load();}
+extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRInvalidate(){
+    // Same synchronous MAME owner as Publish. XR consumers only hold leases.
+    box.InvalidateTimeline();
+}
 extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRStop(){
     std::lock_guard<std::mutex> guard(lifecycle);
     stop_requested.store(true);

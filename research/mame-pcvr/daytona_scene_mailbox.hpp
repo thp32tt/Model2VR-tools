@@ -33,13 +33,14 @@ struct DaytonaSceneLease {
     std::shared_ptr<const LiveScene> scene;
     std::uint64_t epoch=0;
     std::chrono::steady_clock::time_point expires{};
+    std::uint64_t timeline=0;
 };
 // One in-process subscriber. No borrowed MAME memory, no queue backlog.
 // Producer drops on contention rather than waiting for the XR consumer.
 class DaytonaSceneMailbox {
     using Clock=std::chrono::steady_clock;
     std::mutex mutex_;
-    std::uint64_t epoch_=0,last_frame_=0;
+    std::uint64_t epoch_=0,last_frame_=0,timeline_=0;
     bool active_=false,have_frame_=false;
     std::shared_ptr<const LiveScene> latest_;
     Clock::time_point published_{};
@@ -53,6 +54,13 @@ public:
     void Unsubscribe(std::uint64_t epoch) {
         std::lock_guard<std::mutex> lock(mutex_);
         if(active_&&epoch==epoch_){active_=false;latest_.reset();have_frame_=false;}
+    }
+    // Reset/load is serialized with the single producer's Publish call.
+    // Keep the XR subscriber's epoch, but revoke every outstanding lease
+    // and allow a new emulated frame sequence (including lower numbers).
+    void InvalidateTimeline() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++timeline_;latest_.reset();have_frame_=false;
     }
     std::uint64_t ProducerEpoch() {
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
@@ -78,11 +86,11 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0||
            Clock::now()-published_>max_age)return {};
-        return {latest_,epoch,published_+max_age};
+        return {latest_,epoch,published_+max_age,timeline_};
     }
     bool Valid(const DaytonaSceneLease& lease) {
         std::lock_guard<std::mutex> lock(mutex_);
-        return active_&&lease.scene&&lease.epoch==epoch_&&Clock::now()<=lease.expires;
+        return active_&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<=lease.expires;
     }
     std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {

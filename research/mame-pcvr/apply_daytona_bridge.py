@@ -73,7 +73,9 @@ def patch_video(original):
         "\t\t\traster->model2vr_preclip.Capture(object, NumVerts, float_to_zval(zvalue, raster->z_adjust),\n"
         "\t\t\t\traster->cur_window, raster->viewport, raster->center[raster->center_sel], raster->model2vr_active_source);")
     s=replace_once(s,"void model2_state::render_frame_start()\n{",
-        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) m_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_mame::DaytonaCameraObservations().Invalidate();\n}\n\n"
+        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) m_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_mame::DaytonaCameraObservations().Invalidate();\n"
+        "#ifdef _WIN32\n\tif (std::string_view(machine().system().name) == \"daytona\")\n"
+        "\t\tmodel2vr_mame::DaytonaBridge().InvalidateTimeline();\n#endif\n}\n\n"
         "void model2_state::render_frame_start()\n{")
     s=replace_once(s,"\t/* reset the polygon list index */",
         "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
