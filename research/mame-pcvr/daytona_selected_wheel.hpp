@@ -4,6 +4,7 @@
 #include <filesystem>
 #include "daytona_wheel_input.hpp"
 #include "daytona_cabinet_controls.hpp"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdlib>
@@ -99,6 +100,8 @@ private:
     SelectedWheelSample sample_;
     Clock::time_point last_{};
     std::uint64_t generation_=0;
+    std::uint8_t last_available_=0;
+    unsigned last_button_count_=0;
     bool suspended_=false;
     Clock::time_point admission_floor_=Clock::time_point::min();
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
@@ -136,7 +139,9 @@ public:
         if(suspended_||now<admission_floor_)return false;
         for(int a:profile_.axes)if(!(available&(1u<<a))||axes[a]< -65536||axes[a]>65536){Clear();return false;}
         if(sample_.fresh&&now<last_){Clear();return false;}
-        if(sample_.fresh&&now-last_>std::chrono::milliseconds(250))Clear();
+        const auto count=std::min(button_count,32u);
+        if(sample_.fresh&&(now-last_>std::chrono::milliseconds(250)||
+            available!=last_available_||count!=last_button_count_))Clear();
         SelectedWheelSample next{profile_.mode,true,profile_.GearOverride(),{},0,generation_};
         for(unsigned i=0;i<profile_.buttons.size();++i){
             const auto b=profile_.buttons[i];if(b<0)continue;
@@ -153,7 +158,7 @@ public:
             if(gear_count_==gear_transitions_.size()){Clear();return false;}
             gear_transitions_[gear_count_++]=next.gear_bits;
         }
-        sample_=next;last_=now;return true;
+        sample_=next;last_=now;last_available_=available;last_button_count_=count;return true;
     }
     SelectedWheelSample Read(Clock::time_point now=Clock::now()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0};
@@ -207,11 +212,12 @@ private:
         if(stopped_||count_>=8192)return false;
         if(seen_&&now<observed_){stopped_=true;return false;}
         if(!seen_)origin_=now;
-        const bool gap=seen_&&live_&&live&&now-observed_>std::chrono::milliseconds(250);
+        const bool gap=seen_&&live_&&live&&(now-observed_>std::chrono::milliseconds(250)||
+            available!=available_||button_count!=button_count_);
         seen_=true;observed_=now;
         if(gap){
-            // A stopped provider may resume without an explicit Lost callback.
-            // Mark the gap before accepting samples in a new calibration segment.
+            // A stopped provider or changed capability set may not emit Lost.
+            // Never combine calibration samples across that boundary.
             const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
             if(std::fprintf(file_,"%u\t%lld\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",count_+1,static_cast<long long>(ms))<0||
                std::fflush(file_)!=0){stopped_=true;return false;}

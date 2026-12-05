@@ -53,17 +53,20 @@ Trace ReadTrace(const std::filesystem::path& path){
         for(unsigned a=0;a<8;++a){row.axes[a]=Number<int>(f[6+a]);
             Require(row.axes[a]>=-65536&&row.axes[a]<=65536,"axis outside native range");}
         if(!row.live){Require(!row.available&&!row.count&&!row.buttons&&row.axes==std::array<int,8>{},"invalid loss record");++segment;}
+        // Older v1 traces may lack an explicit loss marker on capability changes.
+        if(row.live&&!t.rows.empty()&&t.rows.back().live&&
+            (row.available!=t.rows.back().available||row.count!=t.rows.back().count))++segment;
         row.segment=segment;t.rows.push_back(row);
     }
     Require(in.eof()&&!in.bad()&&!t.rows.empty(),"missing or unreadable trace samples");return t;
 }
 void Inspect(const Trace& t){
-    std::cout<<"Device: "<<t.id<<"\nseq\tms\tstate\taxis-mask\taxes[0..7]\tpressed button indices\n";
+    std::cout<<"Device: "<<t.id<<"\nseq\tms\tstate\taxis-mask\taxes[0..7]\tpressed button indices\tsegment\n";
     for(std::size_t i=0;i<t.rows.size();++i){const auto& r=t.rows[i];
         std::cout<<i+1<<'\t'<<r.ms<<'\t'<<(r.live?'S':'L')<<'\t'<<r.available<<'\t';
         for(auto a:r.axes)std::cout<<a<<' ';
         std::cout<<'\t';for(unsigned b=0;b<r.count;++b)if(r.buttons&(std::uint32_t(1)<<b))std::cout<<b<<' ';
-        std::cout<<'\n';}
+        std::cout<<'\t'<<r.segment<<'\n';}
 }
 std::string Build(const Trace& t,const std::array<std::string,15>& args){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}

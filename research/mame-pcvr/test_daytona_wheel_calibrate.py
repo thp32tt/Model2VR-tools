@@ -38,6 +38,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for bad_text in (header + "".join(samples)[:-1], header + "".join(samples[:1]+samples[2:]),
                      header + "".join(samples[:3]+[row(4,(0,0,0),event="L",mask=0,count=0),row(5,(0,-60000,-60000),1),row(6,(0,60000,60000),2)]),
                      header + "".join(samples[:4]+[row(5,(0,60000,60000),2,mask=3)]),
+                     header + "".join(samples[:4]+[row(5,(0,60000,60000),2,mask=15)]),
+                     header + "".join(samples[:4]+[row(5,(0,60000,60000),2,count=5)]),
                      header.replace("Device", "Device\x01") + "".join(samples)):
         trace.write_text(bad_text)
         run(trace, out, *args, ok=False)

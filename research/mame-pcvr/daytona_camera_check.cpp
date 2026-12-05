@@ -20,7 +20,7 @@ struct Group {
     unsigned kind=0,polys=0,corners=0;
     float zmin=0,zmax=0;
 };
-struct Record {std::int64_t id=0;std::vector<Group> groups;};
+struct Record {std::int64_t id=0,sec=0,atto=0;std::vector<Group> groups;};
 std::vector<Record> ReadTrace(const std::filesystem::path& path){
     Require(std::filesystem::is_regular_file(path),"not a regular camera trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
@@ -33,10 +33,10 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
     Require(next()&&line=="M2CAMERA1\tdaytona","invalid camera trace header");
     std::vector<Record> records;
     while(next()){
-        Record record;std::string tag;std::int64_t sec=0,atto=0;unsigned n=0,total=0;
-        Require(ReadFields(line,tag,record.id,sec,atto,n,total)&&tag=="BEGIN"&&record.id>0&&
-            (records.empty()||record.id>records.back().id)&&records.size()<600&&sec>=0&&atto>=0&&
-            atto<1000000000000000000LL&&n>0&&n<=64&&total>0&&total<=32768,"invalid camera record begin");
+        Record record;std::string tag;unsigned n=0,total=0;
+        Require(ReadFields(line,tag,record.id,record.sec,record.atto,n,total)&&tag=="BEGIN"&&record.id>0&&
+            (records.empty()||record.id>records.back().id)&&records.size()<600&&record.sec>=0&&record.atto>=0&&
+            record.atto<1000000000000000000LL&&n>0&&n<=64&&total>0&&total<=32768,"invalid camera record begin");
         unsigned sum=0;
         for(unsigned i=0;i<n;++i){
             Group g;auto& p=g.p;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
@@ -76,25 +76,25 @@ void Prefix(std::ostream& out,const DaytonaBridgeProfile& p){
 }
 void Inspect(const std::vector<Record>& records){
     std::cout.imbue(std::locale::classic());std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
-    std::cout<<"parse\tgroup\tadmission\tobserved window viewport center focus\tpolygons\tzmin\tzmax\n";
+    std::cout<<"parse\tgroup\tadmission\tobserved window viewport center focus\tpolygons\tzmin\tzmax\tsec\tatto\n";
     for(const auto& r:records)for(std::size_t i=0;i<r.groups.size();++i){const auto& g=r.groups[i];
         std::cout<<r.id<<'\t'<<i+1<<'\t'<<(Candidate(r,g)?"CANDIDATE":"REJECTED")<<'\t';
-        Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\n';}
+        Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\t'<<r.sec<<'\t'<<r.atto<<'\n';}
     std::cout<<"Observed metadata only; camera axes and metric calibration UNTESTED\n";
 }
 void MatchTrace(const std::vector<Record>& records,const DaytonaViewProfile& p){
     unsigned matched=0,mixed=0,absent=0;
-    std::cout<<"parse\tmetadata_match\n";
+    std::cout<<"parse\tmetadata_match\tsec\tatto\n";
     for(const auto& r:records){
         const auto result=MatchRecord(r,p);
         const char* label="ABSENT";
         if(result==Match::Match){++matched;label="MATCH";}
         else if(result==Match::Mixed){++mixed;label="MIXED_OR_FOCUS_MISMATCH";}
         else ++absent;
-        std::cout<<r.id<<'\t'<<label<<'\n';
+        std::cout<<r.id<<'\t'<<label<<'\t'<<r.sec<<'\t'<<r.atto<<'\n';
     }
     std::cout<<"matched\t"<<matched<<"\nmixed\t"<<mixed<<"\nabsent\t"<<absent
-        <<"\nMetadata only; actual live geometry, camera axes and metric calibration UNTESTED\n";
+        <<"\nMetadata only; camera trace has no lifecycle epoch IDs. Actual live geometry, camera axes and metric calibration UNTESTED\n";
 }
 void WriteNew(const std::filesystem::path& path,const std::string& profile){
 #ifdef _WIN32

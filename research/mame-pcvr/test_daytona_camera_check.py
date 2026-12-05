@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert output.read_text().split() == "0 0 0 495 383 248 192 240 250 1 2 -3 1 0.01 100".split()
     cli(output)
     match = cli("--match", output, trace)
-    assert b"1\tMATCH" in match and b"matched\t1" in match
+    assert b"1\tMATCH\t1\t2" in match and b"matched\t1" in match
     mixed = raw.replace("G\t1\t", "G\t0\t")
     absent = raw.replace("G\t0\t", "G\t2\t")
     second = mixed.split("\n", 1)[1].replace("BEGIN\t1\t", "BEGIN\t2\t").replace("END\t1", "END\t2")

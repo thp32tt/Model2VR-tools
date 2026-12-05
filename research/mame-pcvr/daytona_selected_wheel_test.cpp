@@ -86,6 +86,15 @@ int main(){
     CHECK(gear==1);
     paused.ResetGear(t);previous=0x60; // postload preserves saved gear, not old edges
     CHECK(StepSelectedDaytonaGear(paused.ReadGear(true,t),0,gear,previous,generation)==1);
+    // Capability changes with the same device ID revoke queued gear edges.
+    SelectedWheelState changed(p);
+    CHECK(changed.Publish(p.id,axes,13,0,7,t));
+    CHECK(changed.Publish(p.id,axes,13,64,7,t));
+    CHECK(changed.Publish(p.id,axes,15,64,8,t));
+    const auto new_caps=changed.ReadGear(true,t);
+    CHECK(new_caps.sample.fresh&&new_caps.sample.generation==1&&new_caps.count==1);
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(new_caps,0,gear,previous,generation)==0);
     // Journal overflow and expired samples fail closed instead of replaying
     // stale or arbitrarily truncated shifts.
     SelectedWheelState overflow(p);
@@ -147,6 +156,18 @@ int main(){
         "2\t501\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
         "3\t501\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
         "4\t502\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe capability(f,"ID");
+    axes[0]=60000;
+    CHECK(capability.Publish("ID",axes,13,0,7,now));
+    CHECK(capability.Publish("ID",axes,15,0,8,now+std::chrono::milliseconds(1)));
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tID\n",
+        "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t1\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "3\t1\tS\t15\t8\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     return 0;
