@@ -146,6 +146,18 @@ int main(){
         CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
     }
     CHECK(pixels[0]!=pixels[1]);
+    // Explicit exit drains the frame protocol even when shouldRender is
+    // true and a live scene exists, without locating views/acquiring images.
+    count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::Empty);
+    CHECK(count==3&&calls[0]==1&&calls[1]==2&&calls[2]==10&&submitted==0);
+    begin_result=XR_FRAME_DISCARDED;count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::Empty);
+    CHECK(count==3&&calls[2]==10&&submitted==0);
+    begin_result=XR_ERROR_SESSION_LOST;count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::SessionError);
+    CHECK(count==2&&calls[1]==2);
+    begin_result=XR_SUCCESS;
     // A no-render frame still balances wait/begin/end; never acquires images.
     should_render=false;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);

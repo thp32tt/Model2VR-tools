@@ -69,6 +69,21 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
 // Call only on the XR render thread with a running primary stereo session.
 // The lifecycle owner must recreate/stop on SessionError, and must not call
 // this function again on an acquired image whose wait/release failed.
+// After xrRequestExitSession the session can still be running until
+// STOPPING. Balance the frame protocol without accessing camera, scene,
+// menu or swapchains. A pending exit must not publish another projection.
+inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSession session){
+    if(!session)return DaytonaXrResult::SessionError;
+    XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
+    if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
+    if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
+    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+    end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    const auto result=xr.end_frame(session,&end);
+    return result==XR_SUCCESS&&(begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
+        DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
+}
 inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace space,
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,

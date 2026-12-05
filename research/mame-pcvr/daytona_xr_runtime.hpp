@@ -30,7 +30,7 @@ class DaytonaXrRuntime {
     XrSession session_=XR_NULL_HANDLE;
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
-    bool running_=false,exit_=false,error_=false,events_pending_=false;
+    bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
     DaytonaRecenterSchedule recenter_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
@@ -139,6 +139,9 @@ class DaytonaXrRuntime {
             state_=e.state;
             switch(SessionAction(state_,running_)){
             case DaytonaSessionAction::Begin:{
+                // A late READY after an explicit shutdown must never create
+                // a new producer epoch. The session is not running here.
+                if(exit_requested_){RevokeScene();exit_=true;return true;}
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
@@ -228,12 +231,17 @@ public:
     }
     // Instance/session creation alone is not readiness. Only a running
     // session with an owned scene epoch may request live producer work.
-    bool SceneReady()const{return Owner()&&!error_&&!exit_&&!events_pending_&&running_&&epoch_!=0;}
+    bool SceneReady()const{return Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_&&epoch_!=0;}
     bool Focused()const{return SceneReady()&&state_==XR_SESSION_STATE_FOCUSED;}
-    bool RequestRecenter(){if(!Owner()||error_||!session_)return false;recenter_.Request();return true;}
+    bool RequestRecenter(){if(!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
-        if(!running_){RevokeScene();exit_=true;return true;}
+        if(exit_requested_||exit_)return true;
+        exit_requested_=true;
+        // Revoke scene ownership before the runtime exit call, not after
+        // STOPPING. Tick drains the still-running session with zero layers.
+        RevokeScene();
+        if(!running_){exit_=true;return true;}
         if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
@@ -242,6 +250,12 @@ public:
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
+        if(exit_requested_){
+            if(SubmitDaytonaXrDrainFrame(DaytonaXrCalls{},session_)==DaytonaXrResult::SessionError){
+                Fail();return DaytonaRuntimeTick::Error;
+            }
+            return DaytonaRuntimeTick::Empty;
+        }
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
