@@ -10,13 +10,19 @@ namespace model2vr_mame {
 template<class Mailbox> class DaytonaBridgeProducer {
     Mailbox& box_;
     uint64_t epoch_=0;
-    bool armed_=false;
+    bool armed_=false,paused_=false;
 public:
     explicit DaytonaBridgeProducer(Mailbox& box):box_(box){}
     DaytonaBridgeProducer(const DaytonaBridgeProducer&)=delete;
     DaytonaBridgeProducer& operator=(const DaytonaBridgeProducer&)=delete;
     void Suspend(){if(epoch_)box_.Unsubscribe(epoch_);epoch_=0;}
-    void Stop(){Suspend();armed_=false;}
+    void Stop(){Suspend();armed_=false;paused_=false;}
+    // The MAME pause/exit notifier may run while screen_update continues.
+    // Do not re-subscribe until a real resume, even if XR reports RUNNING.
+    bool SetPaused(bool paused){
+        if(paused_==paused)return false;
+        paused_=paused;Suspend();return true;
+    }
     void Arm(){Stop();armed_=true;}
     bool Armed()const noexcept{return armed_;}
     uint64_t Epoch()const noexcept{return epoch_;}
@@ -24,6 +30,7 @@ public:
         if(!armed_)return false;
         if(status==DAYTONA_BRIDGE_STARTING){Suspend();return false;}
         if(status!=DAYTONA_BRIDGE_RUNNING){Stop();return false;}
+        if(paused_)return false;
         if(!epoch_){epoch_=box_.Subscribe();if(!epoch_)armed_=false;}
         return epoch_!=0;
     }

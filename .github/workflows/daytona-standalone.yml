@@ -76,9 +76,13 @@ jobs:
           grep -F "RecordDaytonaTimeline('A',3,gearvalue" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'generation!=selected.generation' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
           grep -F 'SelectedDaytonaWheel().ReadGear(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp
-          grep -F 'MACHINE_NOTIFY_PAUSE, machine_notify_delegate(FUNC(model2_state::daytona_wheel_pause)' /tmp/daytona-mame/src/mame/sega/model2.cpp
-          grep -F 'MACHINE_NOTIFY_RESUME, machine_notify_delegate(FUNC(model2_state::daytona_wheel_resume)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'MACHINE_NOTIFY_PAUSE, machine_notify_delegate(&model2_state::daytona_wheel_pause, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'MACHINE_NOTIFY_RESUME, machine_notify_delegate(&model2_state::daytona_wheel_resume, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'MACHINE_NOTIFY_EXIT, machine_notify_delegate(&model2_state::daytona_wheel_pause, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'daytona_scene_pause(true)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'daytona_scene_pause(false)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          grep -F 'DaytonaBridge().SetPaused(paused)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Capture(object, NumVerts' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaCameraObservations().Seal(end_code' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp

@@ -95,6 +95,11 @@ public:
         producer_.Suspend();
         if(invalidate_)invalidate_();
     }
+    // Pause and resume invalidate the DLL snapshot as well as the source
+    // epoch. Forward cannot admit even a paused MAME redraw as a new scene.
+    void SetPaused(bool paused){
+        if(producer_.SetPaused(paused)&&invalidate_)invalidate_();
+    }
     void Close(){
         producer_.Stop();
         if(stop_)stop_();

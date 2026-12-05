@@ -30,5 +30,19 @@ int main(){
     if(gate.Admit(DAYTONA_BRIDGE_STARTING)||box.unsubs!=5)return 16;
     if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==suspended||!gate.Armed())return 17;
     gate.Stop();gate.Stop();if(box.unsubs!=6)return 18;
+    // Actual emulator pause is separate from transient XR STARTING.
+    gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 19;
+    const auto before_pause=gate.Epoch();
+    if(!gate.SetPaused(true)||gate.SetPaused(true)||box.active||!gate.Armed())return 20;
+    const auto subs=box.subs;
+    if(gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Admit(DAYTONA_BRIDGE_STARTING)||
+       gate.Admit(DAYTONA_BRIDGE_RUNNING)||box.subs!=subs)return 21;
+    // Reset/postload invalidation must not clear the actual paused state.
+    gate.Suspend();if(gate.Admit(DAYTONA_BRIDGE_RUNNING))return 22;
+    if(!gate.SetPaused(false)||gate.SetPaused(false)||!gate.Admit(DAYTONA_BRIDGE_RUNNING)||
+       gate.Epoch()==before_pause||box.subs!=subs+1)return 23;
+    gate.SetPaused(true);if(gate.Admit(DAYTONA_BRIDGE_ERROR)||gate.Armed())return 24;
+    gate.Arm();if(!gate.Admit(DAYTONA_BRIDGE_RUNNING))return 25;
+    gate.Stop();
     return 0;
 }
