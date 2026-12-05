@@ -151,6 +151,7 @@ try {
                     $driveReport | ForEach-Object { $_.ToString() } |
                         Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
+                    Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
                 } else {
                     Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
                     $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }
