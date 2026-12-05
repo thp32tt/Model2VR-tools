@@ -154,12 +154,12 @@ int main(){
     CHECK(count==2&&calls[1]==2);
     begin_result=XR_SUCCESS;
     // Retry the same right-eye image once, without a second acquisition.
-    timeout_chain=right;timeouts_remaining=1;count=0;
+    timeout_chain=right;timeouts_remaining=1;count=0;CHECK(fresh(2));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==11&&submitted==1&&calls[5]==6&&calls[6]==7&&calls[7]==7&&calls[8]==8&&calls[9]==9);
     // Exhaustion: release only the successfully waited left eye, submit no
     // layers and report fatal session error so the owner destroys the chain.
-    timeouts_remaining=DaytonaImageWaitAttempts;count=0;
+    timeouts_remaining=DaytonaImageWaitAttempts;count=0;CHECK(fresh(3));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==11&&submitted==0&&calls[6]==7&&calls[7]==7&&calls[8]==7&&calls[9]==8&&calls[10]==10);
     timeout_chain=XR_NULL_HANDLE;
@@ -169,7 +169,7 @@ int main(){
     ComPtr<ID3D11Texture2D> asym_right;
     CHECK(SUCCEEDED(d->CreateTexture2D(&asym,nullptr,asym_right.GetAddressOf())));
     targets[1].width=160;targets[1].height=96;targets[1].images[0].texture=asym_right.Get();
-    expected_extents[1]={160,96};count=0;CHECK(fresh(2));
+    expected_extents[1]={160,96};count=0;CHECK(fresh(4));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
     asym.Usage=D3D11_USAGE_STAGING;asym.BindFlags=0;asym.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
@@ -183,14 +183,14 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==10&&submitted==0);
     targets[1].width=targets[1].height=128;expected_extents[1]={128,128};
-    flip_fov=true;count=0;CHECK(fresh(3));
+    flip_fov=true;count=0;CHECK(fresh(5));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
     flip_fov=false;
-    tracked=false;count=0;CHECK(fresh(4));
+    tracked=false;count=0;CHECK(fresh(6));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);
     CHECK(count==4&&calls[3]==10&&submitted==0);
-    tracked=true;fail_right=true;count=0;CHECK(fresh(5));
+    tracked=true;fail_right=true;count=0;CHECK(fresh(7));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==9&&calls[7]==8&&calls[8]==10&&submitted==0);
     fail_right=false;
@@ -203,7 +203,7 @@ int main(){
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
-    count=0;CHECK(fresh(6));
+    count=0;CHECK(fresh(8));
     // F11 upload follows the same timeout contract; retry without reacquire.
     timeout_chain=menu_chain;timeouts_remaining=1;
     DaytonaSceneStatus observation{};
@@ -234,7 +234,7 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(anchor_locates==locates_before+1&&lost_schedule.Due(123)&&count==4&&submitted==1);
-    anchor_tracked=true;anchor_locates=0;count=0;CHECK(fresh(7));
+    anchor_tracked=true;anchor_locates=0;count=0;CHECK(fresh(9));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
     CHECK(!lost_schedule.Due(123)&&count==13&&submitted==2&&observation==DaytonaSceneStatus::Ready);
