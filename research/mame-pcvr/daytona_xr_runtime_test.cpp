@@ -15,6 +15,29 @@ int main(){
        DaytonaMayGrantSceneEpoch(true,true,false,0)||
        DaytonaMayGrantSceneEpoch(true,false,true,0)||
        DaytonaMayGrantSceneEpoch(true,false,false,1))return 3;
+    // Two focus events in one poll pass must close the old menu and
+    // suppress a held key even when the final state is FOCUSED again.
+    DaytonaControlBoundary boundary;
+    DaytonaVrMenuState menu;
+    bool flat=false,visible=false,pressed=false;
+    unsigned denied=0;
+    const DaytonaFrameControls controls=[&](bool focused,bool& f,bool& v){
+        if(!focused)++denied;
+        menu.Poll(focused,pressed,false,false);
+        f=menu.FlatTiles();v=menu.Visible();
+    };
+    boundary.Dispatch(true,flat,visible,controls);pressed=true;
+    boundary.Dispatch(true,flat,visible,controls);if(!visible)return 4;
+    pressed=false;boundary.Dispatch(true,flat,visible,controls);pressed=true;
+    boundary.Observe(XR_SESSION_STATE_VISIBLE);
+    boundary.Observe(XR_SESSION_STATE_FOCUSED);
+    boundary.Dispatch(true,flat,visible,controls);
+    if(visible||denied!=1)return 5;
+    boundary.Dispatch(true,flat,visible,controls);if(visible)return 6;
+    pressed=false;boundary.Dispatch(true,flat,visible,controls);pressed=true;
+    boundary.Dispatch(true,flat,visible,controls);if(!visible)return 7;
+    boundary.Invalidate();boundary.Dispatch(false,flat,visible,controls);
+    if(visible||denied!=2)return 8;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
     if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.Focused()||runtime.RequestRecenter()||

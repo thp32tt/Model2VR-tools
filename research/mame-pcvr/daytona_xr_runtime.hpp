@@ -26,6 +26,22 @@ enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
 // Invoked on the XR owner only AFTER event polling. The caller may update
 // settings and request recenter using the freshly observed focus state.
 using DaytonaFrameControls=std::function<void(bool,bool&,bool&)>;
+// A loss and regain can both be drained in one Poll. Final FOCUSED alone
+// must not preserve the F11 arm/visible state across that boundary.
+class DaytonaControlBoundary {
+    bool reset_pending_=false;
+public:
+    void Invalidate() noexcept {reset_pending_=true;}
+    void Observe(XrSessionState state) noexcept {
+        if(state!=XR_SESSION_STATE_FOCUSED)Invalidate();
+    }
+    void Dispatch(bool focused,bool& flat,bool& visible,const DaytonaFrameControls& controls){
+        if(!controls)return;
+        if(reset_pending_&&focused)controls(false,flat,visible);
+        reset_pending_=false;
+        controls(focused,flat,visible);
+    }
+};
 // A READY event alone is not enough: drain the entire bounded event queue
 // before granting a fresh scene epoch. A pending exit never grants one.
 inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch) noexcept {
@@ -41,6 +57,7 @@ class DaytonaXrRuntime {
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
     DaytonaRecenterSchedule recenter_;
+    DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
     DaytonaViewProfile profile_{};
@@ -146,6 +163,7 @@ class DaytonaXrRuntime {
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             if(e.session!=session_)continue;
             state_=e.state;
+            controls_boundary_.Observe(state_);
             switch(SessionAction(state_,running_)){
             case DaytonaSessionAction::Begin:{
                 // A late READY after an explicit shutdown must never create
@@ -171,7 +189,7 @@ class DaytonaXrRuntime {
         }
         // Bounded polling stopped with unknown pending lifecycle/space
         // events. Revoke all current DLL snapshots and leases before retry.
-        RevokeScene();
+        RevokeScene();controls_boundary_.Invalidate();
         return true;
     }
 public:
@@ -258,7 +276,7 @@ public:
         if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(exit_||events_pending_||!running_||exit_requested_){
-            if(controls)controls(false,flat_tiles,show_menu);
+            controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
         }
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
@@ -273,7 +291,7 @@ public:
             if(!epoch_){Fail();return DaytonaRuntimeTick::Error;}
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
-        if(controls)controls(Focused(),flat_tiles,show_menu);
+        controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         DaytonaSceneStatus observation{};
         const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
             *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
