@@ -102,8 +102,7 @@ template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
-            std::ifstream in{std::filesystem::path(argv[2])};in.imbue(std::locale::classic());
-            Require(SelectedWheelProfile::Parse(in).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
+            Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
         Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();

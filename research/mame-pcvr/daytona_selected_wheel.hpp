@@ -51,6 +51,10 @@ struct SelectedWheelProfile {
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
         p.mode=SelectedWheelMode::Explicit;return p;
     }
+    static SelectedWheelProfile Read(const std::filesystem::path& path){
+        SelectedWheelProfile invalid;invalid.mode=SelectedWheelMode::Invalid;
+        return DaytonaReadInputProfile(path,std::move(invalid));
+    }
 };
 struct SelectedWheelSample {
     SelectedWheelMode mode=SelectedWheelMode::Native;
@@ -200,8 +204,7 @@ inline SelectedWheelState& SelectedDaytonaWheel(){
     static SelectedWheelState state([]{
         const auto* path=DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE");
         if(!path)return SelectedWheelProfile{};
-        std::ifstream in{std::filesystem::path(path)};in.imbue(std::locale::classic());
-        auto p=SelectedWheelProfile::Parse(in);
+        auto p=SelectedWheelProfile::Read(std::filesystem::path(path));
         if(p.mode==SelectedWheelMode::Invalid)
             std::cerr<<"DAYTONAVR_WHEEL_PROFILE invalid; selected wheel input disabled\n";
         return p;

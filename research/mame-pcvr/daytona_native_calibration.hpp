@@ -31,6 +31,10 @@ struct DaytonaNativeCalibration {
         p.mode=Mode::Calibrated;
         return p;
     }
+    static DaytonaNativeCalibration Read(const std::filesystem::path& path){
+        DaytonaNativeCalibration invalid;invalid.mode=Mode::Invalid;
+        return DaytonaReadInputProfile(path,invalid);
+    }
     DaytonaCabinetInput Apply(std::uint8_t s,std::uint8_t g,std::uint8_t b) const {
         if(mode==Mode::Native)return {s,g,b,0};
         DaytonaCabinetInput out;
@@ -43,9 +47,7 @@ inline const DaytonaNativeCalibration& NativeDaytonaCalibration(){
     static const auto profile=[]{
         const auto* path=DaytonaPathEnv("DAYTONAVR_INPUT_PROFILE");
         if(!path)return DaytonaNativeCalibration{};
-        std::ifstream in{std::filesystem::path(path)};
-        in.imbue(std::locale::classic());
-        auto p=DaytonaNativeCalibration::Parse(in);
+        auto p=DaytonaNativeCalibration::Read(std::filesystem::path(path));
         if(p.mode==DaytonaNativeCalibration::Mode::Invalid)
             std::cerr<<"DAYTONAVR_INPUT_PROFILE invalid; steering centered and pedals released\n";
         return p;
