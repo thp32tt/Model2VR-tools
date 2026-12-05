@@ -7,9 +7,9 @@ import tempfile
 exe = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "드라이브 timeline.tsv"
-    def run(data, expected=0):
+    def run(data, expected=0, args=()):
         path.write_bytes(data.encode())
-        result = subprocess.run([str(exe), str(path)], capture_output=True)
+        result = subprocess.run([str(exe), str(path), *args], capture_output=True)
         assert result.returncode == expected, (result.returncode, result.stdout, result.stderr)
         if expected:
             assert not result.stdout
@@ -23,6 +23,17 @@ with tempfile.TemporaryDirectory() as tmp:
         output = run(data)
         assert b"segments\t2" in output and b"termination\tEXIT_RECORDED" in output
         assert b"motor protocol and FFB UNTESTED" in output
+        window = run(data, args=("--window", "3", "6"))
+        rows = window.replace(b"\r\n", b"\n").split(b"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n")[1].splitlines()
+        assert rows[:4] == [b"3\t1\t1\t1\tO\t64\t9\t0", b"4\t1\t1\t1\tT\t66\t1\t0",
+                            b"5\t2\t0\t0\tL\t3\t0\t0", b"6\t2\t0\t0\tA\t0\t128\t2"]
+        assert len(rows) == 5 and rows[-1].startswith(b"Raw emulated")
+    for args in (("--window", "0", "0"), ("--window", "0", "1"), ("--window", "6", "5"),
+                 ("--window", "1", "4097"), ("--window", "1", "65537"), ("--window", "1", "8"),
+                 ("--window", "-1", "2"), ("--window", "1x", "2"), ("--other", "1", "2")):
+        run(v3, 1, args)
+    # The entire file must pass even when the requested window precedes the error.
+    run(v3 + "8\t0\t1\tC\t0\t1\t0\n", 1, ("--window", "1", "2"))
     for data in ("", "M2DRIVETIMELINE3\tdaytona\n", v3[:-1],
                  v3.replace("TIMELINE3", "TIMELINE2"), v2.replace("TIMELINE2", "TIMELINE1"),
                  v3.replace("5\t0\t0\tL\t3", "5\t0\t0\tL\t0"),

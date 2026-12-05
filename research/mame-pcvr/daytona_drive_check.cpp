@@ -28,7 +28,16 @@ struct Segment{
     std::uint64_t first=0,last=0;
     std::int64_t startSec=0,startAtto=0,endSec=0,endAtto=0;
 };
-void Inspect(const std::filesystem::path& path){
+struct Observation{
+    std::uint64_t id,epoch;
+    std::int64_t sec,atto;
+    char kind;
+    unsigned channel,value,source;
+};
+void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64_t last=0){
+    if(first||last)
+        Require(first>0&&last>=first&&last<=DaytonaDriveBusTrace::Limit&&last-first<4096,
+                "window must contain 1..4096 rows within the timeline limit");
     Require(std::filesystem::is_regular_file(path),"not a regular timeline trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline trace");
@@ -51,6 +60,8 @@ void Inspect(const std::filesystem::path& path){
     bool exit=false;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
+    std::vector<Observation> window;
+    if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
         Require(!exit&&count<DaytonaDriveBusTrace::Limit,"row after exit or row limit exceeded");
         const auto f=Fields(line);
@@ -67,10 +78,13 @@ void Inspect(const std::filesystem::path& path){
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
         ++counts[{kind,channel}];
+        if(first&&id>=first&&id<=last)
+            window.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         ++count;sec=s;atto=t;
         exit=kind=='L'&&channel==4;
     }
     Require(in.eof()&&!in.bad()&&count>0,"empty or unreadable timeline");
+    Require(!first||(last<=count&&window.size()==last-first+1),"window exceeds recorded rows");
     // Only emit results after complete structural validation. A valid prefix
     // without terminal exit is still useful but never proof of completeness.
     std::cout<<"version\t"<<version<<"\nrows\t"<<count<<"\nsegments\t"<<segments.size()
@@ -80,12 +94,30 @@ void Inspect(const std::filesystem::path& path){
         std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
     std::cout<<"event\tchannel\tobservations\n";
     for(const auto& entry:counts)std::cout<<entry.first.first<<'\t'<<entry.first.second<<'\t'<<entry.second<<'\n';
+    if(first){
+        // Preserve the original sequence, emulated clock and lifecycle epoch.
+        // Nearby values are observations, not a decoded motor command.
+        std::cout<<"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n";
+        for(const auto& o:window)
+            std::cout<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\t'<<o.kind
+                     <<'\t'<<o.channel<<'\t'<<o.value<<'\t'<<o.source<<'\n';
+    }
     std::cout<<"Raw emulated observations only; motor protocol and FFB UNTESTED\n";
 }
 template<class Char> int Run(int argc,Char** argv){
-    if(argc!=2){std::cerr<<"Usage: DaytonaDriveCheck <drive-timeline.tsv>\n";return 2;}
-    try{Inspect(std::filesystem::path(argv[1]));return 0;}
-    catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
+    if(argc!=2&&argc!=5){
+        std::cerr<<"Usage: DaytonaDriveCheck <drive-timeline.tsv> [--window FIRST LAST]\n";return 2;}
+    try{
+        if(argc==2)Inspect(std::filesystem::path(argv[1]));
+        else{
+            Require(std::filesystem::path(argv[2])=="--window","unknown option");
+            const auto first=Number<std::uint64_t>(std::filesystem::path(argv[3]).string());
+            const auto last=Number<std::uint64_t>(std::filesystem::path(argv[4]).string());
+            Require(first>0,"window begins at row 1 or later");
+            Inspect(std::filesystem::path(argv[1]),first,last);
+        }
+        return 0;
+    }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
 }
 #ifdef _WIN32
