@@ -28,7 +28,11 @@ public:
         if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
         StereoPacket packet;
         if(!BuildLiveStereo(*lease.scene,view,eyes,packet))return DaytonaSceneStatus::Rejected;
-        if(!renderer_.Render(packet,extents,out,composite_layers))return DaytonaSceneStatus::RenderError;
+        if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
+        PreviewEyePair candidate;
+        if(!renderer_.Render(packet,extents,candidate,composite_layers))return DaytonaSceneStatus::RenderError;
+        if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
+        out=std::move(candidate);
         if(rendered_lease)*rendered_lease=std::move(lease);
         return DaytonaSceneStatus::Ready;
     }

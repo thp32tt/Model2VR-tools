@@ -113,6 +113,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     std::array<XrCompositionLayerProjectionView,2> projection{};
     XrCompositionLayerQuad menu_layer{XR_TYPE_COMPOSITION_LAYER_QUAD};
     bool menu_ready=false;
+    DaytonaSceneLease lease;
     auto end=[&](bool submit,DaytonaXrResult result){
         XrFrameEndInfo info{XR_TYPE_FRAME_END_INFO};
         info.displayTime=state.predictedDisplayTime;info.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -123,6 +124,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             submit=false;menu_ready=false;
             if(result!=DaytonaXrResult::SessionError)result=DaytonaXrResult::Empty;
             if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
+        }
+        // Recheck after assembling projection poses as well. An invalidation
+        // already in xrEndFrame cannot be retracted, but never knowingly
+        // send a revoked lease or a Ready quad describing that lease.
+        if(submit&&!live.Valid(lease)){
+            submit=false;menu_ready=false;result=DaytonaXrResult::Empty;
+            if(observation)*observation=DaytonaSceneStatus::Expired;
         }
         if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
         if(menu_ready&&result!=DaytonaXrResult::SessionError){
@@ -174,7 +182,6 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     PreviewEyePair pair;
-    DaytonaSceneLease lease;
     auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease);
     if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;
     if(observation)*observation=scene_status;
@@ -187,6 +194,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     if(!prepare_menu(scene_status))return end(false,DaytonaXrResult::SessionError);
     if(scene_status!=DaytonaSceneStatus::Ready||cancelled())return end(false,DaytonaXrResult::Empty);
+    // Preparing a settings quad can block independently of the game eyes.
+    // Do not acquire either eye if the original scene expired in that wait.
+    if(!live.Valid(lease)){
+        menu_ready=false;
+        const bool menu_ok=prepare_menu(DaytonaSceneStatus::Expired);
+        return end(false,menu_ok?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
+    }
     std::array<unsigned,2> index{};std::array<bool,2> waited{};
     bool ok=true,interrupted=false;
     // Both images must be acquired and waited before copying either eye.

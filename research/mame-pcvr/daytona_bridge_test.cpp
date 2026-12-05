@@ -114,8 +114,9 @@ int main(){
     const auto capped=destination.AcquireLease(new_start,std::chrono::seconds(10));
     if(!capped.scene||capped.expires!=now+std::chrono::seconds(4))return 44;
     auto later=std::make_unique<LiveScene>(s);++later->frame;
-    if(destination.Publish(new_start,std::move(later),now-std::chrono::seconds(1))||
-       destination.Acquire(new_start)->frame!=s.frame)return 45;
+    if(destination.Publish(new_start,std::move(later),now-std::chrono::seconds(1)))return 45;
+    const auto retained=destination.Acquire(new_start,std::chrono::seconds(10));
+    if(!retained||retained->frame!=s.frame)return 45;
     received_deadline=0;
     if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){return sample;},AcceptDeadline)||
        received_epoch!=44||received_deadline!=11000000)return 46;
