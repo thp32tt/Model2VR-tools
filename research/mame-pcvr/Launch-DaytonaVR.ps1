@@ -16,6 +16,7 @@ param(
     [ValidateRange(0,86400)][int]$DriveStartSeconds=0,
     [ValidateRange(0,86400)][int]$CameraStartSeconds=0,
     [ValidateRange(1,60)][int]$CameraSampleParses=60,
+    [ValidateRange(0,86400)][int]$CaptureSeconds=0,
     [switch]$Preclip,
     [switch]$VerifyOnly
 )
@@ -147,8 +148,11 @@ if ($NativeInputProfile) {
     if ($LASTEXITCODE -ne 0) { throw 'Invalid native MAME input profile. No game or VR session started.' }
 }
 if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
-if (($WheelProbeId -or $DriveStartSeconds -or $CameraStartSeconds -or $CameraSampleParses -ne 60) -and !$CaptureDirectory) {
-    throw 'Wheel probe, delayed capture and camera sampling options require a new output directory.'
+if (($WheelProbeId -or $DriveStartSeconds -or $CameraStartSeconds -or $CameraSampleParses -ne 60 -or $CaptureSeconds) -and !$CaptureDirectory) {
+    throw 'Wheel probe, delayed capture, duration and camera sampling options require a new output directory.'
+}
+if ($CaptureSeconds -and ($DriveStartSeconds -ge $CaptureSeconds -or $CameraStartSeconds -ge $CaptureSeconds)) {
+    throw 'Capture duration must exceed both emulated trace start times.'
 }
 if ($WheelProbeId) {
     # Native identity is UTF-8 bytes, not UTF-16 character count.
@@ -196,20 +200,57 @@ function Test-CaptureProfile([string]$Path) {
     Write-Warning "Capture profile missing or changed since preflight: $Path; profile-dependent report skipped."
     return $false
 }
+# Bounded UTF-8 log prefix: continue draining native diagnostics after
+# the limit or a write error. A partial log must not be used for FFB reports.
+function New-BoundedCaptureLog([string]$Path,[long]$Limit) {
+    if ($Limit -le 0 -or $Limit -gt 67108864) { throw 'Invalid verbose log byte limit.' }
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::Read)
+    return [pscustomobject]@{Stream=$stream;Encoding=[Text.UTF8Encoding]::new($false,$true);Limit=$Limit;Bytes=[long]0;Status='complete'}
+}
+function Write-BoundedCaptureLine($Log,[string]$Line) {
+    if ($Log.Status -cne 'complete') { return }
+    try {
+        $remaining=$Log.Limit-$Log.Bytes
+        if ($Line.Length -ge $remaining) { $Log.Status='truncated'; return }
+        $count=$Log.Encoding.GetByteCount($Line)+1
+        if ($count -gt $remaining) { $Log.Status='truncated'; return }
+        $bytes=$Log.Encoding.GetBytes($Line+"`n")
+        $Log.Stream.Write($bytes,0,$bytes.Length)
+        $Log.Bytes+=$bytes.Length
+    } catch { $Log.Status='write_error' }
+}
+function Close-BoundedCaptureLog($Log) {
+    try { $Log.Stream.Flush() } catch { $Log.Status='write_error' }
+    finally {
+        try { $Log.Stream.Dispose() } catch { $Log.Status='write_error' }
+    }
+}
+# Only the explicit timed option changes MAME's normal game arguments.
+# Public MAME 0.289 video_manager schedules its own normal exit and snapshot.
+function Get-DaytonaCaptureArguments([int]$Seconds,[string]$Directory) {
+    if ($Seconds -lt 0 -or $Seconds -gt 86400) { throw 'Invalid emulated capture duration.' }
+    if (!$Seconds) { return }
+    if ([string]::IsNullOrEmpty($Directory)) { throw 'Timed capture requires an output directory.' }
+    '-seconds_to_run'
+    $Seconds.ToString([Globalization.CultureInfo]::InvariantCulture)
+    '-snapshot_directory'
+    (Join-Path $Directory 'snap')
+}
 # A start marker means launch was attempted, not that MAME booted.
 # A separate exclusive exit marker means the native invocation returned;
 # missing exit is unknown (including killed launcher or failed log pipe).
-function Write-CaptureRunMarker([string]$Path,[string]$Phase,[string]$LaunchMode,[Nullable[int]]$ExitCode) {
+function Write-CaptureRunMarker([string]$Path,[string]$Phase,[string]$LaunchMode,[Nullable[int]]$ExitCode,[int]$Duration=0,[string]$LogStatus='UNKNOWN') {
+    if ($Duration -lt 0 -or $Duration -gt 86400 -or $LogStatus -cnotin @('UNKNOWN','complete','truncated','write_error')) { throw 'Invalid capture marker metadata.' }
     if ($LaunchMode -cnotin @('Desktop','Capture','VR','VRMenu')) { throw 'Invalid capture launch mode.' }
     if ($Phase -ceq 'start') {
-        if ($null -ne $ExitCode) { throw 'Start marker cannot contain an exit code.' }
+        if ($null -ne $ExitCode -or $LogStatus -cne 'UNKNOWN') { throw 'Start marker cannot contain completion evidence.' }
         $detail='game_exit_code=UNKNOWN'
     } elseif ($Phase -ceq 'returned') {
         if ($null -eq $ExitCode) { throw 'Returned marker requires the native exit code.' }
         $detail='game_exit_code='+([int]$ExitCode).ToString([Globalization.CultureInfo]::InvariantCulture)
     } else { throw 'Invalid capture marker phase.' }
     $stamp=[DateTime]::UtcNow.ToString('o',[Globalization.CultureInfo]::InvariantCulture)
-    $body="schema=DAYTONA_CAPTURE_RUN1`nphase=$Phase`nmode=$LaunchMode`nutc=$stamp`n$detail`nscope=process_invocation_only_not_rom_or_hardware_pass`n"
+    $body="schema=DAYTONA_CAPTURE_RUN1`nphase=$Phase`nmode=$LaunchMode`nutc=$stamp`n$detail`nrequested_emulated_seconds=$Duration`nverbose_log_status=$LogStatus`nscope=process_invocation_only_not_rom_or_hardware_pass`n"
     $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($body)
     $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush() }
@@ -368,28 +409,37 @@ try {
     }
     Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
     if ($CaptureDirectory) {
-        Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-start.txt') 'start' $Mode $null
-        # PowerShell 5.1 can represent native stderr as ErrorRecord objects.
-        # Do not abort the actual game merely because it prints diagnostics.
-        # Tee failures, unlike native stderr, must still stop the launcher.
+        $captureArgs=@(Get-DaytonaCaptureArguments $CaptureSeconds $CaptureDirectory)
+        $verboseLog=New-BoundedCaptureLog (Join-Path $CaptureDirectory 'game-verbose.log') 67108864
         $previousPreference=$ErrorActionPreference
         try {
+            Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-start.txt') 'start' $Mode $null $CaptureSeconds
+            # Native stderr remains diagnostic, and a capped/failed log does
+            # not abort the live game. Always drain the same native pipe.
             $ErrorActionPreference='Continue'
-            # A failed native invocation must not reuse the earlier ROM audit's exit code.
             $global:LASTEXITCODE=$null
-            & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose 2>&1 |
-                ForEach-Object { $_.ToString() } |
-                Tee-Object -FilePath (Join-Path $CaptureDirectory 'game-verbose.log') -ErrorAction Stop
+            & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose @captureArgs 2>&1 |
+                ForEach-Object {
+                    $line=$_.ToString()
+                    Write-BoundedCaptureLine $verboseLog $line
+                    $line
+                }
             $gameExit=$global:LASTEXITCODE
             if ($null -eq $gameExit) { throw 'Native game invocation did not supply an exit code.' }
-        } finally { $ErrorActionPreference=$previousPreference }
+        } finally {
+            $ErrorActionPreference=$previousPreference
+            Close-BoundedCaptureLog $verboseLog
+        }
+        if ($verboseLog.Status -cne 'complete') {
+            Write-Warning "Verbose log incomplete ($($verboseLog.Status)); FFB log reports skipped. Native game exit is unchanged."
+        }
     } else {
         & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
         $gameExit=$LASTEXITCODE
     }
     if ($CaptureDirectory) {
         try {
-            Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-exit.txt') 'returned' $Mode $gameExit
+            Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-exit.txt') 'returned' $Mode $gameExit $CaptureSeconds $verboseLog.Status
         } catch { Write-Warning "Capture exit marker unavailable: $_" }
         # Evidence checks never replace the actual game exit code. A missing
         # or invalid optional capture is not evidence of a successful trace.
@@ -441,6 +491,7 @@ try {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
         }
         function Write-FfbCaptureReport([string]$Id,[string]$Name) {
+            if ($verboseLog.Status -cne 'complete') { return }
             try {
                 $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $Id)
                 if ($ffbRows.Count -gt 0) {
