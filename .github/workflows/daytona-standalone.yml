@@ -82,6 +82,8 @@ jobs:
           grep -F "RecordDaytonaTimeline('A',3,gearvalue" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'generation!=selected.generation' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
           grep -F 'SelectedDaytonaWheel().ReadGear(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp
+          test "$(grep -Fc 'SelectedDaytonaWheel().ReadCabinet(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp)" = 3
+          test "$(grep -Fc 'if (commit) { model2vr_mame::RecordDaytonaCabinet(' /tmp/daytona-mame/src/mame/sega/model2.cpp)" = 3
           grep -F 'MACHINE_NOTIFY_PAUSE, machine_notify_delegate(&model2_state::daytona_wheel_pause, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'MACHINE_NOTIFY_RESUME, machine_notify_delegate(&model2_state::daytona_wheel_resume, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload)' /tmp/daytona-mame/src/mame/sega/model2.cpp

@@ -162,6 +162,31 @@ int main(){
     CHECK(renewed.sample.fresh&&renewed.sample.generation==1&&renewed.count==1);
     previous=0;generation=0;gear=3;
     CHECK(StepSelectedDaytonaGear(renewed,0,gear,previous,generation)==0);
+    // Debugger time probes cannot revoke a live provider generation,
+    // consume its journal or cause a subsequent real read to lose a shift.
+    SelectedWheelState debug(p);
+    CHECK(debug.Publish(p.id,axes,13,0,7,t));
+    CHECK(debug.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(1)));
+    const auto future=t+std::chrono::milliseconds(251);
+    CHECK(!debug.ReadCabinet(false,future).fresh);
+    CHECK(!debug.ReadGear(false,future).sample.fresh&&debug.ReadGear(false,future).count==0);
+    CHECK(debug.ReadCabinet(false,t+std::chrono::milliseconds(1)).fresh);
+    const auto debug_real=debug.ReadGear(true,t+std::chrono::milliseconds(1));
+    CHECK(debug_real.sample.generation==0&&debug_real.count==2);
+    previous=0x60;generation=0;gear=0;
+    CHECK(StepSelectedDaytonaGear(debug_real,0,gear,previous,generation)==1);
+    // Real ADC reads enforce the same oldest journal deadline as gearbox.
+    SelectedWheelState adc(p);
+    CHECK(adc.Publish(p.id,axes,13,0,7,t));
+    CHECK(adc.Publish(p.id,axes,13,64,7,t+std::chrono::milliseconds(200)));
+    CHECK(adc.ReadCabinet(true,t+std::chrono::milliseconds(250)).fresh);
+    auto neutral=adc.ReadCabinet(true,future);
+    CHECK(!neutral.fresh&&neutral.generation==1&&neutral.cabinet.steering==128&&
+          neutral.cabinet.gas==32&&neutral.cabinet.brake==32);
+    CHECK(adc.ReadGear(true,future).count==0);
+    CHECK(adc.Publish(p.id,axes,13,64,7,future));
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(adc.ReadGear(true,future),0,gear,previous,generation)==0);
     auto fallback=Parse("ID\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
     CHECK(fallback.mode==SelectedWheelMode::Explicit&&!fallback.GearOverride());
     CHECK(Parse("ID\n0 0 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1").mode==SelectedWheelMode::Invalid);

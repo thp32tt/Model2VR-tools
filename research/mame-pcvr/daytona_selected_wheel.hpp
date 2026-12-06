@@ -111,12 +111,23 @@ private:
         if(sample_.fresh)++generation_;
         sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;gear_first_={};
     }
+    bool SampleExpired(Clock::time_point now)const noexcept {
+        return sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250));
+    }
+    bool GearExpired(Clock::time_point now)const noexcept {
+        return gear_count_&&(now<gear_first_||now-gear_first_>std::chrono::milliseconds(250));
+    }
     void Expire(Clock::time_point now)noexcept{
-        if(sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250)))Clear();
+        if(SampleExpired(now))Clear();
     }
     // Fresh analog polls must not keep an unconsumed old gear journal alive.
     void ExpireGear(Clock::time_point now)noexcept {
-        if(gear_count_&&(now<gear_first_||now-gear_first_>std::chrono::milliseconds(250)))Clear();
+        if(GearExpired(now))Clear();
+    }
+    // Debugger reads must see fail-closed values without revoking the
+    // actual provider sample or consuming its journal.
+    SelectedWheelSample PreviewExpired()const noexcept {
+        return {profile_.mode,false,profile_.GearOverride(),{},0,generation_+(sample_.fresh?1u:0u)};
     }
 public:
     explicit SelectedWheelState(SelectedWheelProfile profile={}):profile_(std::move(profile)){Clear();}
@@ -167,11 +178,17 @@ public:
         }
         sample_=next;last_=now;last_available_=available;last_button_count_=count;return true;
     }
-    SelectedWheelSample Read(Clock::time_point now=Clock::now()){
+    SelectedWheelSample ReadCabinet(bool commit,Clock::time_point now=Clock::now()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0};
         std::lock_guard<std::mutex> lock(mutex_);
-        Expire(now);
+        if(!commit)return SampleExpired(now)||GearExpired(now)?PreviewExpired():sample_;
+        // Analog and gear reads share the same admission boundary. An
+        // expired gear journal must not leave accelerator/steering live.
+        Expire(now);ExpireGear(now);
         return sample_;
+    }
+    SelectedWheelSample Read(Clock::time_point now=Clock::now()){
+        return ReadCabinet(true,now);
     }
     // ADC reads never consume the journal. Debugger reads may inspect it,
     // but only a normal emulated gearbox read commits consumption.
@@ -179,6 +196,9 @@ public:
         SelectedWheelGearBatch batch;
         if(profile_.mode!=SelectedWheelMode::Explicit){batch.sample=Read(now);return batch;}
         std::lock_guard<std::mutex> lock(mutex_);
+        if(!consume&&(SampleExpired(now)||GearExpired(now))){
+            batch.sample=PreviewExpired();return batch;
+        }
         Expire(now);
         ExpireGear(now);
         batch.sample=sample_;batch.transitions=gear_transitions_;batch.count=gear_count_;

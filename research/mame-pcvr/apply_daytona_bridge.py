@@ -221,7 +221,8 @@ def patch_driver(original):
     for channel,(name,field,port) in enumerate((("steer","steering","STEER"),("accel","gas","ACCEL"),("brake","brake","BRAKE"))):
         analog+=(f"u8 model2o_state::daytona_{name}_r()\n{{\n"
             f"\tif (std::string_view(machine().system().name) != \"daytona\") return u8(ioport(\"{port}\")->read());\n"
-            "\tconst auto selected = model2vr_mame::SelectedDaytonaWheel().Read();\n"
+            "\tconst bool commit = !machine().side_effects_disabled();\n"
+            "\tconst auto selected = model2vr_mame::SelectedDaytonaWheel().ReadCabinet(commit);\n"
             "\tmodel2vr_mame::DaytonaCabinetInput input;\n"
             "\tunsigned source=0;\n"
             "\tif (selected.mode != model2vr_mame::SelectedWheelMode::Native) { input=selected.cabinet; source=selected.fresh?2:3; }\n"
@@ -233,7 +234,7 @@ def patch_driver(original):
             "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
             "\t}\n"
             "\tconst auto t=machine().time();\n"
-            f"\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); if (!machine().side_effects_disabled()) model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            f"\tif (commit) {{ model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds()); }}\n"
             f"\treturn input.{field};\n"
             "}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
