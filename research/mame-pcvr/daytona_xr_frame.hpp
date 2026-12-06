@@ -205,7 +205,12 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::MenuOnly;
         }
         info.layers=info.layerCount?layers:nullptr;
-        return xr.end_frame(session,&info)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
+        if(xr.end_frame(session,&info)!=XR_SUCCESS)result=DaytonaXrResult::SessionError;
+        // A ready render is not a usable projection after a fatal XR
+        // acquire/release/end error. Do not log Ready on that failed frame.
+        if(result==DaytonaXrResult::SessionError&&observation&&
+           *observation==DaytonaSceneStatus::Ready)*observation=DaytonaSceneStatus::NotEvaluated;
+        return result;
     };
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
     if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);
@@ -233,6 +238,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
         XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
     if(n!=2)return end(false,DaytonaXrResult::SessionError);
+    // Stop may arrive inside LocateViews. Do not start another runtime
+    // locate or mutate recenter state after the owner has been cancelled.
+    if(cancelled())return end(false,DaytonaXrResult::Empty);
     if((vs.viewStateFlags&required)!=required)return tracking_unavailable();
     XrPosef anchor=camera_anchor;
     const bool recenter_due=recenter_pending&&recenter_pending->Due(state.predictedDisplayTime);
@@ -243,6 +251,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if(xr.locate_space(recenter_view,space,state.predictedDisplayTime,&location)!=XR_SUCCESS)
             return end(false,DaytonaXrResult::SessionError);
+        if(cancelled())return end(false,DaytonaXrResult::Empty);
         if((location.locationFlags&required_space)!=required_space)return tracking_unavailable();
         anchor=location.pose;
     }
