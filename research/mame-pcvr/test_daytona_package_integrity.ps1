@@ -55,6 +55,10 @@ try {
     ($lines+@(('a'*64)+' *../outside.dll')) | Set-Content -LiteralPath $manifest -Encoding ASCII
     Expect-Rejection $revision
     $lines | Set-Content -LiteralPath $manifest -Encoding ASCII
+    $extra=Join-Path $root 'libstdc++-6.dll'
+    [IO.File]::WriteAllText($extra,'unlisted runtime')
+    Expect-Rejection $revision
+    Remove-Item -LiteralPath $extra -Force
     if (!(Test-DaytonaPackage $root $revision $true)) { throw 'Restored package not admitted' }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

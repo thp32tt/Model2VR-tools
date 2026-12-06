@@ -55,11 +55,10 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
     for ($i=0; $i -lt $lines.Length; ++$i) {
         $line=$lines[$i]
         if ($i -eq $lines.Length-1 -and $line.Length -eq 0) { continue }
-        if ($line -notmatch '^([0-9a-fA-F]{64}) \*([A-Za-z0-9][A-Za-z0-9._-]{0,126}[A-Za-z0-9])$') {
-            throw 'Invalid package manifest entry.'
-        }
-        $expectedHash=$Matches[1]
-        $name=$Matches[2]
+        $entry=[regex]::Match($line,'^([0-9a-fA-F]{64}) \*([A-Za-z0-9][A-Za-z0-9._-]{0,126}[A-Za-z0-9])$')
+        if (!$entry.Success) { throw 'Invalid package manifest entry.' }
+        $expectedHash=$entry.Groups[1].Value
+        $name=$entry.Groups[2].Value
         if ($seen.ContainsKey($name) -or $name -ieq 'SHA256.txt') { throw "Duplicate or circular package entry: $name" }
         if ($seen.Count -ge 64) { throw 'Package manifest entry limit exceeded.' }
         $item=Get-Item -LiteralPath (Join-Path $Root $name) -ErrorAction Stop
@@ -76,6 +75,13 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
         'Launch-DaytonaVR.ps1','integration-revision.txt','mame-revision.txt',
         'daytonavr.flt','driver-list.xml')) {
         if (!$seen.ContainsKey($name)) { throw "Required package hash missing: $name" }
+    }
+    # Prevent unlisted executable or loader files from being mixed into
+    # the verified package directory, including hidden DLLs.
+    foreach ($binary in (Get-ChildItem -LiteralPath $Root -Force -File -ErrorAction Stop)) {
+        if ($binary.Extension -in @('.exe','.dll') -and !$seen.ContainsKey($binary.Name)) {
+            throw "Unlisted package binary: $($binary.Name)"
+        }
     }
     $revision=(Get-Content -LiteralPath $revisionPath -Raw -ErrorAction Stop).Trim()
     if ($revision -notmatch '^[0-9a-fA-F]{40}$' -or ($Expected -and $revision -ine $Expected)) {
