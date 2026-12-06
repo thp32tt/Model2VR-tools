@@ -37,15 +37,28 @@ try {
     $header='DaytonaVR FFB capability: id=Exact ID advertised=1 caps=0x00000100 sample_us=1000 resolution_us=1000 driver=1'
     $axis='DaytonaVR FFB axis: index=0 format_offset=0 actuator=1 object_type=0x00000001 flags=0x00000001 force_resolution_raw=100'
     $effect='DaytonaVR FFB effect: kind=constant advertised=1 type=0x00000001 static=0x00000000 dynamic=0x00000000'
+    $effects=@($effect)+@(foreach ($kind in @('spring','damper','friction','sine')) { "DaytonaVR FFB effect: kind=$kind query_failed=0x80004005" })
     $end='DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED'
-    @($header.Replace('Exact ID','Other ID'),$axis,$end,$header,$axis,$effect,$end,$header,$axis) |
+    (@($header.Replace('Exact ID','Other ID'),$axis)+$effects+@($end,$header,$axis)+$effects+@($end,$header,$axis)) |
         Set-Content -LiteralPath $log -Encoding Unicode
     $report=@(Get-DaytonaFfbObservation $log 'Exact ID')
-    if ($report.Count -ne 6 -or $report[1] -ne 'complete_observations=1' -or
-        $report[2] -cne $header -or $report[3] -cne $axis -or $report[4] -cne $effect -or $report[5] -cne $end) {
+    if ($report.Count -ne 10 -or $report[1] -ne 'complete_observations=1' -or
+        $report[2] -cne $header -or $report[3] -cne $axis -or $report[4] -cne $effect -or $report[9] -cne $end) {
         throw 'Wrong identity, incomplete block or raw FFB rows admitted'
     }
     if (@(Get-DaytonaFfbObservation $log 'exact id').Count -ne 0) { throw 'Case-mismatched wheel identity admitted' }
+    foreach ($bad in @(
+        (@($header,$axis,$effect,$end) -join "`n"),
+        (@($header,$axis,$axis)+$effects+@($end) -join "`n"),
+        (@($header,$axis)+$effects+@($effect,$end) -join "`n"),
+        (@($header,'DaytonaVR FFB axis: index=9 nonsense')+$effects+@($end) -join "`n"),
+        (@($header.Replace('advertised=1','advertised=0'))+$effects+@($end) -join "`n")
+    )) {
+        [IO.File]::WriteAllText($log,$bad)
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Incomplete or malformed declarations admitted' }
+    }
+    @($header.Replace('advertised=1','advertised=0'),$axis,$end) | Set-Content -LiteralPath $log -Encoding UTF8
+    if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 5) { throw 'Non-FFB device observation rejected' }
     @($header,$axis) | Set-Content -LiteralPath $log -Encoding UTF8
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Truncated observation admitted' }
     Write-Host 'Capture profile snapshot/hash and FFB capability extraction regression PASS (software only)'
