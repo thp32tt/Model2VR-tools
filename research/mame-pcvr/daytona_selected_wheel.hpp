@@ -119,6 +119,11 @@ private:
         if(sample_.fresh)++generation_;
         sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;gear_first_={};
     }
+    // Revocation timestamps survive Clear(): a poll started before a loss,
+    // expired read or reset must not restore input after that boundary.
+    void RevokeAt(Clock::time_point now)noexcept {
+        admission_floor_=std::max(admission_floor_,now);Clear();
+    }
     bool SampleExpired(Clock::time_point now)const noexcept {
         return sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250));
     }
@@ -126,11 +131,11 @@ private:
         return gear_count_&&(now<gear_first_||now-gear_first_>std::chrono::milliseconds(250));
     }
     void Expire(Clock::time_point now)noexcept{
-        if(SampleExpired(now))Clear();
+        if(SampleExpired(now))RevokeAt(now);
     }
     // Fresh analog polls must not keep an unconsumed old gear journal alive.
     void ExpireGear(Clock::time_point now)noexcept {
-        if(GearExpired(now))Clear();
+        if(GearExpired(now))RevokeAt(now);
     }
     // Debugger reads must see fail-closed values without revoking the
     // actual provider sample or consuming its journal.
@@ -142,9 +147,11 @@ public:
     bool Matches(std::string_view id)const noexcept {
         return profile_.mode==SelectedWheelMode::Explicit&&id==profile_.id;
     }
-    void Lost(std::string_view id){
+    void Lost(std::string_view id,Clock::time_point now=Clock::now()){
         if(!Matches(id))return;
-        std::lock_guard<std::mutex> lock(mutex_);Clear();
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(now<admission_floor_)return;
+        RevokeAt(now);
     }
     // MAME pause/resume runs on the emulation owner. Polls during pause
     // must not publish or accumulate shifts for subsequent gameplay.
@@ -152,7 +159,7 @@ public:
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
         if(suspended_==suspended)return;
-        suspended_=suspended;admission_floor_=std::max(admission_floor_,now);Clear();
+        suspended_=suspended;RevokeAt(now);
     }
     bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                  std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
@@ -161,8 +168,10 @@ public:
         // Reject samples timestamped before the latest pause/resume boundary,
         // even if their producer was delayed while waiting for this mutex.
         if(suspended_||now<admission_floor_)return false;
+        // Keep a monotonic floor even after invalid samples or loss. Older
+        // callbacks must not revoke a newer valid sample either.
+        admission_floor_=now;
         for(int a:profile_.axes)if(!(available&(1u<<a))||axes[a]< -65536||axes[a]>65536){Clear();return false;}
-        if(sample_.fresh&&now<last_){Clear();return false;}
         const auto count=std::min(button_count,32u);
         if(sample_.fresh&&(now-last_>std::chrono::milliseconds(250)||
             available!=last_available_||count!=last_button_count_))Clear();
@@ -219,7 +228,7 @@ public:
     void ResetGear(Clock::time_point now=Clock::now()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
-        admission_floor_=std::max(admission_floor_,now);Clear();
+        RevokeAt(now);
     }
     static bool PollTimely(Clock::time_point started,Clock::time_point finished) noexcept {
         return finished>=started&&finished-started<=std::chrono::milliseconds(250);
@@ -232,7 +241,7 @@ public:
         if(!Matches(id))return false;
         if(!PollTimely(started,finished)){
             std::lock_guard<std::mutex> lock(mutex_);
-            if(started>=admission_floor_&&(!sample_.fresh||started>=last_))Clear();
+            if(started>=admission_floor_)RevokeAt(std::max(started,finished));
             return false;
         }
         return Publish(id,axes,available,buttons,button_count,started);

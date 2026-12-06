@@ -18,7 +18,7 @@ int main(){
     CHECK(!s.Read(now+std::chrono::milliseconds(251)).fresh);
     CHECK(s.Publish(p.id,axes,13,64,7,now+std::chrono::seconds(1)));
     s.Lost("Other device");CHECK(s.Read(now+std::chrono::seconds(1)).fresh);
-    s.Lost(p.id);a=s.Read(now+std::chrono::seconds(1));
+    s.Lost(p.id,now+std::chrono::seconds(1));a=s.Read(now+std::chrono::seconds(1));
     CHECK(!a.fresh&&a.cabinet.steering==128&&a.cabinet.gas==32&&a.cabinet.brake==32);
     CHECK(!s.Publish(p.id,axes,5,64,7,now+std::chrono::seconds(2)));
     CHECK(!s.Publish(p.id,axes,13,64,6,now+std::chrono::seconds(2)));
@@ -26,7 +26,7 @@ int main(){
     SelectedWheelState reconnect(p);
     CHECK(reconnect.Publish(p.id,axes,13,64,7,now));
     auto first=reconnect.Read(now);
-    reconnect.Lost(p.id);reconnect.Lost(p.id);
+    reconnect.Lost(p.id,now);reconnect.Lost(p.id,now);
     CHECK(reconnect.Publish(p.id,axes,13,64,7,now+std::chrono::milliseconds(1)));
     auto second=reconnect.Read(now+std::chrono::milliseconds(1));
     CHECK(second.fresh&&second.generation==first.generation+1);
@@ -55,7 +55,7 @@ int main(){
     // Direct fourth wins over simultaneous up; a held input never repeats.
     CHECK(journal.Publish(p.id,axes,13,0x50,7,t));
     gear=StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation);CHECK(gear==4);
-    journal.Lost(p.id);
+    journal.Lost(p.id,t);
     CHECK(journal.Publish(p.id,axes,13,64,7,t));
     gear=StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation);
     CHECK(gear==0&&previous==0x40);
@@ -108,17 +108,35 @@ int main(){
     CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,t,t+std::chrono::milliseconds(250)));
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));
     CHECK(!delayed_poll.Read(t).fresh&&delayed_poll.ReadGear(false,t).count==0);
-    CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,boundary,boundary));
+    const auto after_timeout=t+std::chrono::milliseconds(252);
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,0,7,boundary,boundary));
+    CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,after_timeout,after_timeout));
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));
-    CHECK(delayed_poll.Read(boundary).fresh);
-    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary-std::chrono::milliseconds(1)));
-    CHECK(!delayed_poll.Read(boundary).fresh);
+    CHECK(delayed_poll.Read(after_timeout).fresh);
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,after_timeout,after_timeout-std::chrono::milliseconds(1)));
+    CHECK(!delayed_poll.Read(after_timeout).fresh);
+    // Loss inside Acquire invalidates a poll already in flight. Resume
+    // only on the next poll; old loss/failure callbacks cannot clear it.
+    SelectedWheelState lost_boundary(p);
+    CHECK(lost_boundary.Publish(p.id,axes,13,0,7,t));
+    lost_boundary.Lost(p.id,boundary);
+    CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,t,boundary));
+    CHECK(!lost_boundary.Read(boundary).fresh);
+    CHECK(lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary));
+    lost_boundary.Lost(p.id,t);
+    CHECK(!lost_boundary.Publish(p.id,axes,0,0,0,t));
+    CHECK(lost_boundary.Read(boundary).fresh);
+    const auto expired=boundary+std::chrono::milliseconds(251);
+    CHECK(!lost_boundary.Read(expired).fresh);
+    CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,expired-std::chrono::milliseconds(1)));
+    CHECK(!lost_boundary.Read(expired).fresh);
+    CHECK(lost_boundary.Publish(p.id,axes,13,0,7,expired));
     // Successful reacquisition in the same provider poll still revokes
     // queued edges and suppresses a held paddle on the new generation.
     SelectedWheelState recovered(p);
     CHECK(recovered.Publish(p.id,axes,13,0,7,t));
     CHECK(recovered.Publish(p.id,axes,13,64,7,t));
-    recovered.Lost(p.id);
+    recovered.Lost(p.id,t);
     CHECK(recovered.Publish(p.id,axes,13,64,7,boundary));
     const auto recovered_batch=recovered.ReadGear(true,boundary);
     CHECK(recovered_batch.sample.generation==1&&recovered_batch.count==1);
