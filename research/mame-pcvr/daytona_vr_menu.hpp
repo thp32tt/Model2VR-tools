@@ -24,17 +24,26 @@ enum class DaytonaMenuAction { None, Changed, Recenter };
 // mid-press. Require release after focus loss. The menu itself closes on loss.
 class DaytonaVrMenuState {
     bool armed_=false,visible_=false,flat_=false;
+    const bool preflight_;
+    bool initial_display_pending_;
 public:
-    explicit DaytonaVrMenuState(bool initial_flat=false) noexcept:flat_(initial_flat){}
+    explicit DaytonaVrMenuState(bool initial_flat=false,bool preflight=false) noexcept:
+        flat_(initial_flat),preflight_(preflight),initial_display_pending_(preflight){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift) noexcept {
         if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
+        // Explicit VRMenu shows the first eligible quad. A held startup key
+        // is not a new control action; focus loss still closes the menu.
+        if(initial_display_pending_){
+            initial_display_pending_=false;visible_=true;armed_=!f11;
+            return DaytonaMenuAction::Changed;
+        }
         if(!f11){armed_=true;return DaytonaMenuAction::None;}
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
         if(ctrl&&shift)return DaytonaMenuAction::None;
-        if(ctrl)return DaytonaMenuAction::Recenter;
+        if(ctrl)return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
         if(shift){if(!visible_)return DaytonaMenuAction::None;flat_=!flat_;}
         else visible_=!visible_;
         return DaytonaMenuAction::Changed;

@@ -127,7 +127,7 @@ try {
     if ($Mode -eq 'VR') {
         Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
     } elseif ($Mode -eq 'VRMenu') {
-        Write-Host 'Requested settings-only OpenXR. Keep the game foreground and release/press F11 in XR focus. No camera, game projection, recenter or force.'
+        Write-Host 'Requested settings-only OpenXR. The settings quad opens on first XR focus with the game foreground. After focus loss, release/press F11 to reopen. No camera, game projection, recenter or force.'
     }
     Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
     if ($CaptureDirectory) {

@@ -32,7 +32,7 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
         auto settings=DaytonaVrSettingsStore::FromEnvironment();
         if(settings.Explicit()&&!settings.Enabled())
             std::cerr<<"DaytonaVR: invalid settings file; HUD settings remain session-local\n";
-        DaytonaVrMenuState menu(settings.FlatTiles());
+        DaytonaVrMenuState menu(settings.FlatTiles(),!profile.has_value());
         auto deadline=std::chrono::steady_clock::time_point::max();
         while(true){
             if(stop_requested.load()&&!exiting){
