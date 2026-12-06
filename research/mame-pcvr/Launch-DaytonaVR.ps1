@@ -699,13 +699,29 @@ try {
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
         }
-        if ($WheelProbeId) {
+        function Write-FfbCaptureReport([string]$Id,[string]$Name) {
             try {
-                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $WheelProbeId)
+                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $Id)
                 if ($ffbRows.Count -gt 0) {
-                    $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'ffb-capabilities.txt') -Encoding UTF8 -ErrorAction Stop
-                } else { Write-Warning 'No complete read-only FFB capability observation for the exact probe ID.' }
+                    $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory $Name) -Encoding UTF8 -ErrorAction Stop
+                } else { Write-Warning "No complete read-only FFB capability observation for $Name." }
             } catch { Write-Warning "FFB capability report failed: $_" }
+        }
+        if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
+            # The first line is the exact validated selected-device ID.
+            # Report it independently even if no calibration probe was requested.
+            try {
+                $selectedId=Get-Content -LiteralPath $WheelProfile -Encoding UTF8 -TotalCount 1 -ErrorAction Stop
+                if (!$selectedId -or $selectedId.Length -gt 1024 -or $selectedId -match '[\x00-\x1f\x7f]') {
+                    throw 'Invalid selected-device identity in capture snapshot.'
+                }
+                if (!$WheelProbeId -or $selectedId -cne $WheelProbeId) {
+                    Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt'
+                }
+            } catch { Write-Warning "Selected-device FFB observation unavailable: $_" }
+        }
+        if ($WheelProbeId) {
+            Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt'
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
             if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
