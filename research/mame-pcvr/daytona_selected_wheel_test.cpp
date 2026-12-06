@@ -243,15 +243,24 @@ int main(){
         {std::ofstream out(path,std::ios::binary);
          out<<"Exact Selected ID\r\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1\n";
          CHECK(out.good());}
-        CHECK(ResolveDaytonaWheelProbeId(nullptr,path.c_str())=="Exact Selected ID");
-        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",path.c_str())=="Other exact ID");
-        CHECK(ResolveDaytonaWheelProbeId("",path.c_str()).empty());
-        CHECK(ResolveDaytonaWheelProbeId("bad\tid",path.c_str()).empty());
-        CHECK(ResolveDaytonaWheelProbeId(nullptr,nullptr).empty());
-        {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"Exact Selected ID\ninvalid\n";CHECK(out.good());}
-        CHECK(ResolveDaytonaWheelProbeId(nullptr,path.c_str()).empty());
-        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",path.c_str())=="Other exact ID");
-        CHECK(ResolveDaytonaWheelProbeId(nullptr,(root/"missing.txt").c_str()).empty());
+        const SelectedWheelState loaded(SelectedWheelProfile::Read(path));
+        CHECK(loaded.SelectedId()=="Exact Selected ID");
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,loaded.SelectedId())=="Exact Selected ID");
+        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",loaded.SelectedId())=="Other exact ID");
+        CHECK(ResolveDaytonaWheelProbeId("",loaded.SelectedId()).empty());
+        CHECK(ResolveDaytonaWheelProbeId("bad\tid",loaded.SelectedId()).empty());
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,SelectedWheelState{}.SelectedId()).empty());
+        {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"Changed ID\ninvalid\n";CHECK(out.good());}
+        // Editing or deleting the source after gameplay admission cannot
+        // change automatic probe identity within this process.
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,loaded.SelectedId())=="Exact Selected ID");
+        const SelectedWheelState invalid(SelectedWheelProfile::Read(path));
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,invalid.SelectedId()).empty());
+        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",invalid.SelectedId())=="Other exact ID");
+        CHECK(std::filesystem::remove(path));
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,loaded.SelectedId())=="Exact Selected ID");
+        const SelectedWheelState missing(SelectedWheelProfile::Read(path));
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,missing.SelectedId()).empty());
     }
     CHECK(SelectedWheelState{}.Read().mode==SelectedWheelMode::Native);
     auto* f=std::tmpfile();CHECK(f);
