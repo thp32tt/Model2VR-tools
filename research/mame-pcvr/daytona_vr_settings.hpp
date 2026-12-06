@@ -3,13 +3,21 @@
 #include <string_view>
 namespace model2vr_mame {
 enum class DaytonaSettingsKind {Missing,Valid,Invalid};
-struct DaytonaSettingsRead {DaytonaSettingsKind kind=DaytonaSettingsKind::Invalid;bool flat=false;};
+struct DaytonaSettingsRead {
+    DaytonaSettingsKind kind=DaytonaSettingsKind::Invalid;
+    bool flat=false,crlf=false;
+    bool operator==(const DaytonaSettingsRead& other) const noexcept {
+        return kind==other.kind&&flat==other.flat&&crlf==other.crlf;
+    }
+};
 inline std::string_view EncodeDaytonaSettings(bool flat) noexcept {
     return flat?"M2VRSETTINGS1\nflat_tiles=1\n":"M2VRSETTINGS1\nflat_tiles=0\n";
 }
 inline DaytonaSettingsRead ParseDaytonaSettings(std::string_view s) noexcept {
-    if(s==EncodeDaytonaSettings(false)||s=="M2VRSETTINGS1\r\nflat_tiles=0\r\n")return {DaytonaSettingsKind::Valid,false};
-    if(s==EncodeDaytonaSettings(true)||s=="M2VRSETTINGS1\r\nflat_tiles=1\r\n")return {DaytonaSettingsKind::Valid,true};
+    if(s==EncodeDaytonaSettings(false))return {DaytonaSettingsKind::Valid,false,false};
+    if(s==EncodeDaytonaSettings(true))return {DaytonaSettingsKind::Valid,true,false};
+    if(s=="M2VRSETTINGS1\r\nflat_tiles=0\r\n")return {DaytonaSettingsKind::Valid,false,true};
+    if(s=="M2VRSETTINGS1\r\nflat_tiles=1\r\n")return {DaytonaSettingsKind::Valid,true,true};
     return {};
 }
 }
@@ -34,15 +42,19 @@ class DaytonaVrSettingsStore {
     std::filesystem::path path_;
     DaytonaSettingsRead state_{};
     static DaytonaSettingsRead Read(const std::filesystem::path& p){
-        const auto attrs=GetFileAttributesW(p.c_str());
-        if(attrs==INVALID_FILE_ATTRIBUTES){
+        // Inspect and read the same opened file, not an attribute check followed
+        // by a second path lookup. Deny concurrent writes/deletes during read.
+        const HANDLE file=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+            OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(file==INVALID_HANDLE_VALUE)
             return GetLastError()==ERROR_FILE_NOT_FOUND?DaytonaSettingsRead{DaytonaSettingsKind::Missing,false}:DaytonaSettingsRead{};
-        }
-        if(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))return {};
-        std::ifstream in(p,std::ios::binary);std::array<char,129> data{};
-        in.read(data.data(),static_cast<std::streamsize>(data.size()));
-        const auto n=in.gcount();
-        if(!in.eof()||in.bad()||n<=0||n>=static_cast<std::streamsize>(data.size()))return {};
+        struct CloseRead {HANDLE file;~CloseRead(){CloseHandle(file);}} guard{file};
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(GetFileType(file)!=FILE_TYPE_DISK||!GetFileInformationByHandle(file,&info)||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))||
+           info.nFileSizeHigh||!info.nFileSizeLow||info.nFileSizeLow>128)return {};
+        std::array<char,128> data{};DWORD n=0;
+        if(!ReadFile(file,data.data(),info.nFileSizeLow,&n,nullptr)||n!=info.nFileSizeLow)return {};
         return ParseDaytonaSettings(std::string_view(data.data(),static_cast<std::size_t>(n)));
     }
 public:
@@ -61,7 +73,7 @@ public:
         try{
             if(!Enabled())return false;
             const auto now=Read(path_);
-            if(now.kind!=state_.kind||now.flat!=state_.flat){state_={};return false;}
+            if(!(now==state_)){state_={};return false;}
             if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat)return true;
             std::filesystem::path temp;
             HANDLE file=INVALID_HANDLE_VALUE;
@@ -78,7 +90,14 @@ public:
             const bool flushed=WriteFile(file,data.data(),size,&written,nullptr)&&written==size&&FlushFileBuffers(file);
             const bool closed=CloseHandle(file)!=0;
             const DWORD flags=MOVEFILE_WRITE_THROUGH|(now.kind==DaytonaSettingsKind::Valid?MOVEFILE_REPLACE_EXISTING:0);
-            if(!flushed||!closed||!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
+            if(!flushed||!closed){DeleteFileW(temp.c_str());return false;}
+            // Recheck exact admitted encoding after the temporary file is durable.
+            // Windows path replacement is not compare-and-swap: a noncooperating
+            // writer can still race the final move. Never claim a cross-process lock.
+            if(!(Read(path_)==now)){
+                state_={};DeleteFileW(temp.c_str());return false;
+            }
+            if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
                 DeleteFileW(temp.c_str());return false;
             }
             state_={DaytonaSettingsKind::Valid,flat};return true;

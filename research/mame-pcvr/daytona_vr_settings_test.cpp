@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_vr_settings.hpp"
+#include <iterator>
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
@@ -7,6 +8,8 @@ int main(){
     CHECK(ParseDaytonaSettings(EncodeDaytonaSettings(false)).kind==DaytonaSettingsKind::Valid);
     CHECK(!ParseDaytonaSettings("M2VRSETTINGS1\r\nflat_tiles=0\r\n").flat);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\r\nflat_tiles=1\r\n").flat);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS1\r\nflat_tiles=1\r\n").crlf);
+    CHECK(!(ParseDaytonaSettings("M2VRSETTINGS1\r\nflat_tiles=1\r\n")==ParseDaytonaSettings(EncodeDaytonaSettings(true))));
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=2\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=1\nffb=1\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=1").kind==DaytonaSettingsKind::Invalid);
@@ -21,11 +24,19 @@ int main(){
     DaytonaVrSettingsStore reload(path);CHECK(reload.Enabled()&&reload.FlatTiles());
     CHECK(reload.Save(false));
     DaytonaVrSettingsStore again(path);CHECK(again.Enabled()&&!again.FlatTiles());
-    CHECK(!missing.Save(false)&&!missing.Enabled()); // another owner changed it
+    // A representation-only external edit is still an external edit. Never
+    // silently overwrite it just because the current preference is equivalent.
+    {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"M2VRSETTINGS1\r\nflat_tiles=0\r\n";}
+    CHECK(!again.Save(true)&&!again.Enabled());
+    {std::ifstream in(path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw=="M2VRSETTINGS1\r\nflat_tiles=0\r\n");}
+    DaytonaVrSettingsStore crlf(path);CHECK(crlf.Enabled()&&!crlf.FlatTiles());
+    CHECK(crlf.Save(true));
+    CHECK(!reload.Save(false)&&!reload.Enabled()); // another owner changed it
     {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"unknown settings";}
     DaytonaVrSettingsStore invalid(path);CHECK(!invalid.Enabled()&&!invalid.FlatTiles()&&!invalid.Save(true));
     {std::ifstream in(path);std::string s;std::getline(in,s);CHECK(s=="unknown settings");}
-    CHECK(!again.Save(true)&&!again.Enabled());
+    CHECK(!crlf.Save(true)&&!crlf.Enabled());
     DaytonaVrSettingsStore disabled;CHECK(!disabled.Enabled()&&!disabled.Save(true));
     DaytonaVrSettingsStore directory(root);CHECK(!directory.Enabled());
     unsigned files=0;for(const auto& entry:fs::directory_iterator(root)){(void)entry;++files;}CHECK(files==1);
