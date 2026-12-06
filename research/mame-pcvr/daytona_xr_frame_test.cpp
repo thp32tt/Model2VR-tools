@@ -123,6 +123,24 @@ int main(){
         auto& t=targets[e];t.chain=e==0?left:right;t.width=t.height=128;t.format=DXGI_FORMAT_R8G8B8A8_UNORM;
         XrSwapchainImageD3D11KHR image{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR};image.texture=tex[e].Get();t.images.push_back(image);
     }
+    CHECK(DaytonaXrTargetPairValid(targets,d.Get()));
+    {
+        auto wrong=targets;
+        wrong[1].images[0].texture=wrong[0].images[0].texture;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[0].images.push_back(wrong[0].images[0]);
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[1].images[0].texture=nullptr;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[0].width=127;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[1].format=DXGI_FORMAT_B8G8R8A8_UNORM;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[1].chain=wrong[0].chain;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+        wrong=targets;wrong[1].images[0].type=XR_TYPE_UNKNOWN;
+        CHECK(!DaytonaXrTargetPairValid(wrong,d.Get()));
+    }
     const DaytonaViewProfile profile{1,{0,0,496,384},{248,192},{200,200},{1,2,-3},1,.01,100};
     const XrPosef anchor{{0,0,0,1},{0,1.5f,0}};
     auto fresh=[&](unsigned number,std::uint64_t target_epoch=0){
@@ -250,6 +268,7 @@ int main(){
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,other_device.GetAddressOf(),nullptr,other_context.GetAddressOf())));
     count=0;
+    CHECK(!DaytonaXrTargetPairValid(targets,other_device.Get()));
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,other_context.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(count==4&&submitted==0&&calls[2]==3&&calls[3]==10&&menu_tracking.status==Track::Unobserved);
     menu.Close();
@@ -378,6 +397,7 @@ int main(){
     CHECK(SUCCEEDED(d->CreateTexture2D(&srgb_desc,nullptr,srgb_right.GetAddressOf())));
     for(auto& target:targets)target.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     targets[1].images[0].texture=srgb_right.Get();
+    CHECK(DaytonaXrTargetPairValid(targets,d.Get()));
     expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy},expected_menu_format));
     count=0;
@@ -388,6 +408,7 @@ int main(){
     ComPtr<ID3D11Texture2D> wrong_format;
     CHECK(SUCCEEDED(d->CreateTexture2D(&srgb_desc,nullptr,wrong_format.GetAddressOf())));
     targets[1].images[0].texture=wrong_format.Get();count=0;
+    CHECK(!DaytonaXrTargetPairValid(targets,d.Get()));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(submitted==0&&count==10);
     menu.Close();box.Unsubscribe(srgb_epoch);
