@@ -223,6 +223,15 @@ int main(){
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone -0.01 0 0").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0.3").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0 extra").mode==SelectedWheelMode::Invalid);
+    // Native Windows explicit IDs preserve Unicode scalar values, not the
+    // current code page, normalization, or replacement characters.
+    CHECK(DaytonaUtf16ProbeId(u"  MOZA \uAC00 \U0001F600  ")=="  MOZA \xEA\xB0\x80 \xF0\x9F\x98\x80  ");
+    CHECK(DaytonaUtf16ProbeId(u"\u00e9")!=DaytonaUtf16ProbeId(u"e\u0301"));
+    CHECK(DaytonaUtf16ProbeId(u"\tbad").empty());
+    const char16_t bad_high[]={0xd800,0},bad_low[]={0xdc00,0};
+    CHECK(DaytonaUtf16ProbeId(bad_high).empty()&&DaytonaUtf16ProbeId(bad_low).empty());
+    CHECK(DaytonaUtf16ProbeId(std::u16string(512,u'\u00e9').c_str()).size()==1024);
+    CHECK(DaytonaUtf16ProbeId(std::u16string(513,u'\u00e9').c_str()).empty());
     // The native sink uses the exact validated profile bytes only when
     // a trace was requested without an explicit calibration-device ID.
     {
