@@ -25,7 +25,7 @@ try {
     $names=@('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
         'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
         'Launch-DaytonaVR.ps1','integration-revision.txt','mame-revision.txt',
-        'daytonavr.flt','driver-list.xml')
+        'daytonavr.flt','driver-list.xml','libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll')
     foreach ($name in $names) {
         $data=if ($name -eq 'integration-revision.txt') {$revision} else {"fixture $name"}
         [IO.File]::WriteAllText((Join-Path $root $name),$data)
@@ -54,8 +54,10 @@ try {
     Expect-Rejection $revision
     ($lines+@(('a'*64)+' *../outside.dll')) | Set-Content -LiteralPath $manifest -Encoding ASCII
     Expect-Rejection $revision
+    ($lines+@(('a'*64)+' *bad:name.dll')) | Set-Content -LiteralPath $manifest -Encoding ASCII
+    Expect-Rejection $revision
     $lines | Set-Content -LiteralPath $manifest -Encoding ASCII
-    $extra=Join-Path $root 'libstdc++-6.dll'
+    $extra=Join-Path $root 'unexpected++.dll'
     [IO.File]::WriteAllText($extra,'unlisted runtime')
     Expect-Rejection $revision
     Remove-Item -LiteralPath $extra -Force
