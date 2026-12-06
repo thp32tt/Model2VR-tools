@@ -275,6 +275,23 @@ public:
 // Read-only calibration of an explicitly selected existing DirectInput device.
 // Records native normalized axes, capability bits and first 32 buttons. No
 // device acquisition, force effects or automatic assignment of axis semantics.
+enum class DaytonaWheelProbeTerminal { InvalidIdentity, OpenFailed, NoLiveSamples, Sealed, RowLimit, ClockRewind, WriteFailed };
+struct DaytonaWheelProbeReport {
+    DaytonaWheelProbeTerminal status=DaytonaWheelProbeTerminal::NoLiveSamples;
+    unsigned rows=0,live_rows=0;
+};
+inline const char* DaytonaWheelProbeTerminalLabel(DaytonaWheelProbeTerminal s) noexcept {
+    switch(s){
+    case DaytonaWheelProbeTerminal::InvalidIdentity:return "INVALID_IDENTITY";
+    case DaytonaWheelProbeTerminal::OpenFailed:return "OPEN_FAILED";
+    case DaytonaWheelProbeTerminal::NoLiveSamples:return "NO_LIVE_SAMPLES";
+    case DaytonaWheelProbeTerminal::Sealed:return "SEALED";
+    case DaytonaWheelProbeTerminal::RowLimit:return "ROW_LIMIT";
+    case DaytonaWheelProbeTerminal::ClockRewind:return "CLOCK_REWIND";
+    case DaytonaWheelProbeTerminal::WriteFailed:return "WRITE_FAILED";
+    }
+    return "UNKNOWN";
+}
 class DaytonaWheelProbe {
 public:
     using Clock=std::chrono::steady_clock;
@@ -288,19 +305,21 @@ private:
     std::array<std::int32_t,8> axes_{};
     std::uint8_t available_=0;
     std::uint32_t buttons_=0;
-    unsigned button_count_=0,count_=0;
+    unsigned button_count_=0,count_=0,live_count_=0;
     Clock::time_point origin_{},observed_{},written_{};
-    bool seen_=false,live_=false,stopped_=false;
+    bool seen_=false,live_=false,stopped_=false,finished_=false;
+    DaytonaWheelProbeTerminal failure_=DaytonaWheelProbeTerminal::NoLiveSamples;
+    bool Fail(DaytonaWheelProbeTerminal reason) noexcept {stopped_=true;failure_=reason;return false;}
     bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                 std::uint32_t buttons,unsigned button_count,Clock::time_point now,
                 bool from_poll=false,Clock::time_point started={}){
         std::lock_guard<std::mutex> lock(mutex_);
-        if(stopped_||count_>=8192)return false;
+        if(finished_||stopped_||count_>=8192)return false;
         // The provider may reacquire inside the same poll. Do not restore
         // calibration evidence from a poll that began before a loss or
         // newer observation. Do not poison the trace on a stale callback.
         if(from_poll&&seen_&&started<observed_)return false;
-        if(seen_&&now<observed_){stopped_=true;return false;}
+        if(seen_&&now<observed_)return Fail(DaytonaWheelProbeTerminal::ClockRewind);
         if(!seen_)origin_=now;
         const bool gap=seen_&&live_&&live&&(now-observed_>std::chrono::milliseconds(250)||
             available!=available_||button_count!=button_count_);
@@ -310,7 +329,7 @@ private:
             // Never combine calibration samples across that boundary.
             const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
             if(std::fprintf(file_,"%u\t%lld\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",count_+1,static_cast<long long>(ms))<0||
-               std::fflush(file_)!=0){stopped_=true;return false;}
+               std::fflush(file_)!=0){return Fail(DaytonaWheelProbeTerminal::WriteFailed);}
             ++count_;live_=false;written_=now;
             if(count_>=8192)return false;
         }
@@ -321,20 +340,35 @@ private:
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
             if(!digital_change&&now-written_<std::chrono::milliseconds(50))return true;
         }
-        if(!count_&&std::fprintf(file_,"M2WHEELPROBE1\t%s\n",id_.c_str())<0){stopped_=true;return false;}
+        if(!count_&&std::fprintf(file_,"M2WHEELPROBE1\t%s\n",id_.c_str())<0){return Fail(DaytonaWheelProbeTerminal::WriteFailed);}
         const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
         if(std::fprintf(file_,"%u\t%lld\t%c\t%u\t%u\t%u",
              count_+1,static_cast<long long>(ms),live?'S':'L',unsigned(available),
-             button_count,static_cast<unsigned>(buttons))<0){stopped_=true;return false;}
+             button_count,static_cast<unsigned>(buttons))<0){return Fail(DaytonaWheelProbeTerminal::WriteFailed);}
         for(const auto axis:axes)if(std::fprintf(file_,"\t%d",static_cast<int>(axis))<0){
-            stopped_=true;return false;
+            return Fail(DaytonaWheelProbeTerminal::WriteFailed);
         }
-        if(std::fputc('\n',file_)==EOF||std::fflush(file_)!=0){stopped_=true;return false;}
-        ++count_;written_=now;live_=live;axes_=axes;available_=available;
+        if(std::fputc('\n',file_)==EOF||std::fflush(file_)!=0){return Fail(DaytonaWheelProbeTerminal::WriteFailed);}
+        ++count_;if(live)++live_count_;written_=now;live_=live;axes_=axes;available_=available;
         buttons_=buttons;button_count_=button_count;return true;
     }
 public:
     DaytonaWheelProbe(std::FILE* file,std::string id):file_(file),id_(std::move(id)){}
+    // Actual emulation exit seals the producer under the same lock as polls.
+    // Counts describe successfully flushed TSV rows, not hardware acceptance.
+    // File ownership stays with the caller; no late poll can append after this.
+    bool Finish(DaytonaWheelProbeReport& report){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_)return false;
+        finished_=true;
+        report.rows=count_;report.live_rows=live_count_;
+        report.status=!ValidId(id_)?DaytonaWheelProbeTerminal::InvalidIdentity:
+            !file_?DaytonaWheelProbeTerminal::OpenFailed:
+            stopped_?failure_:
+            count_>=8192?DaytonaWheelProbeTerminal::RowLimit:
+            live_count_?DaytonaWheelProbeTerminal::Sealed:DaytonaWheelProbeTerminal::NoLiveSamples;
+        return true;
+    }
     bool Matches(std::string_view id)const noexcept{return file_&&ValidId(id_)&&id==id_;}
     bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                  std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
@@ -428,6 +462,15 @@ inline DaytonaWheelProbe& DaytonaWheelProbeState(){
         ~Sink(){if(file)std::fclose(file);}
     };
     static Sink sink;return sink.probe;
+}
+inline void FinishDaytonaWheelProbe(){
+    const auto* trace=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE");
+    if(!trace||!*trace)return;
+    DaytonaWheelProbeReport report;
+    if(DaytonaWheelProbeState().Finish(report))
+        std::cerr<<"DaytonaVR wheel probe terminal: status="<<DaytonaWheelProbeTerminalLabel(report.status)
+                 <<" rows="<<report.rows<<" live_rows="<<report.live_rows
+                 <<"; raw input only; physical FFB UNTESTED\n";
 }
 inline SelectedWheelState& SelectedDaytonaWheel(){
     static SelectedWheelState state([]{
