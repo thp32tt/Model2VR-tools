@@ -53,6 +53,7 @@ class DaytonaXrMenu {
     DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
+    Microsoft::WRL::ComPtr<ID3D11Device> uploaded_device_;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
     DaytonaMenuSettingsStatus settings_=DaytonaMenuSettingsStatus::SessionOnly;
     DaytonaMenuSettingsStatus uploaded_settings_=DaytonaMenuSettingsStatus::SessionOnly;
@@ -97,13 +98,16 @@ public:
         DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
         DaytonaMenuTracking tracking={}){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
+        Microsoft::WRL::ComPtr<ID3D11Device> device;
+        context->GetDevice(device.GetAddressOf());
+        // A cached quad still belongs to the original session graphics device.
+        // Reject a lost/replaced device before advertising the previous image.
+        if(!device||FAILED(device->GetDeviceRemovedReason())||
+           (uploaded_&&uploaded_device_.Get()!=device.Get()))return DaytonaMenuFrameResult::SessionError;
         if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
-        Microsoft::WRL::ComPtr<ID3D11Device> device;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
-        context->GetDevice(device.GetAddressOf());
-        if(!device)return DaytonaMenuFrameResult::Unavailable;
         try{
             auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking);
             D3D11_TEXTURE2D_DESC desc{};
@@ -132,11 +136,11 @@ public:
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok)return DaytonaMenuFrameResult::SessionError;
-        uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_device_=device;uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
-        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;format_=DXGI_FORMAT_UNKNOWN;
+        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;uploaded_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
     }
 };
 }
