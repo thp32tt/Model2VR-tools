@@ -4,6 +4,9 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static std::atomic<bool> cancel_frame{false};
 static unsigned cancel_on_call=0;
+static unsigned lose_graphics_on_call=0;
+static bool graphics_lost=false;
+static bool GraphicsHealthy(ID3D11DeviceContext* context){return !graphics_lost&&DaytonaXrGraphicsHealthy(context);}
 static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
@@ -61,7 +64,9 @@ static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainI
     return c==right&&fail_right?XR_ERROR_RUNTIME_FAILURE:XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
-    calls[count++]=c==left?8:c==right?9:13;if(cancel_on_call==calls[count-1])cancel_frame.store(true);return XR_SUCCESS;
+    calls[count++]=c==left?8:c==right?9:13;if(cancel_on_call==calls[count-1])cancel_frame.store(true);
+    if(lose_graphics_on_call==calls[count-1])graphics_lost=true;
+    return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
@@ -158,7 +163,11 @@ int main(){
         p.vertices[0]={-100,-100,1,0,0};p.vertices[1]={100,-100,1,0,0};p.vertices[2]={0,100,1,0,0};
         s->polygons.push_back(p);return box.Publish(target_epoch?target_epoch:epoch,std::move(s));
     };
-    const DaytonaXrCalls xr{Wait,Begin,Locate,Acquire,WaitImage,Release,End,LocateSpace};
+    const DaytonaXrCalls xr{Wait,Begin,Locate,Acquire,WaitImage,Release,End,LocateSpace,GraphicsHealthy};
+    CHECK(!DaytonaXrGraphicsHealthy(nullptr)&&DaytonaXrGraphicsHealthy(c.Get()));
+    graphics_lost=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
+    CHECK(count==0);graphics_lost=false;
     CHECK(fresh(1));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
@@ -504,9 +513,20 @@ int main(){
     CHECK(!invalidate_on_menu&&observation==DaytonaSceneStatus::Expired&&submitted==1&&count==10);
     CHECK(calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==11&&calls[7]==12&&calls[8]==13&&calls[9]==10);
     menu.Close();
+    // Device loss during the final runtime release invalidates both eyes
+    // and any Ready evidence, even though both copies already completed.
+    CHECK(fresh(12,resumed_epoch));lose_graphics_on_call=9;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==0&&count==10&&calls[8]==9&&calls[9]==10&&observation==DaytonaSceneStatus::NotEvaluated);
+    graphics_lost=false;lose_graphics_on_call=13;count=0;
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==0&&count==7&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);
+    graphics_lost=false;lose_graphics_on_call=0;menu.Close();
     // Reset while the left image is waiting: release it without acquiring
     // the right image or submitting either eye.
-    CHECK(fresh(12,resumed_epoch));invalidate_on_left=&box;count=0;
+    CHECK(fresh(13,resumed_epoch));invalidate_on_left=&box;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::Empty);
     CHECK(!invalidate_on_left&&observation==DaytonaSceneStatus::Expired&&submitted==0&&count==7);

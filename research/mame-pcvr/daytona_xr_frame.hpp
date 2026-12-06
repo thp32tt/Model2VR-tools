@@ -7,6 +7,13 @@
 #include "daytona_recenter_schedule.hpp"
 #include <atomic>
 namespace model2vr_mame {
+// The default is the actual D3D11 context owner. The function table permits
+// deterministic loss injection in the same production frame transaction.
+inline bool DaytonaXrGraphicsHealthy(ID3D11DeviceContext* context){
+    if(!context)return false;
+    ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
+    return device&&SUCCEEDED(device->GetDeviceRemovedReason());
+}
 struct DaytonaXrCalls {
     PFN_xrWaitFrame wait_frame=xrWaitFrame;
     PFN_xrBeginFrame begin_frame=xrBeginFrame;
@@ -16,6 +23,7 @@ struct DaytonaXrCalls {
     PFN_xrReleaseSwapchainImage release=xrReleaseSwapchainImage;
     PFN_xrEndFrame end_frame=xrEndFrame;
     PFN_xrLocateSpace locate_space=xrLocateSpace;
+    bool (*graphics_healthy)(ID3D11DeviceContext*)=DaytonaXrGraphicsHealthy;
 };
 struct DaytonaXrTarget {
     XrSwapchain chain=XR_NULL_HANDLE;
@@ -137,7 +145,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
     const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr){
     if(observed)*observed={};
-    if(!session||!local||!context)return DaytonaXrResult::SessionError;
+    if(!session||!local||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
@@ -146,7 +154,8 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     auto result=begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
     DaytonaMenuTracking tracking;
-    if(begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
+    if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
+    if(result!=DaytonaXrResult::SessionError&&begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
         if(!ObserveDaytonaMenuTracking(xr,session,local,state.predictedDisplayTime,tracking))
             result=DaytonaXrResult::SessionError;
         else if(!cancelled()){
@@ -159,6 +168,8 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     const XrCompositionLayerBaseHeader* layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+    // Loss may occur during a blocking locate or release, including a cached quad.
+    if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
     if(result==DaytonaXrResult::MenuOnly){
         if(cancelled())result=DaytonaXrResult::Empty;
         else {end.layerCount=1;end.layers=&layer;}
@@ -176,7 +187,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const std::atomic<bool>* stop_requested=nullptr){
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
-    if(!session||!space||!context||!epoch||!targets[0].chain||!targets[1].chain||
+    if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
         targets[0].chain==targets[1].chain)return DaytonaXrResult::SessionError;
     DaytonaEyeExtents extents{};
     for(unsigned e=0;e<2;++e){
@@ -210,6 +221,11 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         // Recheck after assembling projection poses as well. An invalidation
         // already in xrEndFrame cannot be retracted, but never knowingly
         // send a revoked lease or a Ready quad describing that lease.
+        // Device removal can occur after the copy, while releasing runtime images.
+        // Balance xrEndFrame, but never submit any layer or Ready evidence.
+        if(!xr.graphics_healthy(context)){
+            submit=false;menu_ready=false;result=DaytonaXrResult::SessionError;
+        }
         if(submit&&!live.Valid(lease)){
             submit=false;menu_ready=false;result=DaytonaXrResult::Empty;
             if(observation)*observation=DaytonaSceneStatus::Expired;
@@ -228,6 +244,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         return result;
     };
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
+    if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);
     // A VIEW-space settings quad is independent of LOCAL game tracking.
     // Do not submit stale world poses or commit a pending recenter on loss.
@@ -256,6 +273,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // Stop may arrive inside LocateViews. Do not start another runtime
     // locate or mutate recenter state after the owner has been cancelled.
     if(cancelled())return end(false,DaytonaXrResult::Empty);
+    if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if((vs.viewStateFlags&required)!=required)return tracking_unavailable();
     XrPosef anchor=camera_anchor;
     const bool recenter_due=recenter_pending&&recenter_pending->Due(state.predictedDisplayTime);
@@ -267,6 +285,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(xr.locate_space(recenter_view,space,state.predictedDisplayTime,&location)!=XR_SUCCESS)
             return end(false,DaytonaXrResult::SessionError);
         if(cancelled())return end(false,DaytonaXrResult::Empty);
+        if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
         if((location.locationFlags&required_space)!=required_space)return tracking_unavailable();
         anchor=location.pose;
     }

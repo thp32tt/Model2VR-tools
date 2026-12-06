@@ -224,7 +224,7 @@ public:
     ~DaytonaXrRuntime(){Close();}
 private:
     bool OpenInternal(const DaytonaViewProfile* p){
-        if(!Owner()||instance_||error_||(p&&!ValidateView(*p)))return false;
+        if(!Owner()||instance_||error_||exit_||(p&&!ValidateView(*p)))return false;
         menu_only_=p==nullptr;
         if(p)profile_=*p;
         try{
@@ -327,6 +327,8 @@ public:
         const std::atomic<bool>* stop_requested=nullptr){
         if(!Owner()||!instance_||(!menu_only_&&!live_)||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
+        // No fresh producer epoch on a lost device, including idle/menu-only sessions.
+        if(!exit_&&!DaytonaXrGraphicsHealthy(context_.Get())){Fail();return DaytonaRuntimeTick::Error;}
         if(stop_requested&&stop_requested->load()&&!exit_&&!exit_requested_){
             if(!RequestExit())return DaytonaRuntimeTick::Error;
         }
@@ -356,6 +358,12 @@ public:
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
+        // A settings save or foreground query can block. Honour a stop before
+        // starting another game frame or allowing new producer work.
+        if(stop_requested&&stop_requested->load()){
+            if(!RequestExit())return DaytonaRuntimeTick::Error;
+            return DaytonaRuntimeTick::Idle;
+        }
         DaytonaSceneStatus observation{};
         DaytonaMenuTracking menu_tracking{};
         const auto result=menu_only_?

@@ -47,5 +47,7 @@ int main(){
     if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.MenuReady()||runtime.Focused()||runtime.RequestRecenter()||
        runtime.RequestExit()||runtime.Tick()!=DaytonaRuntimeTick::Error||mailbox.ProducerEpoch()!=0)return 2;
     runtime.Close();runtime.Close();
+    // Close is terminal for this owner object. Reopening requires a fresh runtime.
+    if(runtime.OpenMenuOnly()||runtime.SceneReady()||runtime.MenuReady())return 10;
     return 0;
 }

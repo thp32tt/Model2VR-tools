@@ -94,7 +94,7 @@ public:
             ci.format=format_;ci.sampleCount=1;
             ci.width=DaytonaMenuWidth;ci.height=DaytonaMenuHeight;
             ci.faceCount=ci.arraySize=ci.mipCount=1;
-            if(calls_.create(session,&ci,&chain_)!=XR_SUCCESS){Close();return false;}
+            if(calls_.create(session,&ci,&chain_)!=XR_SUCCESS||!chain_){Close();return false;}
             std::uint32_t n=0;
             if(calls_.enumerate(chain_,0,&n,nullptr)!=XR_SUCCESS||!n||n>64){Close();return false;}
             images_.resize(n);for(auto& i:images_)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
@@ -151,7 +151,7 @@ public:
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
-        if(!ok)return DaytonaMenuFrameResult::SessionError;
+        if(!ok||FAILED(device->GetDeviceRemovedReason()))return DaytonaMenuFrameResult::SessionError;
         uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
