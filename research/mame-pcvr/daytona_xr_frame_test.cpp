@@ -348,6 +348,19 @@ int main(){
     CHECK(observation==DaytonaSceneStatus::Ready);
     CHECK(count==14&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==13&&calls[13]==10);
     timeout_chain=XR_NULL_HANDLE;
+    // One-layer runtime: F11 replaces projection, with no game eye acquire.
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::MenuExclusive&&count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&submitted==1&&calls[3]==10);
+    count=0;box.InvalidateTimeline();CHECK(fresh(8));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,false,&observation,nullptr,true)==DaytonaXrResult::Submitted);
+    CHECK(observation==DaytonaSceneStatus::Ready&&count==10&&submitted==1);
     menu_desc.Usage=D3D11_USAGE_STAGING;menu_desc.BindFlags=0;menu_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> menu_readback;
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_readback.GetAddressOf())));

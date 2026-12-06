@@ -185,7 +185,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const DaytonaViewProfile& profile,bool flat_tiles=false,
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
-    const std::atomic<bool>* stop_requested=nullptr){
+    const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false){
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
@@ -297,6 +297,14 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return tracking_unavailable();
     if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
+    // On a one-layer runtime prefer a visible F11 quad to game projection.
+    // Recenter is still processed above. If the optional menu is unavailable,
+    // preserve gameplay and do not attempt a second layer later in this frame.
+    if(exclusive_menu&&show_menu&&menu){
+        if(!prepare_menu(DaytonaSceneStatus::MenuExclusive))return end(false,DaytonaXrResult::SessionError);
+        if(menu_ready||cancelled())return end(false,DaytonaXrResult::Empty);
+        show_menu=false;
+    }
     PreviewEyePair pair;
     auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested);
     if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;

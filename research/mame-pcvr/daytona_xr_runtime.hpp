@@ -69,7 +69,7 @@ class DaytonaXrRuntime {
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
-    bool menu_only_=false;
+    bool menu_only_=false,exclusive_menu_=false;
     DaytonaRecenterSchedule recenter_;
     DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
@@ -264,9 +264,10 @@ private:
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
                !(menu_only_?SelectColorFormat(props.graphicsProperties):CreateTargets(props.graphicsProperties)))return Fail();
-            // A settings-only session owns exactly one quad, no eye targets.
-            // Normal game mode preserves the optional additional layer.
-            const bool menu_supported=props.graphicsProperties.maxLayerCount>=(menu_only_?1u:2u)&&
+            // Single-layer runtimes can still present F11 by temporarily
+            // replacing the game projection with the settings quad.
+            exclusive_menu_=!menu_only_&&props.graphicsProperties.maxLayerCount==1;
+            const bool menu_supported=props.graphicsProperties.maxLayerCount>=1u&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
             if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_)){
@@ -371,7 +372,7 @@ public:
                 flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-                &menu_,show_menu&&Focused(),&observation,stop_requested);
+                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_);
         if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
             last_menu_tracking_=menu_tracking.status;
             if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)
