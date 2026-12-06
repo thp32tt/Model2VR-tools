@@ -79,6 +79,7 @@ class DaytonaXrRuntime {
     DXGI_FORMAT color_format_=DXGI_FORMAT_UNKNOWN;
     DaytonaXrMenu menu_;
     DaytonaSceneStatus last_scene_status_=DaytonaSceneStatus::NotEvaluated;
+    DaytonaMenuTrackingStatus last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
@@ -329,6 +330,7 @@ public:
         }
         if(exit_||events_pending_||!running_||exit_requested_){
             controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
+            last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
         }
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
@@ -353,12 +355,21 @@ public:
         }
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         DaytonaSceneStatus observation{};
+        DaytonaMenuTracking menu_tracking{};
         const auto result=menu_only_?
-            SubmitDaytonaXrMenuFrame(DaytonaXrCalls{},session_,menu_,context_.Get(),
-                flat_tiles,show_menu&&Focused(),stop_requested):
+            SubmitDaytonaXrMenuFrame(DaytonaXrCalls{},session_,local_,menu_,context_.Get(),
+                flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
                 &menu_,show_menu&&Focused(),&observation,stop_requested);
+        if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
+            last_menu_tracking_=menu_tracking.status;
+            if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)
+                std::cerr<<"DaytonaVR: XR menu tracked view origins; gap_mm="<<menu_tracking.gap_mm
+                         <<"; no game projection; physical HMD UNTESTED\n";
+            else if(menu_tracking.status==DaytonaMenuTrackingStatus::Unavailable)
+                std::cerr<<"DaytonaVR: XR menu tracking unavailable; no game projection\n";
+        }
         if(observation!=DaytonaSceneStatus::NotEvaluated&&observation!=last_scene_status_){
             last_scene_status_=observation;
             std::cerr<<"DaytonaVR: "<<DaytonaSceneStatusLabel(observation)<<"; software evidence only\n";
