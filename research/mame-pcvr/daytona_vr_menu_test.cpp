@@ -34,6 +34,24 @@ int main(){
     DaytonaVrMenuState released(false,true);
     CHECK(released.Poll(true,false,false,false)==DaytonaMenuAction::Changed&&released.Visible());
     CHECK(released.Poll(true,true,false,false)==DaytonaMenuAction::Changed&&!released.Visible());
+    // Retry is an explicit, focus-gated single press and never toggles HUD.
+    DaytonaVrMenuState retry(true);
+    retry.Poll(true,false,false,false);
+    CHECK(retry.Poll(true,true,false,false)==DaytonaMenuAction::Changed&&retry.Visible());
+    retry.Poll(true,false,false,false);
+    CHECK(retry.Poll(true,true,true,true)==DaytonaMenuAction::RetrySave&&retry.FlatTiles()&&retry.Visible());
+    CHECK(retry.Poll(true,true,true,true)==DaytonaMenuAction::None);
+    retry.Poll(false,true,true,true);
+    CHECK(!retry.Visible()&&retry.Poll(true,true,true,true)==DaytonaMenuAction::None);
+    using Status=DaytonaMenuSettingsStatus;using Action=DaytonaMenuAction;
+    CHECK(DaytonaShouldSaveHud(Action::RetrySave,false,true,Status::SaveFailed));
+    CHECK(!DaytonaShouldSaveHud(Action::RetrySave,false,false,Status::SaveFailed));
+    CHECK(!DaytonaShouldSaveHud(Action::RetrySave,false,true,Status::Ready));
+    CHECK(!DaytonaShouldSaveHud(Action::RetrySave,false,true,Status::Saved));
+    CHECK(!DaytonaShouldSaveHud(Action::RetrySave,false,true,Status::Invalid));
+    CHECK(!DaytonaShouldSaveHud(Action::None,false,true,Status::SaveFailed));
+    CHECK(DaytonaShouldSaveHud(Action::Changed,true,true,Status::Ready));
+    CHECK(!DaytonaShouldSaveHud(Action::Changed,true,false,Status::Invalid));
     auto off=BuildDaytonaMenuPixels(false),on=BuildDaytonaMenuPixels(true);
     CHECK(off.size()==DaytonaMenuWidth*DaytonaMenuHeight*4&&off.size()==on.size()&&off!=on);
     CHECK(off[0]==25&&off[1]==69&&off[2]==88&&off[3]==255);
@@ -50,7 +68,7 @@ int main(){
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Expired)!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::CalibrationRequired)=="SCENE: CAMERA PROFILE REQUIRED");
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired)!=ready);
-    CHECK(DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus::SaveFailed)=="SETTINGS: NOT SAVED");
+    CHECK(DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus::SaveFailed)=="SETTINGS: NOT SAVED - CTRL+SHIFT+F11 RETRY");
     CHECK(DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus::Invalid)=="SETTINGS: INVALID FILE");
     const auto session=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired);
     const auto file_ready=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,DaytonaMenuSettingsStatus::Ready);

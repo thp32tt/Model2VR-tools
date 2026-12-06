@@ -33,8 +33,9 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
         if(settings.Explicit()&&!settings.Enabled())
             std::cerr<<"DaytonaVR: invalid settings file; HUD settings remain session-local\n";
         DaytonaVrMenuState menu(settings.FlatTiles(),!profile.has_value());
-        runtime.SetMenuSettingsStatus(!settings.Explicit()?DaytonaMenuSettingsStatus::SessionOnly:
-            settings.Enabled()?DaytonaMenuSettingsStatus::Ready:DaytonaMenuSettingsStatus::Invalid);
+        auto settings_status=!settings.Explicit()?DaytonaMenuSettingsStatus::SessionOnly:
+            settings.Enabled()?DaytonaMenuSettingsStatus::Ready:DaytonaMenuSettingsStatus::Invalid;
+        runtime.SetMenuSettingsStatus(settings_status);
         auto deadline=std::chrono::steady_clock::time_point::max();
         while(true){
             if(stop_requested.load()&&!exiting){
@@ -59,9 +60,13 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                         (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                         (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
                     if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
-                    if(old_flat!=menu.FlatTiles()&&settings.Enabled()){
+                    if(DaytonaShouldSaveHud(action,old_flat!=menu.FlatTiles(),settings.Enabled(),settings_status)){
                         const bool saved=settings.Save(menu.FlatTiles());
-                        runtime.SetMenuSettingsStatus(saved?DaytonaMenuSettingsStatus::Saved:DaytonaMenuSettingsStatus::SaveFailed);
+                        // External mutation/invalid data disables the store. Never offer
+                        // a retry that would bypass that original admission fence.
+                        settings_status=saved?DaytonaMenuSettingsStatus::Saved:
+                            settings.Enabled()?DaytonaMenuSettingsStatus::SaveFailed:DaytonaMenuSettingsStatus::Invalid;
+                        runtime.SetMenuSettingsStatus(settings_status);
                         if(!saved)std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
                     }
                     flat=menu.FlatTiles();visible=menu.Visible();

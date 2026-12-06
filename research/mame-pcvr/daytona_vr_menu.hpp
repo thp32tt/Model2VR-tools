@@ -26,7 +26,7 @@ inline constexpr std::string_view DaytonaMenuSettingsLabel(DaytonaMenuSettingsSt
     switch(s){
     case DaytonaMenuSettingsStatus::Ready:return "SETTINGS: FILE READY";
     case DaytonaMenuSettingsStatus::Saved:return "SETTINGS: SAVED";
-    case DaytonaMenuSettingsStatus::SaveFailed:return "SETTINGS: NOT SAVED";
+    case DaytonaMenuSettingsStatus::SaveFailed:return "SETTINGS: NOT SAVED - CTRL+SHIFT+F11 RETRY";
     case DaytonaMenuSettingsStatus::Invalid:return "SETTINGS: INVALID FILE";
     default:return "SETTINGS: SESSION ONLY";
     }
@@ -40,7 +40,11 @@ inline constexpr std::string_view DaytonaMenuRecenterLabel(DaytonaMenuRecenterSt
     default:return "CTRL+F11  RECENTER";
     }
 }
-enum class DaytonaMenuAction { None, Changed, Recenter };
+enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
+inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
+    DaytonaMenuSettingsStatus status) noexcept {
+    return enabled&&(changed||(action==DaytonaMenuAction::RetrySave&&status==DaytonaMenuSettingsStatus::SaveFailed));
+}
 // One physical F11 press yields at most one action, even if modifiers change
 // mid-press. Require release after focus loss. The menu itself closes on loss.
 class DaytonaVrMenuState {
@@ -63,7 +67,7 @@ public:
         if(!f11){armed_=true;return DaytonaMenuAction::None;}
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
-        if(ctrl&&shift)return DaytonaMenuAction::None;
+        if(ctrl&&shift)return visible_?DaytonaMenuAction::RetrySave:DaytonaMenuAction::None;
         if(ctrl)return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
         if(shift){if(!visible_)return DaytonaMenuAction::None;flat_=!flat_;}
         else visible_=!visible_;
