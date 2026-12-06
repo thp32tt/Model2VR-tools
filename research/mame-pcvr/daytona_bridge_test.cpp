@@ -121,6 +121,23 @@ int main(){
     if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){return sample;},AcceptDeadline)||
        received_epoch!=44||received_deadline!=11000000)return 46;
     if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[](){return BridgeClockSample{};},AcceptDeadline))return 47;
+    // The real exporter must recheck after sampling QPC as well: the
+    // source timeline may have changed while obtaining the clock sample.
+    received_deadline=0;
+    if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){
+        destination.InvalidateTimeline();return sample;
+    },AcceptDeadline)||received_deadline)return 48;
+    // Abort conversion before invoking the ABI, and abort import after
+    // its material copy without exposing a partially owned scene.
+    unsigned checks=0;
+    if(ExportBridgeFrameWith(s,Accept,[&](){return ++checks<2;})||checks!=2)return 49;
+    bool import_checked=false;
+    if(!ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){
+        unsigned import_checks=0;
+        const auto revoked=ImportBridgeFrame(f,[&](){return ++import_checks<5;});
+        import_checked=!revoked&&import_checks==5;
+        return import_checked?1:0;
+    })||!import_checked)return 50;
     destination.Unsubscribe(new_start);
     if(destination.SubscriberEpoch())return 40;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;

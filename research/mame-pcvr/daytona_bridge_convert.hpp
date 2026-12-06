@@ -4,6 +4,7 @@
 #include "daytona_scene_mailbox.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <type_traits>
 namespace model2vr_mame {
@@ -32,13 +33,19 @@ inline bool BridgePolygonValid(const DaytonaBridgePolygon& p){
         for(float x:p.vertices[j])if(!std::isfinite(x)||std::abs(x)>1e12f)return false;
     return true;
 }
-template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Publish publish){
-    if(s.polygons.empty()||s.polygons.size()>32768||
+// Admission is deliberately polled outside the mailbox lock; callers
+// retain their own lifetime and exact epoch, and publication rechecks it.
+using BridgeAdmission=std::function<bool()>;
+template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Publish publish,
+    const BridgeAdmission& admit={}){
+    const auto valid=[&](){return !admit||admit();};
+    if(!valid()||s.polygons.empty()||s.polygons.size()>32768||
        s.material.size()!=MaterialBytes||s.background.size()>512u*512u*4u||
        s.foreground.size()!=s.background.size())return false;
     try{
         std::vector<DaytonaBridgePolygon> polys(s.polygons.size());
         for(std::size_t i=0;i<s.polygons.size();++i){
+            if((i%64)==0&&!valid())return false;
             const auto& p=s.polygons[i];auto& d=polys[i];
             if(p.corners<3||p.corners>8)return false;
             d.bucket=p.bucket;d.window=p.window;d.lod=p.lod;d.luma=p.luma;d.corners=p.corners;
@@ -59,7 +66,7 @@ template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Pub
         f.polygon_count=static_cast<uint32_t>(polys.size());f.material_bytes=static_cast<uint32_t>(s.material.size());
         f.plane_bytes=static_cast<uint32_t>(s.background.size());
         f.polygons=polys.data();f.material=s.material.data();f.background=s.background.data();f.foreground=s.foreground.data();
-        return BridgeFrameShape(f)&&publish(&f)==1;
+        return BridgeFrameShape(f)&&valid()&&publish(&f)==1;
     }catch(...){return false;}
 }
 inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){
@@ -76,7 +83,7 @@ inline bool ExportBridgeLeaseForEpoch(DaytonaSceneMailbox& source,const DaytonaS
     if(!remote||!publish||!lease.scene||lease.scene->frame!=frame||!source.Valid(lease))return false;
     return ExportBridgeFrameWith(*lease.scene,[&](const DaytonaBridgeFrame* f){
         return source.Valid(lease)?publish(f,remote):0;
-    });
+    },[&](){return source.Valid(lease);});
 }
 // Independent EXE/DLL toolchains need not share a steady_clock epoch.
 // Encode using a QPC sample taken BEFORE the producer steady-clock sample;
@@ -109,16 +116,19 @@ template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMai
         if(!source.Valid(lease))return 0;
         const auto counter=sample();
         const auto deadline=EncodeBridgeDeadline(counter,BridgeClock::now(),lease.expires);
-        return deadline?publish(f,remote,deadline):0;
-    });
+        return deadline&&source.Valid(lease)?publish(f,remote,deadline):0;
+    },[&](){return source.Valid(lease);});
 }
-inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f){
-    if(!f||!BridgeFrameShape(*f))return {};
+inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f,
+    const BridgeAdmission& admit={}){
+    const auto valid=[&](){return !admit||admit();};
+    if(!valid()||!f||!BridgeFrameShape(*f))return {};
     try{
         auto s=std::make_unique<LiveScene>();s->frame=f->frame;
         std::copy_n(f->crtc,2,s->crtc.begin());std::copy_n(f->clip,4,s->clip.begin());
         s->polygons.reserve(f->polygon_count);
         for(unsigned i=0;i<f->polygon_count;++i){
+            if((i%64)==0&&!valid())return {};
             const auto& p=f->polygons[i];
             if(!BridgePolygonValid(p))return {};
             if(i&&(p.window>f->polygons[i-1].window||
@@ -133,11 +143,17 @@ inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f)
             }
             s->polygons.push_back(d);
         }
-        for(std::size_t i=3;i<f->plane_bytes;i+=4)
+        for(std::size_t i=3;i<f->plane_bytes;i+=4){
+            if((i%16384)==3&&!valid())return {};
             if(f->background[i]!=255||(f->foreground[i]!=0&&f->foreground[i]!=255))return {};
+        }
+        if(!valid())return {};
         s->material.assign(f->material,f->material+f->material_bytes);
+        if(!valid())return {};
         s->background.assign(f->background,f->background+f->plane_bytes);
+        if(!valid())return {};
         s->foreground.assign(f->foreground,f->foreground+f->plane_bytes);
+        if(!valid())return {};
         return s;
     }catch(...){return {};}
 }

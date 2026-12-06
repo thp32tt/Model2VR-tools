@@ -119,8 +119,14 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishDeadlin
     const auto expires=DecodeBridgeDeadline(now,{static_cast<uint64_t>(ticks.QuadPart),
         static_cast<uint64_t>(frequency.QuadPart)},deadline);
     if(expires<=BridgeClock::now())return 0;
-    auto scene=ImportBridgeFrame(f);
-    if(!scene||stop_requested.load())return 0;
+    // Bound obsolete import work while the runtime restarts or stops.
+    // The QPC deadline is decoded once; conversion never renews it.
+    const BridgeAdmission admit=[&](){
+        return !stop_requested.load()&&status.load()==DAYTONA_BRIDGE_RUNNING&&
+            box.SubscriberEpoch()==epoch&&BridgeClock::now()<expires;
+    };
+    auto scene=ImportBridgeFrame(f,admit);
+    if(!scene||!admit())return 0;
     // Publish rechecks the original token under the mailbox lock. Never
     // acquire a newer epoch after import, even if XR has restarted.
     try{return box.Publish(epoch,std::move(scene),expires)?1:0;}catch(...){return 0;}
