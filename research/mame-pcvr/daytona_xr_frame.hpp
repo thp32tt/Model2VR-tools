@@ -53,18 +53,6 @@ inline bool XrCameraLocal(const XrPosef& anchor,const XrView& view,DaytonaEye& e
                     std::tan(double(f.angleDown)),std::tan(double(f.angleUp))};
     return NormalizeEye(e);
 }
-// Validate the enumerated game images before granting a native scene epoch.
-// The descriptor/owner checks match the per-frame copy contract. No image
-// is acquired here and the actual acquired pair is still checked at copy.
-inline bool DaytonaXrTargetTexture(ID3D11Texture2D* texture,ID3D11Device* device,
-    unsigned w,unsigned h,DXGI_FORMAT selected){
-    if(!texture||!device||!w||!h||!DaytonaXrColorFormat(selected))return false;
-    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
-    ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
-    return owner.Get()==device&&desc.Width==w&&desc.Height==h&&
-        desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
-        desc.Usage==D3D11_USAGE_DEFAULT&&DaytonaXrColorResource(desc.Format,selected);
-}
 inline bool DaytonaXrTargetPairValid(const std::array<DaytonaXrTarget,2>& targets,ID3D11Device* device){
     if(!device||FAILED(device->GetDeviceRemovedReason())||!targets[0].chain||!targets[1].chain||
        targets[0].chain==targets[1].chain)return false;

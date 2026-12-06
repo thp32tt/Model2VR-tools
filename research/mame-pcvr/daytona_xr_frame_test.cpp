@@ -249,9 +249,16 @@ int main(){
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_gpu.GetAddressOf())));
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
+    // Validate the actual enumerated menu image before session use. A failed
+    // optional menu allocation is closed and can be recreated independently.
+    menu_texture=nullptr;
+    CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    menu_texture=tex[0].Get(); // correct device, wrong extent
+    CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    menu_texture=menu_gpu.Get();
     // The real camera-free settings path observes tracked LOCAL views,
     // but never acquires game eye images or submits a projection.
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     DaytonaMenuTracking menu_tracking;
     using Track=DaytonaMenuTrackingStatus;
     count=0;
@@ -269,10 +276,12 @@ int main(){
         D3D11_SDK_VERSION,other_device.GetAddressOf(),nullptr,other_context.GetAddressOf())));
     count=0;
     CHECK(!DaytonaXrTargetPairValid(targets,other_device.Get()));
+    DaytonaXrMenu wrong_owner_menu;
+    CHECK(!wrong_owner_menu.Open(session,space,other_device.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,other_context.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(count==4&&submitted==0&&calls[2]==3&&calls[3]==10&&menu_tracking.status==Track::Unobserved);
     menu.Close();
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==7&&submitted==1&&menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==64);
@@ -310,7 +319,7 @@ int main(){
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,nullptr,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
     begin_result=XR_SUCCESS;menu.Close();
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;CHECK(fresh(8));
     // F11 upload follows the same timeout contract; retry without reacquire.
     timeout_chain=menu_chain;timeouts_remaining=1;
@@ -369,7 +378,7 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     timeout_chain=menu_chain;timeouts_remaining=DaytonaImageWaitAttempts;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::SessionError);
@@ -399,7 +408,7 @@ int main(){
     targets[1].images[0].texture=srgb_right.Get();
     CHECK(DaytonaXrTargetPairValid(targets,d.Get()));
     expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy},expected_menu_format));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy},expected_menu_format));
     count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
@@ -480,7 +489,7 @@ int main(){
     // Even an otherwise valid tracking-loss settings quad is suppressed
     // if Stop arrives during its image release.
     expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     cancel_frame.store(false);cancel_on_call=13;tracked=false;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,&cancel_frame)==DaytonaXrResult::Empty);
@@ -488,7 +497,7 @@ int main(){
     cancel_on_call=0;cancel_frame.store(false);tracked=true;menu.Close();
     // A reset during F11 upload must prevent ANY game eye acquisition;
     // the independent quad is refreshed to Expired, then submitted alone.
-    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     CHECK(fresh(11,resumed_epoch));invalidate_on_menu=&box;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::MenuOnly);

@@ -22,6 +22,17 @@ inline bool DaytonaXrColorResource(DXGI_FORMAT actual,DXGI_FORMAT selected) noex
     return DaytonaXrColorFormat(selected)&&
         (actual==selected||actual==DXGI_FORMAT_R8G8B8A8_TYPELESS);
 }
+// Shared native D3D11 texture admission for game eyes and settings quads.
+// Metadata checks never acquire an image; actual copies recheck the owner.
+inline bool DaytonaXrTargetTexture(ID3D11Texture2D* texture,ID3D11Device* device,
+    unsigned w,unsigned h,DXGI_FORMAT selected){
+    if(!texture||!device||!w||!h||!DaytonaXrColorFormat(selected))return false;
+    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+    Microsoft::WRL::ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
+    return owner.Get()==device&&desc.Width==w&&desc.Height==h&&
+        desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
+        desc.Usage==D3D11_USAGE_DEFAULT&&DaytonaXrColorResource(desc.Format,selected);
+}
 inline DXGI_FORMAT DaytonaSelectXrColorFormat(const std::vector<int64_t>& formats) {
     for(auto preferred:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})
         for(auto available:formats)if(available==preferred)return preferred;
@@ -53,7 +64,7 @@ class DaytonaXrMenu {
     DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
-    Microsoft::WRL::ComPtr<ID3D11Device> uploaded_device_;
+    Microsoft::WRL::ComPtr<ID3D11Device> graphics_device_;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
     DaytonaMenuSettingsStatus settings_=DaytonaMenuSettingsStatus::SessionOnly;
     DaytonaMenuSettingsStatus uploaded_settings_=DaytonaMenuSettingsStatus::SessionOnly;
@@ -72,9 +83,10 @@ public:
     void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
-    bool Open(XrSession session,XrSpace view,DaytonaMenuXrCalls calls={},
+    bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},
               DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM){
-        if(chain_||!session||!view||!calls.create||!calls.enumerate||!calls.destroy||!DaytonaXrColorFormat(format))return false;
+        if(chain_||!session||!view||!device||FAILED(device->GetDeviceRemovedReason())||
+           !calls.create||!calls.enumerate||!calls.destroy||!DaytonaXrColorFormat(format))return false;
         calls_=calls;format_=format;
         try{
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
@@ -88,7 +100,16 @@ public:
             images_.resize(n);for(auto& i:images_)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
             if(calls_.enumerate(chain_,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images_.data()))!=XR_SUCCESS||
                !n||n>images_.size()){Close();return false;}
-            images_.resize(n);view_=view;return true;
+            images_.resize(n);
+            for(std::size_t i=0;i<images_.size();++i){
+                const auto& image=images_[i];
+                if(image.type!=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR||
+                   !DaytonaXrTargetTexture(image.texture,device,DaytonaMenuWidth,DaytonaMenuHeight,format_)){
+                    Close();return false;
+                }
+                for(std::size_t j=0;j<i;++j)if(images_[j].texture==image.texture){Close();return false;}
+            }
+            graphics_device_=device;view_=view;return true;
         }catch(...){Close();return false;}
     }
     DaytonaMenuFrameResult Prepare(ID3D11DeviceContext* context,bool flat,
@@ -103,7 +124,7 @@ public:
         // A cached quad still belongs to the original session graphics device.
         // Reject a lost/replaced device before advertising the previous image.
         if(!device||FAILED(device->GetDeviceRemovedReason())||
-           (uploaded_&&uploaded_device_.Get()!=device.Get()))return DaytonaMenuFrameResult::SessionError;
+           graphics_device_.Get()!=device.Get())return DaytonaMenuFrameResult::SessionError;
         if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
@@ -125,22 +146,17 @@ public:
         bool ok=false;
         if(index<images_.size()&&images_[index].texture){
             auto* dst=images_[index].texture;
-            Microsoft::WRL::ComPtr<ID3D11Device> owner;dst->GetDevice(owner.GetAddressOf());
-            D3D11_TEXTURE2D_DESC desc{};dst->GetDesc(&desc);
-            ok=owner.Get()==device.Get()&&desc.Width==DaytonaMenuWidth&&desc.Height==DaytonaMenuHeight&&
-               desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
-               desc.Usage==D3D11_USAGE_DEFAULT&&
-               DaytonaXrColorResource(desc.Format,format_);
+            ok=DaytonaXrTargetTexture(dst,device.Get(),DaytonaMenuWidth,DaytonaMenuHeight,format_);
             if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok)return DaytonaMenuFrameResult::SessionError;
-        uploaded_device_=device;uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
-        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;uploaded_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
+        chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;graphics_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
     }
 };
 }

@@ -269,7 +269,7 @@ private:
             const bool menu_supported=props.graphicsProperties.maxLayerCount>=(menu_only_?1u:2u)&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
-            if(!menu_supported||!menu_.Open(session_,view_,{},color_format_)){
+            if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_)){
                 if(menu_only_)return Fail();
                 std::cerr<<"DaytonaVR: F11 compositor menu unavailable; game projection retained\n";
             }

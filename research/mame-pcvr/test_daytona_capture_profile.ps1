@@ -188,6 +188,7 @@ try {
     $terminal=Get-DaytonaWheelTerminal $log 'complete'
     if ($null -eq $terminal -or $terminal.Status -cne 'SEALED' -or $terminal.Rows -ne 3 -or $terminal.LiveRows -ne 2) { throw 'Valid wheel terminal marker rejected' }
     if ($null -ne (Get-DaytonaWheelTerminal $log 'truncated')) { throw 'Truncated log admitted' }
+    if ($null -ne (Get-DaytonaWheelTerminal (Join-Path $root 'missing.log') 'complete')) { throw 'Missing log admitted' }
     foreach ($badTerminal in @(
         'unrelated log',
         ($wheelTerminal+"`n"+$wheelTerminal),
