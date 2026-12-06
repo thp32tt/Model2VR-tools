@@ -52,6 +52,33 @@ int main(){
     CHECK(!DaytonaShouldSaveHud(Action::None,false,true,Status::SaveFailed));
     CHECK(DaytonaShouldSaveHud(Action::Changed,true,true,Status::Ready));
     CHECK(!DaytonaShouldSaveHud(Action::Changed,true,false,Status::Invalid));
+    DaytonaVrMenuState split(true);
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,false,true)==Action::None&&split.FlatLayers()==DaytonaFlatLayers::Both);
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,false)==Action::Changed&&split.Visible());
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Foreground&&split.FlatTiles());
+    CHECK(split.Poll(true,true,false,false,true)==Action::None);
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,true,true)==Action::None&&split.FlatLayers()==DaytonaFlatLayers::Foreground);
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Background);
+    split.Poll(true,false,false,false);
+    CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Both);
+    split.Poll(false,true,false,false,true);
+    CHECK(!split.Visible()&&split.Poll(true,true,false,false,true)==Action::None);
+    CHECK(DaytonaDrawFlatLayer(DaytonaFlatLayers::Both,0)&&DaytonaDrawFlatLayer(DaytonaFlatLayers::Both,1));
+    CHECK(!DaytonaDrawFlatLayer(DaytonaFlatLayers::Foreground,0)&&DaytonaDrawFlatLayer(DaytonaFlatLayers::Foreground,1));
+    CHECK(DaytonaDrawFlatLayer(DaytonaFlatLayers::Background,0)&&!DaytonaDrawFlatLayer(DaytonaFlatLayers::Background,1));
+    const auto fg_only=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Foreground);
+    const auto bg_only=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Background);
+    const auto both_layers=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready);
+    CHECK(fg_only!=bg_only&&fg_only!=both_layers&&bg_only!=both_layers);
+    for(std::size_t i=0;i<fg_only.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4);
+        if(y<148||y>=162)CHECK(fg_only[i]==bg_only[i]&&fg_only[i]==both_layers[i]);
+    }
     auto off=BuildDaytonaMenuPixels(false),on=BuildDaytonaMenuPixels(true);
     CHECK(off.size()==DaytonaMenuWidth*DaytonaMenuHeight*4&&off.size()==on.size()&&off!=on);
     CHECK(off[0]==25&&off[1]==69&&off[2]==88&&off[3]==255);

@@ -65,6 +65,7 @@ class DaytonaXrMenu {
     DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
+    DaytonaFlatLayers uploaded_layers_=DaytonaFlatLayers::Both;
     Microsoft::WRL::ComPtr<ID3D11Device> graphics_device_;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
     DaytonaMenuSettingsStatus settings_=DaytonaMenuSettingsStatus::SessionOnly;
@@ -120,7 +121,7 @@ public:
         DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
         DaytonaMenuTracking tracking={},
         bool (*graphics_healthy)(ID3D11DeviceContext*)=nullptr,
-        const std::atomic<bool>* stop_requested=nullptr){
+        const std::atomic<bool>* stop_requested=nullptr,DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         context->GetDevice(device.GetAddressOf());
@@ -131,12 +132,12 @@ public:
         const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
+        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking);
+            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -170,7 +171,7 @@ public:
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok||!healthy())return DaytonaMenuFrameResult::SessionError;
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;flat_=flat;uploaded_layers_=layers;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);

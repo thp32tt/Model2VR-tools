@@ -153,6 +153,41 @@ int main(){
         CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
     }
     CHECK(pixels[0]!=pixels[1]);
+    // Actual D3D11 plane selection, independent of original geometry.
+    auto split_packet=packet;
+    for(std::size_t i=0;i<split_packet.foreground.size();i+=4){
+        split_packet.foreground[i]=210;split_packet.foreground[i+1]=12;
+        split_packet.foreground[i+2]=34;split_packet.foreground[i+3]=255;
+    }
+    const auto corner=[&](const PreviewEyePair& result,unsigned eye,std::array<std::uint8_t,4>& rgba){
+        D3D11_TEXTURE2D_DESC desc{};result.colors[eye]->GetDesc(&desc);
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        if(FAILED(d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return false;
+        c->CopyResource(staging.Get(),result.colors[eye].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        std::memcpy(rgba.data(),map.pData,rgba.size());c->Unmap(staging.Get(),0);return true;
+    };
+    const DaytonaEyeExtents split_extents{{{128,128},{128,128}}};
+    for(auto mode:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){
+        PreviewEyePair split_pair;
+        unsigned uploads=0;
+        CHECK(renderer.Render(split_packet,split_extents,split_pair,true,
+            [&](DaytonaRenderStage stage,unsigned plane){
+                if(stage==DaytonaRenderStage::UploadPlane)uploads|=1u<<plane;
+                return true;
+            },mode));
+        CHECK(split_pair.flat_layers==mode&&split_pair.layer_composited);
+        CHECK(uploads==(mode==DaytonaFlatLayers::Foreground?2u:mode==DaytonaFlatLayers::Background?1u:3u));
+        for(unsigned e=0;e<2;++e){
+            std::array<std::uint8_t,4> rgba{};
+            CHECK(corner(split_pair,e,rgba));
+            const std::array<std::uint8_t,4> expected=mode==DaytonaFlatLayers::Background?
+                std::array<std::uint8_t,4>{17,34,51,255}:std::array<std::uint8_t,4>{210,12,34,255};
+            CHECK(rgba==expected);
+        }
+    }
     auto prior=pair.colors[0];
     auto prior_right=pair.colors[1];
     // Exercise the real GPU owner: left eye was drawn, right eye admission

@@ -143,7 +143,8 @@ inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession sessio
 // profile, scene, recenter, or game eye targets can enter this path.
 inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace local,
     DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
-    const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr){
+    const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr,
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
     if(observed)*observed={};
     if(!session||!local||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
@@ -161,7 +162,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
         else if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
         else if(!cancelled()){
             const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
-                DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking,xr.graphics_healthy,stop_requested);
+                DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking,xr.graphics_healthy,stop_requested,layers);
             if(prepared==DaytonaMenuFrameResult::SessionError)result=DaytonaXrResult::SessionError;
             else if(prepared==DaytonaMenuFrameResult::Ready&&!cancelled())result=DaytonaXrResult::MenuOnly;
         }
@@ -185,7 +186,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const DaytonaViewProfile& profile,bool flat_tiles=false,
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
-    const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false){
+    const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false,
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
@@ -257,7 +259,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(!show_menu||!menu||cancelled())return true;
         const auto recenter_status=!recenter_pending?DaytonaMenuRecenterStatus::Unavailable:
             recenter_pending->Pending()?DaytonaMenuRecenterStatus::Pending:DaytonaMenuRecenterStatus::Anchored;
-        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status,{},xr.graphics_healthy,stop_requested);
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status,{},xr.graphics_healthy,stop_requested,layers);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
         return result!=DaytonaMenuFrameResult::SessionError;
     };
@@ -306,7 +308,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         show_menu=false;
     }
     PreviewEyePair pair;
-    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested);
+    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested,layers);
     if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;
     if(observation)*observation=scene_status;
     // A lost D3D11 device cannot recover by retrying the same renderer.

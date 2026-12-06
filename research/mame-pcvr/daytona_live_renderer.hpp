@@ -23,7 +23,7 @@ public:
     DaytonaSceneStatus RenderDetailed(std::uint64_t epoch,const DaytonaViewProfile& view,
         const std::array<DaytonaEye,2>& eyes,const DaytonaEyeExtents& extents,
         PreviewEyePair& out,bool composite_layers=false,DaytonaSceneLease* rendered_lease=nullptr,
-        const std::atomic<bool>* stop_requested=nullptr){
+        const std::atomic<bool>* stop_requested=nullptr,DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
         if(rendered_lease)*rendered_lease={};
         const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
@@ -39,7 +39,7 @@ public:
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         PreviewEyePair candidate;
         const DaytonaRenderAdmission admit=[&](DaytonaRenderStage,unsigned){return !cancelled()&&mailbox_.Valid(lease);};
-        if(!renderer_.Render(packet,extents,candidate,composite_layers,admit)){
+        if(!renderer_.Render(packet,extents,candidate,composite_layers,admit,layers)){
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
             if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
             return DaytonaSceneStatus::RenderError;

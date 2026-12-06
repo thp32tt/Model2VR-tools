@@ -3,6 +3,7 @@
 // Use a dedicated D3D11 immediate context, never the running game's context.
 #pragma once
 #include "stereo_packet.hpp"
+#include "daytona_vr_menu.hpp"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
@@ -18,6 +19,7 @@ struct PreviewEyePair {
     std::uint64_t frame=0;
     unsigned width=0,height=0;
     bool layer_composited=false;
+    DaytonaFlatLayers flat_layers=DaytonaFlatLayers::Both;
     DaytonaEyeExtents extents{};
     std::array<ComPtr<ID3D11Texture2D>,2> colors{};
 };
@@ -254,7 +256,7 @@ float4 PS(P p):SV_Target {
         return Render(p,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
     }
     bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
-                const DaytonaRenderAdmission& admit={}){
+                const DaytonaRenderAdmission& admit={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
         if(!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
         for(const auto& e:extents)
             if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
@@ -266,7 +268,7 @@ float4 PS(P p):SV_Target {
         if(extents[0].width==extents[1].width&&extents[0].height==extents[1].height){
             candidate.width=extents[0].width;candidate.height=extents[0].height;
         }
-        candidate.layer_composited=composite_layers;
+        candidate.layer_composited=composite_layers;candidate.flat_layers=layers;
         std::array<ComPtr<ID3D11RenderTargetView>,2> rt;
         std::array<ComPtr<ID3D11DepthStencilView>,2> ds;
         std::array<ComPtr<ID3D11Buffer>,2> vb;
@@ -321,6 +323,7 @@ float4 PS(P p):SV_Target {
             desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             for(unsigned j=0;j<2;++j){
+                if(!DaytonaDrawFlatLayer(layers,j))continue;
                 if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadPlane,j)||FAILED(device_->GetDeviceRemovedReason()))return false;
                 D3D11_SUBRESOURCE_DATA data{};
                 data.pSysMem=(j?p.foreground:p.background).data();data.SysMemPitch=w*4;
@@ -355,7 +358,7 @@ float4 PS(P p):SV_Target {
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
             context_->ClearDepthStencilView(ds[eye].Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
             ID3D11RenderTargetView* target=rt[eye].Get();
-            if(composite_layers)draw_plane(target,0);
+            if(composite_layers&&DaytonaDrawFlatLayer(layers,0))draw_plane(target,0);
             context_->OMSetRenderTargets(1,&target,ds[eye].Get());
             context_->OMSetDepthStencilState(order_.Get(),0);
             context_->IASetInputLayout(layout_.Get());
@@ -365,7 +368,7 @@ float4 PS(P p):SV_Target {
             ID3D11Buffer* buffer=vb[eye].Get();
             context_->IASetVertexBuffers(0,1,&buffer,&stride,&offset);
             context_->Draw(static_cast<UINT>(vertices[eye].size()),0);
-            if(composite_layers)draw_plane(target,1);
+            if(composite_layers&&DaytonaDrawFlatLayer(layers,1))draw_plane(target,1);
         }
         if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::Publish)||FAILED(device_->GetDeviceRemovedReason()))return false;
         // Submission only, not an OpenXR frame or completed GPU fence.

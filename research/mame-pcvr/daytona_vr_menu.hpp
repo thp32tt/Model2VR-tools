@@ -58,6 +58,22 @@ inline std::string DaytonaMenuTrackingLabel(DaytonaMenuTracking tracking){
     if(tracking.status==DaytonaMenuTrackingStatus::Unavailable)return "XR: WAITING FOR TRACKING";
     return "CTRL+F11  NEEDS CAMERA";
 }
+// The original tile planes remain separate. These explicit flat preview
+// selections are not a spatial HUD/cockpit classification.
+enum class DaytonaFlatLayers { Both, Foreground, Background };
+inline constexpr bool DaytonaDrawFlatLayer(DaytonaFlatLayers layers,unsigned plane) noexcept {
+    return plane<2&&(layers==DaytonaFlatLayers::Both||
+        (plane==0&&layers==DaytonaFlatLayers::Background)||
+        (plane==1&&layers==DaytonaFlatLayers::Foreground));
+}
+inline constexpr DaytonaFlatLayers DaytonaNextFlatLayers(DaytonaFlatLayers layers) noexcept {
+    return layers==DaytonaFlatLayers::Both?DaytonaFlatLayers::Foreground:
+        layers==DaytonaFlatLayers::Foreground?DaytonaFlatLayers::Background:DaytonaFlatLayers::Both;
+}
+inline constexpr std::string_view DaytonaFlatLayersLabel(DaytonaFlatLayers layers) noexcept {
+    return layers==DaytonaFlatLayers::Foreground?"ALT+F11: FG":
+        layers==DaytonaFlatLayers::Background?"ALT+F11: BG":"ALT+F11: BG+FG";
+}
 enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
 inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
     DaytonaMenuSettingsStatus status) noexcept {
@@ -67,6 +83,7 @@ inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed
 // mid-press. Require release after focus loss. The menu itself closes on loss.
 class DaytonaVrMenuState {
     bool armed_=false,visible_=false,flat_=false;
+    DaytonaFlatLayers layers_=DaytonaFlatLayers::Both;
     const bool preflight_;
     bool initial_display_pending_;
 public:
@@ -74,7 +91,8 @@ public:
         flat_(initial_flat),preflight_(preflight),initial_display_pending_(preflight){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
-    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift) noexcept {
+    DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}
+    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false) noexcept {
         if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
         // Explicit VRMenu shows the first eligible quad. A held startup key
         // is not a new control action; focus loss still closes the menu.
@@ -85,6 +103,10 @@ public:
         if(!f11){armed_=true;return DaytonaMenuAction::None;}
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
+        if(alt){
+            if(ctrl||shift||!visible_)return DaytonaMenuAction::None;
+            layers_=DaytonaNextFlatLayers(layers_);return DaytonaMenuAction::Changed;
+        }
         if(ctrl&&shift)return visible_?DaytonaMenuAction::RetrySave:DaytonaMenuAction::None;
         if(ctrl)return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
         if(shift){if(!visible_)return DaytonaMenuAction::None;flat_=!flat_;}
@@ -122,7 +144,7 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
 inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
     DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly,
     DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
-    DaytonaMenuTracking tracking={}){
+    DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -150,8 +172,9 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
         ((!preflight&&recenter==DaytonaMenuRecenterStatus::Pending)||
          (preflight&&tracking.status==DaytonaMenuTrackingStatus::Unavailable))?RGB{245,185,110}:RGB{240,244,249});
     // The preflight never composes a game HUD; this is only a saved preference.
-    text(preflight?(flat?"SHIFT+F11  HUD PREF: ON":"SHIFT+F11  HUD PREF: OFF"):
-        (flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF"),24,144,3,{144,224,237});
+    text(preflight?(flat?"SHIFT+F11 PREF: ON":"SHIFT+F11 PREF: OFF"):
+        (flat?"SHIFT+F11 TILES: ON":"SHIFT+F11 TILES: OFF"),24,144,3,{144,224,237});
+    text(DaytonaFlatLayersLabel(layers),400,148,2,{144,224,237});
     const bool settings_warning=settings==DaytonaMenuSettingsStatus::SaveFailed||settings==DaytonaMenuSettingsStatus::Invalid;
     text(DaytonaMenuSettingsLabel(settings),24,173,2,settings_warning?RGB{245,185,110}:RGB{185,195,208});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
