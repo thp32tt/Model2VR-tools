@@ -54,7 +54,11 @@ function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
     $item=Get-Item -LiteralPath $Log -ErrorAction Stop
     if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
     $result=$null
-    foreach ($line in [IO.File]::ReadLines($item.FullName,[Text.UTF8Encoding]::new($false,$true))) {
+    # PowerShell foreach may not dispose the ReadLines enumerator on early return.
+    # Own the reader explicitly so rejected evidence never locks the capture log.
+    $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+    try {
+      while ($null -ne ($line=$reader.ReadLine())) {
         if (!$line.StartsWith('DaytonaVR wheel probe terminal:',[StringComparison]::Ordinal)) { continue }
         if ($null -ne $result) { return $null }
         $m=[regex]::Match($line,'\ADaytonaVR wheel probe terminal: status=(INVALID_IDENTITY|OPEN_FAILED|NO_LIVE_SAMPLES|SEALED|ROW_LIMIT|CLOCK_REWIND|WRITE_FAILED) rows=(0|[1-9][0-9]{0,3}) live_rows=(0|[1-9][0-9]{0,3}); raw input only; physical FFB UNTESTED\z')
@@ -69,7 +73,9 @@ function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
             ($status -ceq 'NO_LIVE_SAMPLES' -and $live -ne 0) -or
             ($status -cin @('INVALID_IDENTITY','OPEN_FAILED') -and $rows -ne 0)) { return $null }
         $result=[pscustomobject]@{Status=$status;Rows=$rows;LiveRows=$live}
-    }
+      }
+    } catch [Text.DecoderFallbackException] { return $null }
+    finally { $reader.Dispose() }
     return $result
 }
 # A developer build without packaging metadata remains usable, but never
@@ -320,7 +326,9 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
     $axes=@{}
     $effects=@{}
     $advertised=$false
-    foreach ($line in [IO.File]::ReadLines($item.FullName)) {
+    $reader=[IO.StreamReader]::new($item.FullName)
+    try {
+      while ($null -ne ($line=$reader.ReadLine())) {
         $header=[regex]::Match($line,'^DaytonaVR FFB capability: id_utf8_hex=((?:[0-9a-f]{2}){1,1024}) advertised=([01]) caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
         if ($header.Success) {
             $block.Clear()
@@ -358,7 +366,8 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
         } elseif ($line.StartsWith('DaytonaVR FFB ',[StringComparison]::Ordinal)) {
             $active=$false
         }
-    }
+      }
+    } finally { $reader.Dispose() }
     if ($complete) {
         'scope=read_only_device_declarations_not_motor_semantics_or_hardware_pass'
         "complete_observations=$complete"
