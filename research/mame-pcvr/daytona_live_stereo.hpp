@@ -4,6 +4,7 @@
 #include "daytona_view_profile.hpp"
 #include "stereo_packet.hpp"
 #include <algorithm>
+#include <functional>
 namespace model2vr_mame {
 struct DaytonaEye {
     std::array<double,3> position_m{};
@@ -45,8 +46,9 @@ inline bool ProjectDaytonaEye(const DaytonaEye& e,const std::array<double,3>& p,
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
 inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                             std::array<DaytonaEye,2> eyes,StereoPacket& out,
-                            const std::atomic<bool>* stop_requested=nullptr){
-    const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+                            const std::atomic<bool>* stop_requested=nullptr,
+                            const std::function<bool()>& admit={}){
+    const auto cancelled=[&](){return (stop_requested&&stop_requested->load())||(admit&&!admit());};
     if(cancelled())return false;
     if(!ValidateView(p)||!NormalizeEye(eyes[0])||!NormalizeEye(eyes[1])||
        s.polygons.empty()||s.polygons.size()>32768||s.material.size()!=MaterialBytes)return false;
@@ -61,8 +63,10 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
     next.layer_width=static_cast<unsigned>(c[2]-c[0]+1);next.layer_height=static_cast<unsigned>(c[3]-c[1]+1);
     const auto bytes=std::size_t(next.layer_width)*next.layer_height*4;
     if(s.background.size()!=bytes||s.foreground.size()!=bytes)return false;
-    for(std::size_t i=3;i<bytes;i+=4)
+    for(std::size_t i=3;i<bytes;i+=4){
+        if((i%16384)==3&&cancelled())return false;
         if(s.background[i]!=255||(s.foreground[i]!=0&&s.foreground[i]!=255))return false;
+    }
     try{
         for(std::uint32_t idx=0;idx<next.total;++idx){
             // Bound cancellation latency during real scene conversion,
@@ -107,7 +111,11 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             ++next.selected;
         }
         if(!next.selected||cancelled())return false;
-        next.material=s.material;next.background=s.background;next.foreground=s.foreground;
+        next.material=s.material;
+        if(cancelled())return false;
+        next.background=s.background;
+        if(cancelled())return false;
+        next.foreground=s.foreground;
     }catch(...){return false;}
     if(cancelled())return false;
     out=std::move(next);return true;

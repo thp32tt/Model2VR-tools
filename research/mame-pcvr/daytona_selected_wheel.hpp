@@ -305,10 +305,11 @@ public:
             RevokeAt(std::max(started,finished));
             return false;
         }
-        // A pending shift can expire while DirectInput is blocked even
-        // when this poll itself is timely. Fence the completed poll rather
-        // than publish new analog levels beside an already-expired journal.
-        if(gear_count_&&GearExpired(finished)&&!GearExpired(started)){
+        // A pending shift or analog sample can expire while DirectInput
+        // is blocked even when this poll itself is timely. Fence the
+        // completion instead of hiding the intervening expiry.
+        if((GearExpired(finished)&&!GearExpired(started))||
+           (SampleExpired(finished)&&!SampleExpired(started))){
             RevokeAt(finished);return false;
         }
         // A malformed capability/sample or overflowing gear journal also

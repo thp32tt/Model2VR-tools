@@ -196,6 +196,23 @@ int main(){
     const auto later=crossed+std::chrono::milliseconds(1);
     CHECK(during_poll.PublishFromPoll(p.id,axes,13,0,7,later,later));
     CHECK(during_poll.Read(later).fresh);
+    // An empty gear journal must not hide an analog deadline crossed
+    // during a timely provider call. Revoke through completion, then re-arm.
+    SelectedWheelState analog_crossing(p);
+    CHECK(analog_crossing.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    CHECK(analog_crossing.ReadGear(true,t).count==1);
+    CHECK(!analog_crossing.PublishFromPoll(p.id,axes,13,64,7,near_deadline,crossed));
+    const auto analog_neutral=analog_crossing.Read(crossed);
+    CHECK(!analog_neutral.fresh&&analog_neutral.cabinet.steering==128&&
+          analog_neutral.cabinet.gas==32&&analog_neutral.cabinet.brake==32);
+    CHECK(!analog_crossing.PublishFromPoll(p.id,axes,13,64,7,crossed,crossed));
+    CHECK(analog_crossing.PublishFromPoll(p.id,axes,13,64,7,later,later));
+    CHECK(analog_crossing.Read(later).fresh);
+    // A clean poll begun after a silent gap may establish a new generation.
+    CHECK(analog_crossing.ReadGear(true,later).count==1);
+    const auto after_gap=later+std::chrono::milliseconds(251);
+    CHECK(analog_crossing.PublishFromPoll(p.id,axes,13,0,7,after_gap,after_gap));
+    CHECK(analog_crossing.Read(after_gap).generation==2);
     // Production default reads use the real monotonic clock and consume
     // the journal through the same locked admission path as MAME callers.
     SelectedWheelState actual_clock(p);

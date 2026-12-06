@@ -52,6 +52,23 @@ int main(){
     CHECK(packet.frame==20&&packet.selected==1&&packet.triangles.size()==2);
     stop.store(false);
     CHECK(BuildLiveStereo(*source,profile,eyes,packet,&stop));
+    // Revoke the actual source lease during CPU conversion: a newer
+    // timeline must not publish a partially converted eye packet.
+    {
+        DaytonaSceneMailbox revocation_box;
+        const auto revocation_epoch=revocation_box.Subscribe();
+        auto revoked_source=std::make_unique<LiveScene>(*source);revoked_source->frame=99;
+        CHECK(revocation_box.Publish(revocation_epoch,std::move(revoked_source)));
+        const auto revoked_lease=revocation_box.AcquireLease(revocation_epoch,std::chrono::seconds(5));
+        CHECK(revoked_lease.scene);
+        unsigned admission_checks=0;
+        CHECK(!BuildLiveStereo(*revoked_lease.scene,profile,eyes,packet,nullptr,[&](){
+            if(++admission_checks==3)revocation_box.InvalidateTimeline();
+            return revocation_box.Valid(revoked_lease);
+        }));
+        CHECK(admission_checks==3&&packet.frame==20&&packet.triangles.size()==2);
+        CHECK(!revocation_box.Valid(revoked_lease));
+    }
     const auto v=packet.triangles[0].vertices[0];
     CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);
     CHECK(v.clip[0][3]==1&&v.source_z==1&&packet.triangles[1].vertices[1].uv[0]==8);
