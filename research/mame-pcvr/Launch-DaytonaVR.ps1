@@ -199,6 +199,9 @@ try {
         if ($WheelProbeId) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
+            if ($WheelProfile) {
+                Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
+            }
         }
     }
     if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }

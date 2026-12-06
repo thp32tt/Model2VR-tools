@@ -28,6 +28,31 @@ with tempfile.TemporaryDirectory() as tmp:
     expected = ["Measured Device ID", "0 1 2", "-30000 0 30000 1 60000 -60000 -60000 60000", "-1 0 1 -1 -1 -1 -1"]
     assert [s.rstrip() for s in out.read_text().splitlines()] == expected
     run("--validate", out)
+    preview = run("--preview", trace, out)
+    assert "Mapped observations only" in preview
+    assert "1\t50\t0\tMAPPED\t32\t32\t32\t0" in preview
+    assert "2\t100\t0\tMAPPED\t128\t32\t32\t0" in preview
+    assert "4\t200\t0\tMAPPED\t128\t224\t32\t2" in preview
+    assert "5\t250\t0\tMAPPED\t128\t32\t224\t4" in preview
+    wrong = root / "wrong.txt"
+    wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
+    run("--preview", trace, wrong, ok=False)
+    limited = root / "limited.tsv"
+    limited.write_text(header + row(1,(0,0,0),event="L",mask=0,count=0) + row(2,(0,0,0),mask=3))
+    check = run("--preview", limited, out)
+    assert "1\t50\t1\tLOSS\t128\t32\t32\t0" in check
+    assert "2\t100\t1\tREJECTED\t128\t32\t32\t0" in check
+    dz = root / "deadzone.txt"
+    run(trace, dz, *args, "--deadzone", "0.125", "0.25", "0")
+    assert dz.read_text().splitlines()[-1] == "deadzone 0.125 0.25 0"
+    run("--validate", dz)
+    intermediate = root / "intermediate.tsv"
+    intermediate.write_text(header + row(1,(-3750,30000,-60000)))
+    assert "1\t50\t0\tMAPPED\t128\t75\t32\t0" in run("--preview", intermediate, dz)
+    dz.unlink()
+    for bad in ("0.26", "-0.01", "nan", "0.1 extra"):
+        run(trace, dz, *args, "--deadzone", bad, "0", "0", ok=False)
+        assert not dz.exists()
     original = out.read_bytes()
     run(trace, out, *args, ok=False)
     assert out.read_bytes() == original

@@ -2,6 +2,9 @@
 #include "daytona_selected_wheel.hpp"
 #include "daytona_native_calibration.hpp"
 #include <charconv>
+#include <iomanip>
+#include <limits>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -68,7 +71,34 @@ void Inspect(const Trace& t){
         std::cout<<'\t';for(unsigned b=0;b<r.count;++b)if(r.buttons&(std::uint32_t(1)<<b))std::cout<<b<<' ';
         std::cout<<'\t'<<r.segment<<'\n';}
 }
-std::string Build(const Trace& t,const std::array<std::string,15>& args){
+// Evaluate each recorded observation through the real production mapper.
+ // Sparse probe rows are NOT a complete chronological provider journal.
+ // No claim about live ADC reads, paddle edge timing or force is made.
+void Preview(const Trace& t,const SelectedWheelProfile& p){
+    Require(p.mode==SelectedWheelMode::Explicit&&p.id==t.id,"profile does not match the recorded device ID");
+    std::cout<<"Mapped observations only; sparse samples, no live ADC/gear timing or torque proof.\n"
+             <<"seq\tms\tsegment\tstate\tsteering\tgas\tbrake\tgear_bits\n";
+    for(std::size_t i=0;i<t.rows.size();++i){
+        const auto& r=t.rows[i];
+        SelectedWheelState selected(p);
+        std::array<std::int32_t,8> axes{};
+        std::copy(r.axes.begin(),r.axes.end(),axes.begin());
+        const auto now=SelectedWheelState::Clock::time_point{};
+        const bool mapped=r.live&&selected.Publish(t.id,axes,static_cast<std::uint8_t>(r.available),
+            r.buttons,r.count,now);
+        const auto s=selected.Read(now);
+        std::cout<<i+1<<'\t'<<r.ms<<'\t'<<r.segment<<'\t'<<(mapped?"MAPPED":r.live?"REJECTED":"LOSS")
+                 <<'\t'<<unsigned(s.cabinet.steering)<<'\t'<<unsigned(s.cabinet.gas)
+                 <<'\t'<<unsigned(s.cabinet.brake)<<'\t'<<unsigned(s.gear_bits)<<'\n';
+    }
+}
+double Deadzone(const std::string& text){
+    std::istringstream in(text);in.imbue(std::locale::classic());double value{};
+    Require(bool(in>>value)&&DaytonaValidDeadzone(value),"deadzone must be a fraction in 0..0.25");
+    in>>std::ws;Require(in.eof(),"invalid deadzone argument");return value;
+}
+std::string Build(const Trace& t,const std::array<std::string,15>& args,
+                  const std::optional<std::array<double,3>>& deadzones){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -90,7 +120,10 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args){
         <<sample[1]->axes[axis[1]]<<' '<<sample[3]->axes[axis[1]]<<' '
         <<sample[1]->axes[axis[2]]<<' '<<sample[4]->axes[axis[2]]<<'\n';
     for(auto b:buttons)out<<b<<' ';
-    out<<'\n';const auto profile=out.str();
+    out<<'\n';
+    if(deadzones)out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10)
+                    <<(*deadzones)[0]<<' '<<(*deadzones)[1]<<' '<<(*deadzones)[2]<<'\n';
+    const auto profile=out.str();
     std::istringstream check(profile);check.imbue(std::locale::classic());
     const auto parsed=SelectedWheelProfile::Parse(check);
     Require(parsed.mode==SelectedWheelMode::Explicit,"measured samples do not form a valid production profile");return profile;
@@ -105,15 +138,23 @@ void WriteNew(const std::filesystem::path& path,const std::string& profile){
 template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
+        if(argc==4&&std::filesystem::path(argv[1])=="--preview"){
+            Preview(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
-        Require(argc==18,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused)");
+        Require(argc==18||argc==22,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake]");
+        std::optional<std::array<double,3>> deadzones;
+        if(argc==22){
+            Require(std::filesystem::path(argv[18])=="--deadzone","unknown calibration option");
+            deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[19]).string()),
+                Deadzone(std::filesystem::path(argv[20]).string()),Deadzone(std::filesystem::path(argv[21]).string())};
+        }
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
-        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args));
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
