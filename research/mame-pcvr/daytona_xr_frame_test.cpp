@@ -320,6 +320,14 @@ int main(){
     cancel_frame.store(false);cancel_on_call=3;count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(cancel_frame.load()&&count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
+    // Cancel during the menu wait: release the acquired image, no upload
+    // cache may survive. Identical old content must acquire again.
+    cancel_frame.store(false);cancel_on_call=12;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&count==7&&submitted==0&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    cancel_frame.store(false);cancel_on_call=0;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
     cancel_frame.store(false);cancel_on_call=13;count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(cancel_frame.load()&&count==7&&submitted==0&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);

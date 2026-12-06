@@ -183,6 +183,19 @@ int main(){
     const auto clean_poll=rearmed+std::chrono::milliseconds(1);
     CHECK(invalid_poll.PublishFromPoll(p.id,axes,13,0,7,clean_poll,clean_poll));
     CHECK(invalid_poll.Read(clean_poll).fresh);
+    // The actual DirectInput call may finish after the pending gear
+    // journal deadline even though its own duration is inside the budget.
+    SelectedWheelState during_poll(p);
+    CHECK(during_poll.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    const auto near_deadline=t+std::chrono::milliseconds(249);
+    CHECK(during_poll.PublishFromPoll(p.id,axes,13,64,7,near_deadline,near_deadline));
+    const auto crossed=t+std::chrono::milliseconds(251);
+    CHECK(!during_poll.PublishFromPoll(p.id,axes,13,0,7,near_deadline,crossed));
+    CHECK(!during_poll.Read(crossed).fresh&&during_poll.ReadGear(false,crossed).count==0);
+    CHECK(!during_poll.PublishFromPoll(p.id,axes,13,0,7,crossed,crossed));
+    const auto later=crossed+std::chrono::milliseconds(1);
+    CHECK(during_poll.PublishFromPoll(p.id,axes,13,0,7,later,later));
+    CHECK(during_poll.Read(later).fresh);
     // Production default reads use the real monotonic clock and consume
     // the journal through the same locked admission path as MAME callers.
     SelectedWheelState actual_clock(p);

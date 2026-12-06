@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_vr_menu.hpp"
+#include <atomic>
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <openxr/openxr.h>
@@ -118,7 +119,8 @@ public:
         DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
         DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
         DaytonaMenuTracking tracking={},
-        bool (*graphics_healthy)(ID3D11DeviceContext*)=nullptr){
+        bool (*graphics_healthy)(ID3D11DeviceContext*)=nullptr,
+        const std::atomic<bool>* stop_requested=nullptr){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         context->GetDevice(device.GetAddressOf());
@@ -126,7 +128,9 @@ public:
         // Reject a lost/replaced device before advertising the previous image.
         const auto healthy=[&](){return device&&SUCCEEDED(device->GetDeviceRemovedReason())&&
             graphics_device_.Get()==device.Get()&&(!graphics_healthy||graphics_healthy(context));};
+        const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
+        if(cancelled())return DaytonaMenuFrameResult::Unavailable;
         if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
@@ -144,14 +148,19 @@ public:
         // Texture allocation can outlive the graphics device. Do not begin
         // a new acquisition on a device already known to be removed.
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
+        if(cancelled())return DaytonaMenuFrameResult::Unavailable;
+        // Once we acquire another image the last-released content cannot
+        // be assumed to match the prior cache, even on cancellation.
+        uploaded_=false;
         std::uint32_t index=0;
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(acquire(chain_,&ai,&index)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
         if(!DaytonaWaitImage(chain_,wait))return DaytonaMenuFrameResult::SessionError;
-        bool ok=false;
-        // A successful wait transfers image ownership even if device loss
-        // occurred while blocked. Release it, but never copy into it.
-        if(healthy()&&index<images_.size()&&images_[index].texture){
+        bool ok=healthy()&&index<images_.size()&&images_[index].texture;
+        // A successful wait transfers image ownership even when stop or
+        // device loss occurs inside the runtime. Release without copying
+        // on cancellation; the next usable frame must upload fresh pixels.
+        if(ok&&!cancelled()){
             auto* dst=images_[index].texture;
             ok=DaytonaXrTargetTexture(dst,device.Get(),DaytonaMenuWidth,DaytonaMenuHeight,format_);
             if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
@@ -159,6 +168,7 @@ public:
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok||!healthy())return DaytonaMenuFrameResult::SessionError;
+        if(cancelled())return DaytonaMenuFrameResult::Unavailable;
         uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
