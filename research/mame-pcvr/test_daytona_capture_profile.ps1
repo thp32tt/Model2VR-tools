@@ -41,10 +41,10 @@ try {
     $utf8=[Text.UTF8Encoding]::new($false,$true)
     $identity='  Exact '+[char]0xAC00+' ID  '
     [IO.File]::WriteAllText($idPath,($identity+"`r`nremaining profile"),$utf8)
-    if ((Get-SelectedCaptureId $idPath) -cne $identity) { throw 'Selected profile identity changed' }
+    if (![string]::Equals((Get-SelectedCaptureId $idPath),$identity,[StringComparison]::Ordinal)) { throw 'Selected profile identity changed' }
     $bomIdentity=([string][char]0xFEFF)+$identity
     [IO.File]::WriteAllText($idPath,($bomIdentity+"`nremaining profile"),$utf8)
-    if ((Get-SelectedCaptureId $idPath) -cne $bomIdentity) { throw 'Native profile identity BOM silently stripped' }
+    if (![string]::Equals((Get-SelectedCaptureId $idPath),$bomIdentity,[StringComparison]::Ordinal)) { throw 'Native profile identity BOM silently stripped' }
     foreach ($badId in @("bad`tID`n", 'no newline', (('x'*1025)+"`n"), "`n")) {
         [IO.File]::WriteAllText($idPath,$badId,$utf8)
         $rejected=$false
@@ -69,6 +69,17 @@ try {
         throw 'Wrong identity, incomplete block or raw FFB rows admitted'
     }
     if (@(Get-DaytonaFfbObservation $log 'exact id').Count -ne 0) { throw 'Case-mismatched wheel identity admitted' }
+    # Canonically equivalent or ignorable Unicode characters are not
+    # interchangeable with a native byte-exact device identity.
+    $composed='wheel '+[char]0x00E9
+    $decomposed='wheel e'+[char]0x0301
+    $withSoftHyphen='Exact'+[char]0x00AD+' ID'
+    @($header.Replace('Exact ID',$composed),$axis)+$effects+@($end) |
+        Set-Content -LiteralPath $log -Encoding Unicode
+    if (@(Get-DaytonaFfbObservation $log $composed).Count -ne 10 -or
+        @(Get-DaytonaFfbObservation $log $decomposed).Count -ne 0) { throw 'Unicode-normalized wheel identity admitted' }
+    @($header,$axis)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding Unicode
+    if (@(Get-DaytonaFfbObservation $log $withSoftHyphen).Count -ne 0) { throw 'Ignorable Unicode wheel identity admitted' }
     foreach ($bad in @(
         (@($header,$axis,$effect,$end) -join "`n"),
         (@($header,$axis,$axis)+$effects+@($end) -join "`n"),
