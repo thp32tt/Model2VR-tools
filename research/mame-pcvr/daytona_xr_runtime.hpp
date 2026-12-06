@@ -154,7 +154,9 @@ class DaytonaXrRuntime {
                 reinterpret_cast<XrSwapchainImageBaseHeader*>(t.images.data())))||!count||count>t.images.size())return false;
             t.images.resize(count);
         }
-        return true;
+        // Do not create a live renderer or grant a producer epoch for
+        // incompatible, aliased or wrong-device runtime eye images.
+        return DaytonaXrTargetPairValid(targets_,device_.Get());
     }
     bool Poll(){
         // Never submit using stale lifecycle/space state if a bounded poll
