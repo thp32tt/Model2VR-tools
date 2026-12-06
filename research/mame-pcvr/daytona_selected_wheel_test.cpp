@@ -369,6 +369,32 @@ int main(){
         "5\t259\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
         "6\t261\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));
+    DaytonaWheelProbeReport report;
+    using Terminal=DaytonaWheelProbeTerminal;
+    CHECK(fenced.Finish(report)&&report.status==Terminal::Sealed&&report.rows==6&&report.live_rows==4);
+    CHECK(!fenced.Finish(report)&&!fenced.Publish("ID",axes,13,0,7,ms(263))&&!fenced.Lost("ID",ms(264)));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    CHECK(probe.Finish(report)&&report.status==Terminal::ClockRewind&&report.rows==6&&report.live_rows==5);
+    DaytonaWheelProbe invalid(nullptr,"bad\tid");
+    CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
+    DaytonaWheelProbe unavailable(nullptr,"ID");
+    CHECK(unavailable.Finish(report)&&report.status==Terminal::OpenFailed&&report.rows==0);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe empty(f,"ID");
+    CHECK(empty.Finish(report)&&report.status==Terminal::NoLiveSamples&&report.rows==0&&report.live_rows==0);
+    CHECK(!empty.Lost("ID",now));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe loss_only(f,"ID");
+    CHECK(loss_only.Lost("ID",now)&&loss_only.Finish(report)&&report.status==Terminal::NoLiveSamples);
+    CHECK(report.rows==1&&report.live_rows==0);std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe limit(f,"ID");
+    for(unsigned i=0;i<8192;++i)
+        CHECK(limit.Publish("ID",axes,13,i%2,7,now+std::chrono::milliseconds(i)));
+    CHECK(!limit.Lost("ID",now+std::chrono::milliseconds(8192)));
+    CHECK(limit.Finish(report)&&report.status==Terminal::RowLimit&&report.rows==8192&&report.live_rows==8192);
+    CHECK(std::string_view(DaytonaWheelProbeTerminalLabel(report.status))=="ROW_LIMIT");
+    std::fclose(f);
     return 0;
 }
