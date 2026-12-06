@@ -7,7 +7,11 @@ $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1'),[ref]$tokens,[ref]$errors)
 if ($errors.Count -ne 0) { throw ($errors | Out-String) }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-DaytonaFfbObservation')) {
+$launchText=$ast.Extent.Text
+foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
+    if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
+}
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -33,6 +37,24 @@ try {
     if (Test-CaptureProfile $copy) { throw 'changed snapshot admitted' }
     Remove-Item -LiteralPath $copy
     if (Test-CaptureProfile $copy) { throw 'missing snapshot admitted' }
+    $idPath=Join-Path $root 'exact-profile.txt'
+    $utf8=[Text.UTF8Encoding]::new($false,$true)
+    $identity='  Exact '+[char]0xAC00+' ID  '
+    [IO.File]::WriteAllText($idPath,($identity+"`r`nremaining profile"),$utf8)
+    if ((Get-SelectedCaptureId $idPath) -cne $identity) { throw 'Selected profile identity changed' }
+    $bomIdentity=([string][char]0xFEFF)+$identity
+    [IO.File]::WriteAllText($idPath,($bomIdentity+"`nremaining profile"),$utf8)
+    if ((Get-SelectedCaptureId $idPath) -cne $bomIdentity) { throw 'Native profile identity BOM silently stripped' }
+    foreach ($badId in @("bad`tID`n", 'no newline', (('x'*1025)+"`n"), "`n")) {
+        [IO.File]::WriteAllText($idPath,$badId,$utf8)
+        $rejected=$false
+        try { $null=Get-SelectedCaptureId $idPath } catch { $rejected=$true }
+        if (!$rejected) { throw 'Invalid selected profile identity admitted' }
+    }
+    [IO.File]::WriteAllBytes($idPath,[byte[]]@(255,10))
+    $rejected=$false
+    try { $null=Get-SelectedCaptureId $idPath } catch { $rejected=$true }
+    if (!$rejected) { throw 'Invalid UTF-8 profile identity admitted' }
     $log=Join-Path $root 'game-verbose.log'
     $header='DaytonaVR FFB capability: id=Exact ID advertised=1 caps=0x00000100 sample_us=1000 resolution_us=1000 driver=1'
     $axis='DaytonaVR FFB axis: index=0 format_offset=0 actuator=1 object_type=0x00000001 flags=0x00000001 force_resolution_raw=100'
