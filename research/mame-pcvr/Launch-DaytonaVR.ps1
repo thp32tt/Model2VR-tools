@@ -199,6 +199,9 @@ function Get-SelectedCaptureId([string]$Path) {
 function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
     $item=Get-Item -LiteralPath $Log -ErrorAction Stop
     if ($item.PSIsContainer -or $item.Length -gt 67108864) { throw 'FFB observation log exceeds report scope.' }
+    $idBytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($ExpectedId)
+    if ($idBytes.Length -eq 0 -or $idBytes.Length -gt 1024 -or $ExpectedId -match '[\x00-\x1f\x7f]') { throw 'Invalid expected FFB identity.' }
+    $expectedHex=[BitConverter]::ToString($idBytes).Replace('-','').ToLowerInvariant()
     $rows=[Collections.Generic.List[string]]::new()
     $block=[Collections.Generic.List[string]]::new()
     $active=$false
@@ -207,13 +210,13 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
     $effects=@{}
     $advertised=$false
     foreach ($line in [IO.File]::ReadLines($item.FullName)) {
-        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id=(.+) advertised=([01]) caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
+        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id_utf8_hex=((?:[0-9a-f]{2}){1,1024}) advertised=([01]) caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
         if ($header.Success) {
             $block.Clear()
             $axes.Clear()
             $effects.Clear()
             $advertised=$header.Groups[2].Value -eq '1'
-            $active=[string]::Equals($header.Groups[1].Value,$ExpectedId,[StringComparison]::Ordinal)
+            $active=[string]::Equals($header.Groups[1].Value,$expectedHex,[StringComparison]::Ordinal)
             if ($active) { $block.Add($line) }
             continue
         }
@@ -241,7 +244,7 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
                 $effects[$key]=$true
             }
             $block.Add($line)
-        } elseif ($line.StartsWith('DaytonaVR FFB ')) {
+        } elseif ($line.StartsWith('DaytonaVR FFB ',[StringComparison]::Ordinal)) {
             $active=$false
         }
     }

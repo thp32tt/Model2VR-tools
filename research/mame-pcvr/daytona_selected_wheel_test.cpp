@@ -7,6 +7,14 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
+    CHECK(DaytonaWheelIdHex(" Exact ID ")=="20457861637420494420");
+    CHECK(DaytonaWheelIdHex("\xEA\xB0\x80")=="eab080");
+    CHECK(DaytonaWheelIdHex("\xC3\xA9")=="c3a9");
+    CHECK(DaytonaWheelIdHex("e\xCC\x81")=="65cc81");
+    CHECK(DaytonaWheelIdHex("\xF0\x9F\x98\x80")=="f09f9880");
+    CHECK(DaytonaWheelIdHex("").empty()&&DaytonaWheelIdHex("bad\tid").empty());
+    CHECK(DaytonaWheelIdHex(std::string(1024,'a')).size()==2048);
+    CHECK(DaytonaWheelIdHex(std::string(1025,'a')).empty());
     auto p=Parse("MOZA R3 exact ID\r\n0 2 3 -60000 0 60000 0 60000 -60000 -60000 60000 0 1 2 3 4 5 6");
     CHECK(p.mode==SelectedWheelMode::Explicit&&p.GearOverride());
     SelectedWheelState s(p);auto now=SelectedWheelState::Clock::now();

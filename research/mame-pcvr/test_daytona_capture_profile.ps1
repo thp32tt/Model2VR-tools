@@ -56,12 +56,12 @@ try {
     try { $null=Get-SelectedCaptureId $idPath } catch { $rejected=$true }
     if (!$rejected) { throw 'Invalid UTF-8 profile identity admitted' }
     $log=Join-Path $root 'game-verbose.log'
-    $header='DaytonaVR FFB capability: id=Exact ID advertised=1 caps=0x00000100 sample_us=1000 resolution_us=1000 driver=1'
+    $header='DaytonaVR FFB capability: id_utf8_hex=4578616374204944 advertised=1 caps=0x00000100 sample_us=1000 resolution_us=1000 driver=1'
     $axis='DaytonaVR FFB axis: index=0 format_offset=0 actuator=1 object_type=0x00000001 flags=0x00000001 force_resolution_raw=100'
     $effect='DaytonaVR FFB effect: kind=constant advertised=1 type=0x00000001 static=0x00000000 dynamic=0x00000000'
     $effects=@($effect)+@(foreach ($kind in @('spring','damper','friction','sine')) { "DaytonaVR FFB effect: kind=$kind query_failed=0x80004005" })
     $end='DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED'
-    (@($header.Replace('Exact ID','Other ID'),$axis)+$effects+@($end,$header,$axis)+$effects+@($end,$header,$axis)) |
+    (@($header.Replace('4578616374204944','4f74686572204944'),$axis)+$effects+@($end,$header,$axis)+$effects+@($end,$header,$axis)) |
         Set-Content -LiteralPath $log -Encoding Unicode
     $report=@(Get-DaytonaFfbObservation $log 'Exact ID')
     if ($report.Count -ne 10 -or $report[1] -ne 'complete_observations=1' -or
@@ -74,12 +74,28 @@ try {
     $composed='wheel '+[char]0x00E9
     $decomposed='wheel e'+[char]0x0301
     $withSoftHyphen='Exact'+[char]0x00AD+' ID'
-    @($header.Replace('Exact ID',$composed),$axis)+$effects+@($end) |
+    @($header.Replace('4578616374204944','776865656c20c3a9'),$axis)+$effects+@($end) |
         Set-Content -LiteralPath $log -Encoding Unicode
     if (@(Get-DaytonaFfbObservation $log $composed).Count -ne 10 -or
         @(Get-DaytonaFfbObservation $log $decomposed).Count -ne 0) { throw 'Unicode-normalized wheel identity admitted' }
     @($header,$axis)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding Unicode
     if (@(Get-DaytonaFfbObservation $log $withSoftHyphen).Count -ne 0) { throw 'Ignorable Unicode wheel identity admitted' }
+    # The ASCII wire identity is exact even when the console cannot
+    # represent the original device name. Old raw-ID lines cannot prove it.
+    $korean='  '+[char]0xAC00+'  '
+    @($header.Replace('4578616374204944','2020eab0802020'),$axis)+$effects+@($end) |
+        Set-Content -LiteralPath $log -Encoding Unicode
+    if (@(Get-DaytonaFfbObservation $log $korean).Count -ne 10 -or
+        @(Get-DaytonaFfbObservation $log $korean.Trim()).Count -ne 0) { throw 'Hex identity whitespace or UTF-8 lost' }
+    foreach ($badHeader in @(
+        $header.Replace('id_utf8_hex=4578616374204944','id=Exact ID'),
+        $header.Replace('4578616374204944','457861637420494'),
+        $header.Replace('4578616374204944','457861637420494G'),
+        $header.Replace('4578616374204944',('61'*1025))
+    )) {
+        @($header,$axis,$badHeader)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Invalid or legacy header joined across observation boundary' }
+    }
     foreach ($bad in @(
         (@($header,$axis,$effect,$end) -join "`n"),
         (@($header,$axis,$axis)+$effects+@($end) -join "`n"),

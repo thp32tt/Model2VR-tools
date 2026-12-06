@@ -339,6 +339,16 @@ public:
         return Matches(id)&&Record(false,{},0,0,0,now);
     }
 };
+// ASCII evidence transports the original UTF-8 identity bytes across
+// Windows console code pages and PowerShell native-output decoding.
+// It is not a hash, normalization, or a second device identity.
+inline std::string DaytonaWheelIdHex(std::string_view id){
+    if(!DaytonaWheelProbe::ValidId(id))return {};
+    constexpr char digits[]="0123456789abcdef";
+    std::string hex;hex.reserve(id.size()*2);
+    for(unsigned char b:id){hex.push_back(digits[b>>4]);hex.push_back(digits[b&15]);}
+    return hex;
+}
 // The Windows CRT narrow environment can replace non-ACP characters.
 // Convert the original UTF-16 identity without locale or replacement bytes.
 template<class Char> inline std::string DaytonaUtf16ProbeId(const Char* raw){
