@@ -17,6 +17,29 @@
 #include <string_view>
 #include <utility>
 namespace model2vr_mame {
+// All actual Windows identities originate as Unicode scalar UTF-8. Keep
+// exact bytes (including whitespace and canonical distinctions), but
+// never admit malformed UTF-8 from a profile or native diagnostic ID.
+inline bool DaytonaValidWheelId(std::string_view id) noexcept {
+    if(id.empty()||id.size()>1024)return false;
+    for(std::size_t i=0;i<id.size();){
+        const auto first=static_cast<unsigned char>(id[i++]);
+        if(first<0x80){if(first<32||first==127)return false;continue;}
+        unsigned tails=0;std::uint32_t cp=0,minimum=0;
+        if(first>=0xc2&&first<=0xdf){tails=1;cp=first&0x1f;minimum=0x80;}
+        else if(first>=0xe0&&first<=0xef){tails=2;cp=first&0x0f;minimum=0x800;}
+        else if(first>=0xf0&&first<=0xf4){tails=3;cp=first&0x07;minimum=0x10000;}
+        else return false;
+        if(id.size()-i<tails)return false;
+        while(tails--){
+            const auto next=static_cast<unsigned char>(id[i++]);
+            if((next&0xc0)!=0x80)return false;
+            cp=(cp<<6)|(next&0x3f);
+        }
+        if(cp<minimum||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))return false;
+    }
+    return true;
+}
 enum class SelectedWheelMode { Native, Explicit, Invalid };
 struct SelectedWheelProfile {
     SelectedWheelMode mode=SelectedWheelMode::Native;
@@ -31,8 +54,7 @@ struct SelectedWheelProfile {
         SelectedWheelProfile p;p.mode=SelectedWheelMode::Invalid;
         if(!std::getline(in,p.id))return p;
         if(!p.id.empty()&&p.id.back()=='\r')p.id.pop_back();
-        if(p.id.empty()||p.id.size()>1024)return p;
-        for(unsigned char c:p.id)if(c<32||c==127)return p;
+        if(!DaytonaValidWheelId(p.id))return p;
         for(int& a:p.axes)if(!(in>>a)||a<0||a>7)return p;
         if(p.axes[0]==p.axes[1]||p.axes[0]==p.axes[2]||p.axes[1]==p.axes[2])return p;
         int invert=-1;
@@ -257,9 +279,7 @@ class DaytonaWheelProbe {
 public:
     using Clock=std::chrono::steady_clock;
     static bool ValidId(std::string_view id) noexcept {
-        if(id.empty()||id.size()>1024)return false;
-        for(unsigned char c:id)if(c<32||c==127)return false;
-        return true;
+        return DaytonaValidWheelId(id);
     }
 private:
     std::FILE* file_;

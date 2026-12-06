@@ -15,6 +15,22 @@ int main(){
     CHECK(DaytonaWheelIdHex("").empty()&&DaytonaWheelIdHex("bad\tid").empty());
     CHECK(DaytonaWheelIdHex(std::string(1024,'a')).size()==2048);
     CHECK(DaytonaWheelIdHex(std::string(1025,'a')).empty());
+    // Shared gameplay/profile and read-only probe admission rejects malformed
+    // UTF-8, without rewriting valid IDs or conflating canonical variants.
+    for(const std::string& bad: {std::string("\x80"),std::string("\xc0\xaf"),
+        std::string("\xe0\x80\xaf"),std::string("\xed\xa0\x80"),
+        std::string("\xf4\x90\x80\x80"),std::string("\xf0\x9f\x98"),
+        std::string("\xe2\x28\xa1"),std::string("bad\0id",6)}){
+        CHECK(!DaytonaValidWheelId(bad)&&!DaytonaWheelProbe::ValidId(bad)&&DaytonaWheelIdHex(bad).empty());
+        std::istringstream invalid(bad+"\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
+        CHECK(SelectedWheelProfile::Parse(invalid).mode==SelectedWheelMode::Invalid);
+    }
+    for(const std::string_view good: {"  \xea\xb0\x80  ","\xc3\xa9","e\xcc\x81","\xf0\x9f\x98\x80","\xf4\x8f\xbf\xbf"}){
+        CHECK(DaytonaValidWheelId(good)&&DaytonaWheelProbe::ValidId(good));
+        std::istringstream valid(std::string(good)+"\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1");
+        const auto profile=SelectedWheelProfile::Parse(valid);
+        CHECK(profile.mode==SelectedWheelMode::Explicit&&profile.id==good);
+    }
     auto p=Parse("MOZA R3 exact ID\r\n0 2 3 -60000 0 60000 0 60000 -60000 -60000 60000 0 1 2 3 4 5 6");
     CHECK(p.mode==SelectedWheelMode::Explicit&&p.GearOverride());
     SelectedWheelState s(p);auto now=SelectedWheelState::Clock::now();
