@@ -144,6 +144,9 @@ private:
     }
 public:
     explicit SelectedWheelState(SelectedWheelProfile profile={}):profile_(std::move(profile)){Clear();}
+    std::string_view SelectedId()const noexcept {
+        return profile_.mode==SelectedWheelMode::Explicit?std::string_view(profile_.id):std::string_view{};
+    }
     bool Matches(std::string_view id)const noexcept {
         return profile_.mode==SelectedWheelMode::Explicit&&id==profile_.id;
     }
@@ -362,14 +365,11 @@ template<class Char> inline std::string DaytonaUtf16ProbeId(const Char* raw){
 // An explicit probe ID always wins, including an invalid one (fail closed).
 // Otherwise an explicitly requested trace may use the exact selected profile
 // bytes, avoiding a second device owner or narrow environment-ID roundtrip.
-inline std::string ResolveDaytonaWheelProbeId(const char* explicit_id,const DaytonaPathChar* profile_path){
-    if(explicit_id){
-        return DaytonaWheelProbe::ValidId(explicit_id)?std::string(explicit_id):std::string{};
-    }
-    if(!profile_path||!*profile_path)return {};
-    const auto profile=SelectedWheelProfile::Read(std::filesystem::path(profile_path));
-    return profile.mode==SelectedWheelMode::Explicit?profile.id:std::string{};
+inline std::string ResolveDaytonaWheelProbeId(const char* explicit_id,std::string_view selected_id){
+    const std::string_view id=explicit_id?std::string_view(explicit_id):selected_id;
+    return DaytonaWheelProbe::ValidId(id)?std::string(id):std::string{};
 }
+inline SelectedWheelState& SelectedDaytonaWheel();
 inline DaytonaWheelProbe& DaytonaWheelProbeState(){
     struct Sink {
         std::string id;
@@ -378,15 +378,17 @@ inline DaytonaWheelProbe& DaytonaWheelProbeState(){
         static std::string ReadId(){
             const auto* trace=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE");
             if(!trace||!*trace)return {};
-            const auto* profile=DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE");
+            // Reuse the immutable gameplay profile identity. Reopening the
+            // profile here could select a different device after an edit.
+            const auto selected_id=SelectedDaytonaWheel().SelectedId();
 #ifdef _WIN32
             if(const auto* raw=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE_ID")){
                 const auto id=DaytonaUtf16ProbeId(raw);
-                return ResolveDaytonaWheelProbeId(id.c_str(),profile);
+                return ResolveDaytonaWheelProbeId(id.c_str(),selected_id);
             }
-            return ResolveDaytonaWheelProbeId(nullptr,profile);
+            return ResolveDaytonaWheelProbeId(nullptr,selected_id);
 #else
-            return ResolveDaytonaWheelProbeId(std::getenv("DAYTONAVR_WHEEL_PROBE_ID"),profile);
+            return ResolveDaytonaWheelProbeId(std::getenv("DAYTONAVR_WHEEL_PROBE_ID"),selected_id);
 #endif
         }
         static std::FILE* Open(std::string_view id){
