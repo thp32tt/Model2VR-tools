@@ -33,6 +33,8 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
         if(settings.Explicit()&&!settings.Enabled())
             std::cerr<<"DaytonaVR: invalid settings file; HUD settings remain session-local\n";
         DaytonaVrMenuState menu(settings.FlatTiles(),!profile.has_value());
+        runtime.SetMenuSettingsStatus(!settings.Explicit()?DaytonaMenuSettingsStatus::SessionOnly:
+            settings.Enabled()?DaytonaMenuSettingsStatus::Ready:DaytonaMenuSettingsStatus::Invalid);
         auto deadline=std::chrono::steady_clock::time_point::max();
         while(true){
             if(stop_requested.load()&&!exiting){
@@ -57,8 +59,11 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                         (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                         (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0);
                     if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
-                    if(old_flat!=menu.FlatTiles()&&settings.Enabled()&&!settings.Save(menu.FlatTiles()))
-                        std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
+                    if(old_flat!=menu.FlatTiles()&&settings.Enabled()){
+                        const bool saved=settings.Save(menu.FlatTiles());
+                        runtime.SetMenuSettingsStatus(saved?DaytonaMenuSettingsStatus::Saved:DaytonaMenuSettingsStatus::SaveFailed);
+                        if(!saved)std::cerr<<"DaytonaVR: HUD settings not saved; current session setting retained\n";
+                    }
                     flat=menu.FlatTiles();visible=menu.Visible();
                 },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;

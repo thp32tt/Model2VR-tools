@@ -49,5 +49,18 @@ int main(){
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Expired)!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::CalibrationRequired)=="SCENE: CAMERA PROFILE REQUIRED");
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired)!=ready);
+    CHECK(DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus::SaveFailed)=="SETTINGS: NOT SAVED");
+    CHECK(DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus::Invalid)=="SETTINGS: INVALID FILE");
+    const auto session=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired);
+    const auto file_ready=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,DaytonaMenuSettingsStatus::Ready);
+    const auto saved=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,DaytonaMenuSettingsStatus::Saved);
+    const auto save_failed=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,DaytonaMenuSettingsStatus::SaveFailed);
+    const auto invalid=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,DaytonaMenuSettingsStatus::Invalid);
+    CHECK(session!=file_ready&&file_ready!=saved&&saved!=save_failed&&save_failed!=invalid&&session!=invalid);
+    // The additional row does not overlap the original FFB or scene status.
+    for(std::size_t i=0;i<session.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4);
+        if(y<173||y>=187)CHECK(session[i]==save_failed[i]);
+    }
     return 0;
 }

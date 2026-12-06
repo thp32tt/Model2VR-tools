@@ -304,6 +304,10 @@ public:
     bool SceneReady()const{return !menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_&&epoch_!=0;}
     bool MenuReady()const{return menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_;}
     bool Focused()const{return (SceneReady()||MenuReady())&&state_==XR_SESSION_STATE_FOCUSED;}
+    // Called by the existing sole XR owner before frame submission.
+    void SetMenuSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {
+        if(Owner())menu_.SetSettingsStatus(status);
+    }
     bool RequestRecenter(){if(menu_only_||!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;

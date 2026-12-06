@@ -54,6 +54,8 @@ class DaytonaXrMenu {
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
+    DaytonaMenuSettingsStatus settings_=DaytonaMenuSettingsStatus::SessionOnly;
+    DaytonaMenuSettingsStatus uploaded_settings_=DaytonaMenuSettingsStatus::SessionOnly;
     void Describe(XrCompositionLayerQuad& layer) const noexcept {
         layer={XR_TYPE_COMPOSITION_LAYER_QUAD};
         layer.space=view_;layer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
@@ -64,6 +66,7 @@ class DaytonaXrMenu {
     }
 public:
     DaytonaXrMenu()=default;
+    void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,DaytonaMenuXrCalls calls={},
@@ -90,13 +93,13 @@ public:
         PFN_xrReleaseSwapchainImage release,XrCompositionLayerQuad& layer,
         DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
-        if(uploaded_&&flat_==flat&&scene_status_==status){Describe(layer);return DaytonaMenuFrameResult::Ready;}
+        if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_){Describe(layer);return DaytonaMenuFrameResult::Ready;}
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         context->GetDevice(device.GetAddressOf());
         if(!device)return DaytonaMenuFrameResult::Unavailable;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat,status);
+            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -123,7 +126,7 @@ public:
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok)return DaytonaMenuFrameResult::SessionError;
-        uploaded_=true;flat_=flat;scene_status_=status;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);

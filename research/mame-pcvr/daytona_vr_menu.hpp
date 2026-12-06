@@ -19,6 +19,18 @@ inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) 
     default:return "SCENE: NOT EVALUATED";
     }
 }
+// Persistence describes the local flat-HUD preference only, never
+// calibration or hardware acceptance. A failed save is visibly distinct.
+enum class DaytonaMenuSettingsStatus {SessionOnly,Ready,Saved,SaveFailed,Invalid};
+inline constexpr std::string_view DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus s) noexcept {
+    switch(s){
+    case DaytonaMenuSettingsStatus::Ready:return "SETTINGS: FILE READY";
+    case DaytonaMenuSettingsStatus::Saved:return "SETTINGS: SAVED";
+    case DaytonaMenuSettingsStatus::SaveFailed:return "SETTINGS: NOT SAVED";
+    case DaytonaMenuSettingsStatus::Invalid:return "SETTINGS: INVALID FILE";
+    default:return "SETTINGS: SESSION ONLY";
+    }
+}
 enum class DaytonaMenuAction { None, Changed, Recenter };
 // One physical F11 press yields at most one action, even if modifiers change
 // mid-press. Require release after focus loss. The menu itself closes on loss.
@@ -71,7 +83,8 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
     if(ch=='-')return {0,0,0,31,0,0,0};
     return {};
 }
-inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated){
+inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
+    DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -95,6 +108,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
     text(status==DaytonaSceneStatus::CalibrationRequired?"CTRL+F11  NEEDS CAMERA":"CTRL+F11  RECENTER",24,111,3,{240,244,249});
     text(flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF",24,144,3,{144,224,237});
+    const bool settings_warning=settings==DaytonaMenuSettingsStatus::SaveFailed||settings==DaytonaMenuSettingsStatus::Invalid;
+    text(DaytonaMenuSettingsLabel(settings),24,173,2,settings_warning?RGB{245,185,110}:RGB{185,195,208});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
     text(DaytonaSceneStatusLabel(status),24,226,2,{185,195,208});
     return pixels;
