@@ -53,19 +53,46 @@ inline bool XrCameraLocal(const XrPosef& anchor,const XrView& view,DaytonaEye& e
                     std::tan(double(f.angleDown)),std::tan(double(f.angleUp))};
     return NormalizeEye(e);
 }
+// Validate the enumerated game images before granting a native scene epoch.
+// The descriptor/owner checks match the per-frame copy contract. No image
+// is acquired here and the actual acquired pair is still checked at copy.
+inline bool DaytonaXrTargetTexture(ID3D11Texture2D* texture,ID3D11Device* device,
+    unsigned w,unsigned h,DXGI_FORMAT selected){
+    if(!texture||!device||!w||!h||!DaytonaXrColorFormat(selected))return false;
+    D3D11_TEXTURE2D_DESC desc{};texture->GetDesc(&desc);
+    ComPtr<ID3D11Device> owner;texture->GetDevice(owner.GetAddressOf());
+    return owner.Get()==device&&desc.Width==w&&desc.Height==h&&
+        desc.MipLevels==1&&desc.ArraySize==1&&desc.SampleDesc.Count==1&&desc.SampleDesc.Quality==0&&
+        desc.Usage==D3D11_USAGE_DEFAULT&&DaytonaXrColorResource(desc.Format,selected);
+}
+inline bool DaytonaXrTargetPairValid(const std::array<DaytonaXrTarget,2>& targets,ID3D11Device* device){
+    if(!device||FAILED(device->GetDeviceRemovedReason())||!targets[0].chain||!targets[1].chain||
+       targets[0].chain==targets[1].chain)return false;
+    // At most 64 runtime images per eye, already bounded by enumeration.
+    std::array<ID3D11Texture2D*,128> seen{};std::size_t used=0;
+    for(const auto& target:targets){
+        if(target.images.empty()||target.images.size()>64)return false;
+        for(const auto& image:target.images){
+            if(image.type!=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR||
+               !DaytonaXrTargetTexture(image.texture,device,target.width,target.height,target.format))return false;
+            for(std::size_t i=0;i<used;++i)if(seen[i]==image.texture)return false;
+            seen[used++]=image.texture;
+        }
+    }
+    return true;
+}
 inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
                             ID3D11DeviceContext* context,unsigned w,unsigned h,DXGI_FORMAT selected){
     if(!src||!dst||!context||src==dst)return false;
-    D3D11_TEXTURE2D_DESC a{},b{};src->GetDesc(&a);dst->GetDesc(&b);
+    D3D11_TEXTURE2D_DESC a{};src->GetDesc(&a);
     auto size=[&](const D3D11_TEXTURE2D_DESC& d){
         return d.Width==w&&d.Height==h&&d.MipLevels==1&&d.ArraySize==1&&
             d.SampleDesc.Count==1&&d.SampleDesc.Quality==0;
     };
-    if(!size(a)||!size(b)||a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM||
-       b.Usage!=D3D11_USAGE_DEFAULT||!DaytonaXrColorResource(b.Format,selected))return false;
-    ComPtr<ID3D11Device> ad,bd,cd;
-    src->GetDevice(ad.GetAddressOf());dst->GetDevice(bd.GetAddressOf());context->GetDevice(cd.GetAddressOf());
-    return ad.Get()==cd.Get()&&bd.Get()==cd.Get();
+    if(!size(a)||a.Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return false;
+    ComPtr<ID3D11Device> ad,cd;
+    src->GetDevice(ad.GetAddressOf());context->GetDevice(cd.GetAddressOf());
+    return cd&&ad.Get()==cd.Get()&&DaytonaXrTargetTexture(dst,cd.Get(),w,h,selected);
 }
 // Call only on the XR render thread with a running primary stereo session.
 // The lifecycle owner must recreate/stop on SessionError, and must not call
