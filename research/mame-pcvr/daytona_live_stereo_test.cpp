@@ -81,6 +81,17 @@ int main(){
     auto invalid=eyes;invalid[1].orientation_xyzw={0,0,0,0};
     CHECK(!BuildLiveStereo(*source,profile,invalid,packet)&&packet.frame==20);
     auto bad=profile;bad.axes={1,1,-3};CHECK(!BuildLiveStereo(*source,bad,eyes,packet));
+    // Exact signed-12-bit source window gate, not desktop pixel bounds.
+    bad=profile;bad.viewport={-2048,-100,2047,384};bad.center={-2048,2047};
+    CHECK(ValidateView(bad));
+    auto shifted=*source;shifted.polygons[0].viewport=bad.viewport;shifted.polygons[0].center=bad.center;
+    CHECK(BuildLiveStereo(shifted,bad,eyes,packet));
+    const auto prior_frame=packet.frame;
+    bad.viewport[2]=bad.viewport[0];shifted.polygons[0].viewport=bad.viewport;
+    CHECK(!ValidateView(bad)&&!BuildLiveStereo(shifted,bad,eyes,packet)&&packet.frame==prior_frame);
+    bad=profile;bad.viewport[3]=-1;CHECK(!ValidateView(bad));
+    bad=profile;bad.center[0]=2048;CHECK(!ValidateView(bad));
+    bad=profile;bad.viewport[0]=-2049;CHECK(!ValidateView(bad));
     bad=profile;bad.window=0;CHECK(!BuildLiveStereo(*source,bad,eyes,packet));
     auto broken=*source;broken.foreground.pop_back();CHECK(!BuildLiveStereo(broken,profile,eyes,packet));
     broken=*source;broken.polygons[0].vertices[0].z=std::numeric_limits<float>::infinity();

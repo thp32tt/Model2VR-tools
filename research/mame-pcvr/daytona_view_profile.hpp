@@ -20,6 +20,19 @@ struct DaytonaViewProfile {
     std::array<int,3> axes{};
     double units_per_m=0,near_m=0,far_m=0;
 };
+// MAME 0.289 model2_v.cpp Window Data (0x03) decodes both the
+// viewport and all four centers from signed 12-bit command coordinates.
+// Keep negative coordinates and off-center projection; do not impose the
+// visible 496x384 screen bounds on the original rasterizer window.
+inline bool DaytonaWindowCoordinatesRepresentable(const DaytonaViewProfile& p) noexcept {
+    for(int v:p.viewport)if(v< -2048||v>2047)return false;
+    for(int v:p.center)if(v< -2048||v>2047)return false;
+    return true;
+}
+inline bool DaytonaWindowKeyValid(const DaytonaViewProfile& p) noexcept {
+    return p.window>=0&&p.window<=255&&DaytonaWindowCoordinatesRepresentable(p)&&
+        p.viewport[0]<p.viewport[2]&&p.viewport[1]<p.viewport[3];
+}
 // Shared selection contract for the actual stereo producer and capture checker.
 inline bool SameDaytonaView(const DaytonaViewProfile& p,int window,
     const std::array<int,4>& viewport,const std::array<int,2>& center) noexcept {
@@ -30,7 +43,7 @@ inline bool DaytonaObjectFocusMatches(const DaytonaViewProfile& p,bool object,fl
 }
 inline bool Bounded(double x){return std::isfinite(x)&&std::abs(x)<=1e12;}
 inline bool ValidateView(const DaytonaViewProfile& p){
-    if(p.window<0||p.window>255||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
+    if(!DaytonaWindowKeyValid(p)||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
        std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6||
        !std::isfinite(p.units_per_m)||p.units_per_m<1e-6||p.units_per_m>1e9||
        !std::isfinite(p.near_m)||!std::isfinite(p.far_m)||

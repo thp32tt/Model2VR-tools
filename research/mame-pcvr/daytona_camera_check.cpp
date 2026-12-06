@@ -42,7 +42,8 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
             Group g;auto& p=g.p;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
             Require(next()&&ReadFields(line,tag,p.window,p.viewport[0],p.viewport[1],p.viewport[2],p.viewport[3],
                 p.center[0],p.center[1],g.kind,p.focus[0],p.focus[1],g.polys,g.corners,g.zmin,g.zmax)&&tag=="G"&&
-                p.window>=0&&p.window<=255&&g.kind<=2&&std::isfinite(p.focus[0])&&std::isfinite(p.focus[1])&&
+                p.window>=0&&p.window<=255&&DaytonaWindowCoordinatesRepresentable(ConvertDaytonaBridgeProfile(p))&&
+                g.kind<=2&&std::isfinite(p.focus[0])&&std::isfinite(p.focus[1])&&
                 std::isfinite(g.zmin)&&std::isfinite(g.zmax)&&g.zmin<=g.zmax&&g.polys>0&&g.polys<=total-sum&&
                 g.corners>=3*g.polys&&g.corners<=4*g.polys,"invalid camera group");
             sum+=g.polys;record.groups.push_back(g);
@@ -66,7 +67,7 @@ Match MatchRecord(const Record& r,const DaytonaViewProfile& p){
 }
 bool Candidate(const Record& r,const Group& g){
     const auto& p=g.p;
-    if(g.kind!=1||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
+    if(g.kind!=1||!DaytonaWindowKeyValid(ConvertDaytonaBridgeProfile(p))||!Bounded(p.focus[0])||!Bounded(p.focus[1])||
        std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6)return false;
     return MatchRecord(r,ConvertDaytonaBridgeProfile(p))==Match::Match;
 }

@@ -18,6 +18,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"calibration UNTESTED" in r.stdout
     run(valid.encode(), 0)
     run((valid + "\r\n").encode(), 0)
+    run(valid.replace("0 0 496 384 248 192", "-2048 -100 2047 384 -2048 2047").encode(), 0)
+    for bad_window in ("0 0 0 384 248 192", "0 0 496 -1 248 192",
+                       "-2049 0 496 384 248 192", "0 0 2048 384 248 192",
+                       "0 0 496 384 2048 192"):
+        run(valid.replace("0 0 496 384 248 192", bad_window).encode(), 1)
     for bad in ("", valid + " extra", valid + "\x00", valid.replace("1 2 -3", "1 1 -3"),
                 valid.replace("200 200", "0 200"), valid.replace(".01 100", "100 .01"),
                 valid.replace("1 .01 100", "nan .01 100"), valid.replace("1 0 0", "256 0 0", 1),
@@ -73,6 +78,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 raw.replace("2\t3\nG", "2\t4\nG", 1), raw.replace("BEGIN\t1", "BEGIN\t-1")):
         trace.write_bytes(bad.encode())
         cli("--inspect", trace, expected=1)
+    # Structurally authentic zero-area windows remain visible as rejected
+    # observations; impossible signed-12-bit fields reject the entire trace.
+    degenerate = raw.replace("0\t0\t495\t383", "0\t0\t0\t383", 1)
+    trace.write_bytes(degenerate.encode())
+    assert b"1\t1\tREJECTED" in cli("--inspect", trace)
+    cli(*args, expected=1)
+    assert not output.exists()
+    trace.write_bytes(raw.replace("0\t0\t495\t383", "-2049\t0\t495\t383", 1).encode())
+    assert not cli("--inspect", trace, expected=1)
     trace.write_bytes(raw.replace("G\t1\t", "G\t0\t").encode())
     assert b"1\t1\tREJECTED" in cli("--inspect", trace)
     cli(*args, expected=1)
