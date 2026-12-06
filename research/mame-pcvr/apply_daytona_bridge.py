@@ -72,7 +72,9 @@ def patch_dinput(original):
         "\t// take a guess at which axes might be pedals depending on type and remap onto negative half of range")
     return replace_once(s,"void dinput_joystick_device::configure(input_device &device)\n{",
         "void dinput_joystick_device::configure(input_device &device)\n{\n"
-        '\tosd_printf_verbose("DaytonaVR wheel candidate: %s\\n", id().c_str());').encode()
+        '\tosd_printf_verbose("DaytonaVR wheel candidate: %s\\n", id().c_str());\n'
+        '\tconst auto daytona_candidate_hex = model2vr_mame::DaytonaWheelIdHex(id());\n'
+        '\tif (!daytona_candidate_hex.empty()) osd_printf_verbose("DaytonaVR wheel candidate utf8_hex: %s\\n", daytona_candidate_hex.c_str());').encode()
 def patch_video(original):
     s=instrument(original).decode()
     s=replace_once(s,'#include "model2vr_scene_tap.hpp"',

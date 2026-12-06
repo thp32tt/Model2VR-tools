@@ -12,6 +12,7 @@ param(
     [string]$NativeInputProfile,
     [string]$CaptureDirectory,
     [string]$WheelProbeId,
+    [string]$WheelProbeIdHex,
     [ValidateRange(0,86400)][int]$DriveStartSeconds=0,
     [ValidateRange(0,86400)][int]$CameraStartSeconds=0,
     [ValidateRange(1,60)][int]$CameraSampleParses=60,
@@ -27,6 +28,17 @@ function Get-LocalPath([string]$Path,[bool]$Directory) {
         throw "Not the required local file/directory: $Path"
     }
     return $item.FullName
+}
+# ASCII candidate IDs avoid console code-page corruption at discovery.
+function Convert-DaytonaWheelIdHex([string]$Hex) {
+    if ($Hex -cnotmatch '\A(?:[0-9a-fA-F]{2}){1,1024}\z') { throw 'Invalid wheel candidate hex; expected 1-1024 complete bytes.' }
+    $bytes=[byte[]]::new($Hex.Length/2)
+    for ($i=0; $i -lt $bytes.Length; ++$i) {
+        $bytes[$i]=[Convert]::ToByte($Hex.Substring($i*2,2),16)
+    }
+    $id=[Text.UTF8Encoding]::new($false,$true).GetString($bytes)
+    if ($id -match '[\x00-\x1f\x7f]') { throw 'Wheel candidate identity contains a control byte.' }
+    return $id
 }
 # A developer build without packaging metadata remains usable, but never
 # claims package integrity. Packaged launches validate the exact manifest
@@ -94,6 +106,11 @@ if ($package) {
     Write-Host "Package integrity checked: $($package.Revision), $($package.Files) files (local hashes, not a signature)."
 }
 if ($VerifyPackageOnly) { return }
+if ($PSBoundParameters.ContainsKey('WheelProbeIdHex')) {
+    if ($PSBoundParameters.ContainsKey('WheelProbeId')) { throw 'Choose one wheel probe identity representation, not both.' }
+    $WheelProbeId=Convert-DaytonaWheelIdHex $WheelProbeIdHex
+}
+if ($PSBoundParameters.ContainsKey('WheelProbeId') -and [string]::IsNullOrEmpty($WheelProbeId)) { throw 'Explicit wheel probe identity cannot be empty.' }
 $exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
 $roms=Get-LocalPath $RomPath $true
 if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, not both.' }
@@ -358,10 +375,13 @@ try {
         $previousPreference=$ErrorActionPreference
         try {
             $ErrorActionPreference='Continue'
+            # A failed native invocation must not reuse the earlier ROM audit's exit code.
+            $global:LASTEXITCODE=$null
             & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose 2>&1 |
                 ForEach-Object { $_.ToString() } |
                 Tee-Object -FilePath (Join-Path $CaptureDirectory 'game-verbose.log') -ErrorAction Stop
-            $gameExit=$LASTEXITCODE
+            $gameExit=$global:LASTEXITCODE
+            if ($null -eq $gameExit) { throw 'Native game invocation did not supply an exit code.' }
         } finally { $ErrorActionPreference=$previousPreference }
     } else {
         & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose

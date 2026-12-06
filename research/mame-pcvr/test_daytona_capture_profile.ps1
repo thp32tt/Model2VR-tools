@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -23,6 +23,15 @@ try {
     $null=New-Item -ItemType Directory -Path $root
     $CaptureDirectory=Join-Path $root 'capture'
     $null=New-Item -ItemType Directory -Path $CaptureDirectory
+    if ((Convert-DaytonaWheelIdHex '4578616374204944') -cne 'Exact ID' -or
+        (Convert-DaytonaWheelIdHex '2020EAB0802020') -cne ('  '+[char]0xAC00+'  ') -or
+        (Convert-DaytonaWheelIdHex '65cc81') -cne ('e'+[char]0x0301)) { throw 'Candidate hex identity changed' }
+    foreach ($badHex in @('','1','gg','00','7f','ff','c080','eda080',('61'*1025))) {
+        $rejected=$false
+        try { $null=Convert-DaytonaWheelIdHex $badHex } catch { $rejected=$true }
+        if (!$rejected) { throw 'Invalid candidate hex admitted' }
+    }
+    if ((Convert-DaytonaWheelIdHex ('61'*1024)).Length -ne 1024) { throw 'Valid candidate identity limit rejected' }
     $startMarker=Join-Path $CaptureDirectory 'capture-start.txt'
     $exitMarker=Join-Path $CaptureDirectory 'capture-exit.txt'
     Write-CaptureRunMarker $startMarker 'start' 'Capture' $null
