@@ -88,6 +88,25 @@ $managed=@(
     'MODEL2VR_MAME_DRIVE_TRACE','MODEL2VR_MAME_SCENE_TRACE'
 )
 $saved=@{}
+$captureProfileHashes=@{}
+# Static profiles used for a capture are copied before starting the game.
+# Never silently report against a later edit of the operator's original.
+function Copy-CaptureProfile([string]$Source,[string]$Name) {
+    $dest=Join-Path $CaptureDirectory $Name
+    [IO.File]::Copy($Source,$dest,$false)
+    $captureProfileHashes[$dest]=(Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+    return $dest
+}
+function Test-CaptureProfile([string]$Path) {
+    try {
+        if ($captureProfileHashes.ContainsKey($Path) -and
+            (Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash -eq $captureProfileHashes[$Path]) {
+            return $true
+        }
+    } catch {}
+    Write-Warning "Capture profile missing or changed since preflight: $Path; profile-dependent report skipped."
+    return $false
+}
 foreach ($name in $managed) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
 function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
     if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
@@ -99,6 +118,30 @@ try {
     & $exe -verifyroms daytona -rompath $roms
     if ($LASTEXITCODE -ne 0) { throw "Original Daytona ROM audit failed ($LASTEXITCODE). No game or VR session started." }
     if ($VerifyOnly) { return }
+
+    if ($CaptureDirectory) {
+        $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
+        if ($CameraProfile) {
+            $CameraProfile=Copy-CaptureProfile $CameraProfile 'camera-profile-used.txt'
+            & $cameraCheck $CameraProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied camera profile failed validation. No game or VR session started.' }
+        }
+        if ($WheelProfile) {
+            $WheelProfile=Copy-CaptureProfile $WheelProfile 'wheel-profile-used.txt'
+            & $calibrator --validate $WheelProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+        }
+        if ($NativeInputProfile) {
+            $NativeInputProfile=Copy-CaptureProfile $NativeInputProfile 'native-input-profile-used.txt'
+            & $calibrator --validate-native $NativeInputProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
+        }
+        if ($captureProfileHashes.Count -gt 0) {
+            $captureProfileHashes.GetEnumerator() | Sort-Object Name |
+                ForEach-Object { "$($_.Value)  $([IO.Path]::GetFileName($_.Key))" } |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'profile-sha256.txt') -Encoding ASCII
+        }
+    }
 
     if ($Mode -eq 'VR') {
         Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
@@ -112,7 +155,6 @@ try {
     if ($NativeInputProfile) { Set-TestEnv 'DAYTONAVR_INPUT_PROFILE' $NativeInputProfile }
 
     if ($CaptureDirectory) {
-        $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
         Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_TRACE' (Join-Path $CaptureDirectory 'camera.tsv')
         Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_START_SECONDS' ([string]$CameraStartSeconds)
         Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES' ([string]$CameraSampleParses)
@@ -193,13 +235,13 @@ try {
         $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
         Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt')
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
-        if ($Mode -eq 'VR') {
+        if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
         }
         if ($WheelProbeId) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
-            if ($WheelProfile) {
+            if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
             }
         }
