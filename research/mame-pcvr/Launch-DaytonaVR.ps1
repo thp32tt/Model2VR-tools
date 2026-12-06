@@ -133,8 +133,12 @@ if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires 
 if (($WheelProbeId -or $DriveStartSeconds -or $CameraStartSeconds -or $CameraSampleParses -ne 60) -and !$CaptureDirectory) {
     throw 'Wheel probe, delayed capture and camera sampling options require a new output directory.'
 }
-if ($WheelProbeId -and ($WheelProbeId.Length -gt 1024 -or $WheelProbeId -match '[\x00-\x1f\x7f]')) {
-    throw 'Use the exact single-line DirectInput device ID from the verbose log.'
+if ($WheelProbeId) {
+    # Native identity is UTF-8 bytes, not UTF-16 character count.
+    $probeBytes=[Text.UTF8Encoding]::new($false,$true).GetByteCount($WheelProbeId)
+    if ($probeBytes -gt 1024 -or $WheelProbeId -match '[\x00-\x1f\x7f]') {
+        throw 'Use the exact single-line DirectInput device ID from the verbose log (at most 1024 UTF-8 bytes).'
+    }
 }
 if ($CaptureDirectory) {
     $driveCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaDriveCheck.exe') $false
@@ -209,7 +213,7 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
             $axes.Clear()
             $effects.Clear()
             $advertised=$header.Groups[2].Value -eq '1'
-            $active=$header.Groups[1].Value -ceq $ExpectedId
+            $active=[string]::Equals($header.Groups[1].Value,$ExpectedId,[StringComparison]::Ordinal)
             if ($active) { $block.Add($line) }
             continue
         }
@@ -402,7 +406,7 @@ try {
         if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
             try {
                 $selectedId=Get-SelectedCaptureId $WheelProfile
-                if (!$WheelProbeId -or $selectedId -cne $WheelProbeId) {
+                if (!$WheelProbeId -or ![string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) {
                     Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt'
                 }
             } catch { Write-Warning "Selected-device FFB observation unavailable: $_" }
@@ -411,7 +415,7 @@ try {
         if ($WheelProbeId -or $WheelProfile) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
-            if ($selectedId -and (!$WheelProbeId -or $selectedId -ceq $WheelProbeId) -and (Test-CaptureProfile $WheelProfile)) {
+            if ($selectedId -and (!$WheelProbeId -or [string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
             } elseif ($WheelProfile) {
                 Write-Warning 'Selected profile and probe identity not confirmed equal; mapped preview skipped.'
