@@ -267,6 +267,18 @@ int main(){
         {std::ofstream out(path,std::ios::binary);
          out<<"Exact Selected ID\r\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1\n";
          CHECK(out.good());}
+        // A real read-only stream cannot persist a probe header/row.
+#ifdef _WIN32
+        auto* read_only=_wfopen(path.c_str(),L"rb");
+#else
+        auto* read_only=std::fopen(path.c_str(),"rb");
+#endif
+        CHECK(read_only);
+        DaytonaWheelProbe failing(read_only,"ID");
+        DaytonaWheelProbeReport failure_report;
+        CHECK(!failing.Publish("ID",axes,13,0,7,now));
+        CHECK(failing.Finish(failure_report)&&failure_report.status==DaytonaWheelProbeTerminal::WriteFailed&&failure_report.rows==0);
+        std::fclose(read_only);
         const SelectedWheelState loaded(SelectedWheelProfile::Read(path));
         CHECK(loaded.SelectedId()=="Exact Selected ID");
         CHECK(ResolveDaytonaWheelProbeId(nullptr,loaded.SelectedId())=="Exact Selected ID");
@@ -319,7 +331,11 @@ int main(){
         "5\t51\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
         "6\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
-    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    CHECK(!std::fgets(line,sizeof(line),f));
+    DaytonaWheelProbeReport rewind_report;
+    CHECK(probe.Finish(rewind_report)&&rewind_report.status==DaytonaWheelProbeTerminal::ClockRewind&&
+        rewind_report.rows==6&&rewind_report.live_rows==5);
+    std::fclose(f);
     f=std::tmpfile();CHECK(f);
     DaytonaWheelProbe gap(f,"ID");
     CHECK(gap.Publish("ID",axes,13,0,7,now));
@@ -375,7 +391,6 @@ int main(){
     CHECK(fenced.Finish(report)&&report.status==Terminal::Sealed&&report.rows==6&&report.live_rows==4);
     CHECK(!fenced.Finish(report)&&!fenced.Publish("ID",axes,13,0,7,ms(263))&&!fenced.Lost("ID",ms(264)));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
-    CHECK(probe.Finish(report)&&report.status==Terminal::ClockRewind&&report.rows==6&&report.live_rows==5);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");
