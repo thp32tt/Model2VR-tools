@@ -30,6 +30,12 @@ function Get-LocalPath([string]$Path,[bool]$Directory) {
     }
     return $item.FullName
 }
+# Every native audit/check/game result must be fresh. A missing result
+# must never inherit a previous successful executable's status.
+function Get-DaytonaNativeExit([string]$Operation) {
+    if ($null -eq $global:LASTEXITCODE) { throw "Native $Operation did not supply an exit code." }
+    return [int]$global:LASTEXITCODE
+}
 # ASCII candidate IDs avoid console code-page corruption at discovery.
 function Convert-DaytonaWheelIdHex([string]$Hex) {
     if ($Hex -cnotmatch '\A(?:[0-9a-fA-F]{2}){1,1024}\z') { throw 'Invalid wheel candidate hex; expected 1-1024 complete bytes.' }
@@ -120,8 +126,9 @@ if ($Mode -eq 'VR' -or $Mode -eq 'VRMenu') {
         if (!$CameraProfile) { throw 'VR requires an explicitly calibrated Daytona camera profile.' }
         $CameraProfile=Get-LocalPath $CameraProfile $false
         $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
+        $global:LASTEXITCODE=$null
         & $cameraCheck $CameraProfile
-        if ($LASTEXITCODE -ne 0) { throw 'Invalid camera profile. No game or VR session started.' }
+        if ((Get-DaytonaNativeExit 'camera validation') -ne 0) { throw 'Invalid camera profile. No game or VR session started.' }
     } elseif ($CameraProfile -or $Preclip) {
         throw 'VRMenu accepts no camera profile or preclip; game projection remains disabled.'
     }
@@ -138,14 +145,16 @@ if ($Mode -eq 'VR' -or $Mode -eq 'VRMenu') {
 if ($WheelProfile) {
     $WheelProfile=Get-LocalPath $WheelProfile $false
     $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false
+    $global:LASTEXITCODE=$null
     & $calibrator --validate $WheelProfile
-    if ($LASTEXITCODE -ne 0) { throw 'Invalid selected wheel profile. No game or VR session started.' }
+    if ((Get-DaytonaNativeExit 'wheel validation') -ne 0) { throw 'Invalid selected wheel profile. No game or VR session started.' }
 }
 if ($NativeInputProfile) {
     $NativeInputProfile=Get-LocalPath $NativeInputProfile $false
     $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false
+    $global:LASTEXITCODE=$null
     & $calibrator --validate-native $NativeInputProfile
-    if ($LASTEXITCODE -ne 0) { throw 'Invalid native MAME input profile. No game or VR session started.' }
+    if ((Get-DaytonaNativeExit 'native input validation') -ne 0) { throw 'Invalid native MAME input profile. No game or VR session started.' }
 }
 if ($Mode -eq 'Capture' -and !$CaptureDirectory) { throw 'Capture mode requires a new output directory.' }
 if (($WheelProbeId -or $DriveStartSeconds -or $CameraStartSeconds -or $CameraSampleParses -ne 60 -or $CaptureSeconds) -and !$CaptureDirectory) {
@@ -339,8 +348,10 @@ function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
 Push-Location $PSScriptRoot
 try {
     foreach ($name in $managed) { Set-TestEnv $name $null }
+    $global:LASTEXITCODE=$null
     & $exe -verifyroms daytona -rompath $roms
-    if ($LASTEXITCODE -ne 0) { throw "Original Daytona ROM audit failed ($LASTEXITCODE). No game or VR session started." }
+    $auditExit=Get-DaytonaNativeExit 'ROM audit'
+    if ($auditExit -ne 0) { throw "Original Daytona ROM audit failed ($auditExit). No game or VR session started." }
     if ($VerifyOnly) { return }
 
     if ($CaptureDirectory) {
@@ -352,18 +363,21 @@ try {
         }
         if ($CameraProfile) {
             $CameraProfile=Copy-CaptureProfile $CameraProfile 'camera-profile-used.txt'
+            $global:LASTEXITCODE=$null
             & $cameraCheck $CameraProfile
-            if ($LASTEXITCODE -ne 0) { throw 'Copied camera profile failed validation. No game or VR session started.' }
+            if ((Get-DaytonaNativeExit 'copied camera validation') -ne 0) { throw 'Copied camera profile failed validation. No game or VR session started.' }
         }
         if ($WheelProfile) {
             $WheelProfile=Copy-CaptureProfile $WheelProfile 'wheel-profile-used.txt'
+            $global:LASTEXITCODE=$null
             & $calibrator --validate $WheelProfile
-            if ($LASTEXITCODE -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+            if ((Get-DaytonaNativeExit 'copied wheel validation') -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
         }
         if ($NativeInputProfile) {
             $NativeInputProfile=Copy-CaptureProfile $NativeInputProfile 'native-input-profile-used.txt'
+            $global:LASTEXITCODE=$null
             & $calibrator --validate-native $NativeInputProfile
-            if ($LASTEXITCODE -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
+            if ((Get-DaytonaNativeExit 'copied native input validation') -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
         }
         if ($captureProfileHashes.Count -gt 0) {
             $captureProfileHashes.GetEnumerator() | Sort-Object Name |
@@ -424,8 +438,7 @@ try {
                     Write-BoundedCaptureLine $verboseLog $line
                     $line
                 }
-            $gameExit=$global:LASTEXITCODE
-            if ($null -eq $gameExit) { throw 'Native game invocation did not supply an exit code.' }
+            $gameExit=Get-DaytonaNativeExit 'game invocation'
         } finally {
             $ErrorActionPreference=$previousPreference
             Close-BoundedCaptureLog $verboseLog
@@ -434,8 +447,9 @@ try {
             Write-Warning "Verbose log incomplete ($($verboseLog.Status)); FFB log reports skipped. Native game exit is unchanged."
         }
     } else {
+        $global:LASTEXITCODE=$null
         & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
-        $gameExit=$LASTEXITCODE
+        $gameExit=Get-DaytonaNativeExit 'game invocation'
     }
     if ($CaptureDirectory) {
         try {
@@ -448,8 +462,9 @@ try {
             $previousPreference=$ErrorActionPreference
             try {
                 $ErrorActionPreference='Continue'
+                $global:LASTEXITCODE=$null
                 $driveReport=@(& $driveCheck $timeline 2>&1)
-                $driveExit=$LASTEXITCODE
+                $driveExit=Get-DaytonaNativeExit 'drive report'
                 if ($driveExit -eq 0) {
                     $driveReport | ForEach-Object { $_.ToString() } |
                         Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
@@ -476,8 +491,9 @@ try {
             $previousPreference=$ErrorActionPreference
             try {
                 $ErrorActionPreference='Continue'
+                $global:LASTEXITCODE=$null
                 $lines=@(& $Tool @Arguments 2>&1)
-                $code=$LASTEXITCODE
+                $code=Get-DaytonaNativeExit 'capture report'
                 if ($code -ne 0) { Write-Warning "Capture report rejected ($code): $Trace"; return }
                 $lines | ForEach-Object { $_.ToString() } |
                     Set-Content -LiteralPath $Report -Encoding UTF8 -ErrorAction Stop

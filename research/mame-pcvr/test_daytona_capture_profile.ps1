@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -32,6 +32,22 @@ try {
         if (!$rejected) { throw 'Invalid candidate hex admitted' }
     }
     if ((Convert-DaytonaWheelIdHex ('61'*1024)).Length -ne 1024) { throw 'Valid candidate identity limit rejected' }
+    # Actual Windows native exit propagation plus missing-result fail closed.
+    $global:LASTEXITCODE=$null
+    $rejected=$false
+    try { $null=Get-DaytonaNativeExit 'fixture' } catch { $rejected=$true }
+    if (!$rejected) { throw 'Missing native exit was admitted' }
+    if ($env:OS -eq 'Windows_NT') {
+        & $env:ComSpec /d /c 'exit 7'
+        if ((Get-DaytonaNativeExit 'fixture') -ne 7) { throw 'Native failure exit lost' }
+        $global:LASTEXITCODE=$null
+        & $env:ComSpec /d /c 'exit 0'
+        if ((Get-DaytonaNativeExit 'fixture') -ne 0) { throw 'Native success exit lost' }
+        $global:LASTEXITCODE=$null
+        $rejected=$false
+        try { $null=Get-DaytonaNativeExit 'fixture' } catch { $rejected=$true }
+        if (!$rejected) { throw 'Earlier native success leaked' }
+    }
     $timed=@(Get-DaytonaCaptureArguments 90 $CaptureDirectory)
     if ($timed.Count -ne 4 -or $timed[0] -cne '-seconds_to_run' -or $timed[1] -cne '90' -or
         $timed[2] -cne '-snapshot_directory' -or $timed[3] -cne (Join-Path $CaptureDirectory 'snap') -or
