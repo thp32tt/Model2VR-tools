@@ -223,6 +223,27 @@ int main(){
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone -0.01 0 0").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0.3").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0 extra").mode==SelectedWheelMode::Invalid);
+    // The native sink uses the exact validated profile bytes only when
+    // a trace was requested without an explicit calibration-device ID.
+    {
+        const auto root=std::filesystem::temp_directory_path()/
+            ("daytona-probe-profile-"+std::to_string(SelectedWheelState::Clock::now().time_since_epoch().count()));
+        CHECK(std::filesystem::create_directory(root));
+        struct Cleanup {std::filesystem::path root;~Cleanup(){std::error_code ec;std::filesystem::remove_all(root,ec);}} cleanup{root};
+        const auto path=root/"wheel.txt";
+        {std::ofstream out(path,std::ios::binary);
+         out<<"Exact Selected ID\r\n0 1 2 -65536 0 65536 0 -65536 65536 -65536 65536 -1 -1 -1 -1 -1 -1 -1\n";
+         CHECK(out.good());}
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,path.c_str())=="Exact Selected ID");
+        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",path.c_str())=="Other exact ID");
+        CHECK(ResolveDaytonaWheelProbeId("",path.c_str()).empty());
+        CHECK(ResolveDaytonaWheelProbeId("bad\tid",path.c_str()).empty());
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,nullptr).empty());
+        {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"Exact Selected ID\ninvalid\n";CHECK(out.good());}
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,path.c_str()).empty());
+        CHECK(ResolveDaytonaWheelProbeId("Other exact ID",path.c_str())=="Other exact ID");
+        CHECK(ResolveDaytonaWheelProbeId(nullptr,(root/"missing.txt").c_str()).empty());
+    }
     CHECK(SelectedWheelState{}.Read().mode==SelectedWheelMode::Native);
     auto* f=std::tmpfile();CHECK(f);
     DaytonaCabinetTrace trace(f);
