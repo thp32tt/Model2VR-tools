@@ -203,7 +203,24 @@ try {
     )) {
         [IO.File]::WriteAllText($log,$badTerminal,$utf8)
         if ($null -ne (Get-DaytonaWheelTerminal $log 'complete')) { throw "Malformed wheel terminal admitted: $badTerminal" }
+        # Exclusive access immediately after a rejected parse detects a leaked
+        # ReadLines enumerator; do not rely on garbage collection or cleanup retries.
+        $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $exclusive.Dispose()
     }
+    [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
+    if ($null -ne (Get-DaytonaWheelTerminal $log 'complete')) { throw 'Malformed UTF-8 log admitted' }
+    $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $exclusive.Dispose()
+    # FFB parser throws after 16 complete observations; exception must also
+    # release the underlying reader and leave the raw evidence intact.
+    $tooMany=@(foreach ($n in 1..17) { @($header,$axis)+$effects+@($end) })
+    [IO.File]::WriteAllLines($log,[string[]]$tooMany,$utf8)
+    $rejected=$false
+    try { $null=Get-DaytonaFfbObservation $log 'Exact ID' } catch { $rejected=$true }
+    if (!$rejected) { throw 'FFB observation limit not enforced' }
+    $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+    $exclusive.Dispose()
     foreach ($validTerminal in @(
         $wheelTerminal.Replace('SEALED rows=3 live_rows=2','NO_LIVE_SAMPLES rows=1 live_rows=0'),
         $wheelTerminal.Replace('SEALED rows=3 live_rows=2','ROW_LIMIT rows=8192 live_rows=8192'),
