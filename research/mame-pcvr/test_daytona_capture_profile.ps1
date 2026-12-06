@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -23,6 +23,22 @@ try {
     $null=New-Item -ItemType Directory -Path $root
     $CaptureDirectory=Join-Path $root 'capture'
     $null=New-Item -ItemType Directory -Path $CaptureDirectory
+    $startMarker=Join-Path $CaptureDirectory 'capture-start.txt'
+    $exitMarker=Join-Path $CaptureDirectory 'capture-exit.txt'
+    Write-CaptureRunMarker $startMarker 'start' 'Capture' $null
+    $startText=[IO.File]::ReadAllText($startMarker)
+    if ($startText -notmatch '(?m)^phase=start$' -or $startText -notmatch '(?m)^game_exit_code=UNKNOWN$' -or
+        (Test-Path -LiteralPath $exitMarker)) { throw 'Start marker falsely asserts completion' }
+    Write-CaptureRunMarker $exitMarker 'returned' 'Capture' 7
+    $exitText=[IO.File]::ReadAllText($exitMarker)
+    if ($exitText -notmatch '(?m)^phase=returned$' -or $exitText -notmatch '(?m)^game_exit_code=7$' -or
+        $exitText -notmatch '(?m)^scope=process_invocation_only_not_rom_or_hardware_pass$') { throw 'Exit marker lost native exit evidence' }
+    $rejected=$false
+    try { Write-CaptureRunMarker $exitMarker 'returned' 'Capture' 0 } catch { $rejected=$true }
+    if (!$rejected -or [IO.File]::ReadAllText($exitMarker) -cne $exitText) { throw 'Exit marker overwritten' }
+    $rejected=$false
+    try { Write-CaptureRunMarker (Join-Path $CaptureDirectory 'invalid.txt') 'returned' 'Capture' $null } catch { $rejected=$true }
+    if (!$rejected -or (Test-Path -LiteralPath (Join-Path $CaptureDirectory 'invalid.txt'))) { throw 'Unknown native exit reported as returned' }
     $captureProfileHashes=@{}
     $source=Join-Path $root ('wheel-'+[char]0xAC00+'.txt')
     [IO.File]::WriteAllText($source,'original')

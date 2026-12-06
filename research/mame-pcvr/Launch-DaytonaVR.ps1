@@ -179,6 +179,25 @@ function Test-CaptureProfile([string]$Path) {
     Write-Warning "Capture profile missing or changed since preflight: $Path; profile-dependent report skipped."
     return $false
 }
+# A start marker means launch was attempted, not that MAME booted.
+# A separate exclusive exit marker means the native invocation returned;
+# missing exit is unknown (including killed launcher or failed log pipe).
+function Write-CaptureRunMarker([string]$Path,[string]$Phase,[string]$LaunchMode,[Nullable[int]]$ExitCode) {
+    if ($LaunchMode -cnotin @('Desktop','Capture','VR','VRMenu')) { throw 'Invalid capture launch mode.' }
+    if ($Phase -ceq 'start') {
+        if ($null -ne $ExitCode) { throw 'Start marker cannot contain an exit code.' }
+        $detail='game_exit_code=UNKNOWN'
+    } elseif ($Phase -ceq 'returned') {
+        if ($null -eq $ExitCode) { throw 'Returned marker requires the native exit code.' }
+        $detail='game_exit_code='+([int]$ExitCode).ToString([Globalization.CultureInfo]::InvariantCulture)
+    } else { throw 'Invalid capture marker phase.' }
+    $stamp=[DateTime]::UtcNow.ToString('o',[Globalization.CultureInfo]::InvariantCulture)
+    $body="schema=DAYTONA_CAPTURE_RUN1`nphase=$Phase`nmode=$LaunchMode`nutc=$stamp`n$detail`nscope=process_invocation_only_not_rom_or_hardware_pass`n"
+    $bytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($body)
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush() }
+    finally { $stream.Dispose() }
+}
 # Decode the same bounded byte identity as the native selected profile.
 # Do not trim whitespace or strip a BOM; both would change the native ID.
 function Get-SelectedCaptureId([string]$Path) {
@@ -332,6 +351,7 @@ try {
     }
     Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
     if ($CaptureDirectory) {
+        Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-start.txt') 'start' $Mode $null
         # PowerShell 5.1 can represent native stderr as ErrorRecord objects.
         # Do not abort the actual game merely because it prints diagnostics.
         # Tee failures, unlike native stderr, must still stop the launcher.
@@ -348,6 +368,9 @@ try {
         $gameExit=$LASTEXITCODE
     }
     if ($CaptureDirectory) {
+        try {
+            Write-CaptureRunMarker (Join-Path $CaptureDirectory 'capture-exit.txt') 'returned' $Mode $gameExit
+        } catch { Write-Warning "Capture exit marker unavailable: $_" }
         # Evidence checks never replace the actual game exit code. A missing
         # or invalid optional capture is not evidence of a successful trace.
         $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
