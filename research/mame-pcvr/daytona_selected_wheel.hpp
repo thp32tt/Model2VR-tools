@@ -134,6 +134,8 @@ private:
     unsigned last_button_count_=0;
     bool suspended_=false;
     Clock::time_point admission_floor_=Clock::time_point::min();
+    Clock::time_point revocation_floor_=Clock::time_point::min();
+    bool revoked_=false;
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
     std::size_t gear_count_=0;
     Clock::time_point gear_first_{};
@@ -144,7 +146,8 @@ private:
     // Revocation timestamps survive Clear(): a poll started before a loss,
     // expired read or reset must not restore input after that boundary.
     void RevokeAt(Clock::time_point now)noexcept {
-        admission_floor_=std::max(admission_floor_,now);Clear();
+        admission_floor_=std::max(admission_floor_,now);
+        revocation_floor_=std::max(revocation_floor_,now);revoked_=true;Clear();
     }
     bool SampleExpired(Clock::time_point now)const noexcept {
         return sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250));
@@ -186,10 +189,9 @@ public:
         if(suspended_==suspended)return;
         suspended_=suspended;RevokeAt(now);
     }
-    bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
-                 std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
-        if(!Matches(id))return false;
-        std::lock_guard<std::mutex> lock(mutex_);
+private:
+    bool PublishLocked(const std::array<std::int32_t,8>& axes,std::uint8_t available,
+                       std::uint32_t buttons,unsigned button_count,Clock::time_point now){
         // Reject samples timestamped before the latest pause/resume boundary,
         // even if their producer was delayed while waiting for this mutex.
         if(suspended_||now<admission_floor_)return false;
@@ -220,24 +222,37 @@ public:
         }
         sample_=next;last_=now;last_available_=available;last_button_count_=count;return true;
     }
-    SelectedWheelSample ReadCabinet(bool commit,Clock::time_point now=Clock::now()){
+public:
+    bool Publish(std::string_view id,const std::array<std::int32_t,8>& axes,std::uint8_t available,
+                 std::uint32_t buttons,unsigned button_count,Clock::time_point now=Clock::now()){
+        if(!Matches(id))return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        return PublishLocked(axes,available,buttons,button_count,now);
+    }
+    // Production reads take their clock sample under the same mutex as the
+    // provider publication. A timestamp captured before lock contention can
+    // otherwise precede a newer valid poll and falsely revoke that input.
+    // Explicit timestamps remain available for deterministic fixtures.
+    SelectedWheelSample ReadCabinet(bool commit,Clock::time_point now=Clock::time_point::min()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0};
         std::lock_guard<std::mutex> lock(mutex_);
+        if(now==Clock::time_point::min())now=Clock::now();
         if(!commit)return SampleExpired(now)||GearExpired(now)?PreviewExpired():sample_;
         // Analog and gear reads share the same admission boundary. An
         // expired gear journal must not leave accelerator/steering live.
         Expire(now);ExpireGear(now);
         return sample_;
     }
-    SelectedWheelSample Read(Clock::time_point now=Clock::now()){
+    SelectedWheelSample Read(Clock::time_point now=Clock::time_point::min()){
         return ReadCabinet(true,now);
     }
     // ADC reads never consume the journal. Debugger reads may inspect it,
     // but only a normal emulated gearbox read commits consumption.
-    SelectedWheelGearBatch ReadGear(bool consume=true,Clock::time_point now=Clock::now()){
+    SelectedWheelGearBatch ReadGear(bool consume=true,Clock::time_point now=Clock::time_point::min()){
         SelectedWheelGearBatch batch;
         if(profile_.mode!=SelectedWheelMode::Explicit){batch.sample=Read(now);return batch;}
         std::lock_guard<std::mutex> lock(mutex_);
+        if(now==Clock::time_point::min())now=Clock::now();
         if(!consume&&(SampleExpired(now)||GearExpired(now))){
             batch.sample=PreviewExpired();return batch;
         }
@@ -264,12 +279,17 @@ public:
                          std::uint8_t available,std::uint32_t buttons,unsigned button_count,
                          Clock::time_point started,Clock::time_point finished){
         if(!Matches(id))return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        // Equal clock ticks cannot establish that a poll began after loss,
+        // reset, pause or expiry. Reject that ambiguous in-flight poll; a
+        // strictly later poll may re-arm. Do not let obsolete failures clear
+        // a newer generation either. Admission and publication are atomic.
+        if(suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
         if(!PollTimely(started,finished)){
-            std::lock_guard<std::mutex> lock(mutex_);
-            if(started>=admission_floor_)RevokeAt(std::max(started,finished));
+            RevokeAt(std::max(started,finished));
             return false;
         }
-        return Publish(id,axes,available,buttons,button_count,started);
+        return PublishLocked(axes,available,buttons,button_count,started);
     }
 };
 // Read-only calibration of an explicitly selected existing DirectInput device.
@@ -318,7 +338,7 @@ private:
         // The provider may reacquire inside the same poll. Do not restore
         // calibration evidence from a poll that began before a loss or
         // newer observation. Do not poison the trace on a stale callback.
-        if(from_poll&&seen_&&started<observed_)return false;
+        if(from_poll&&seen_&&(started<observed_||(!live_&&started==observed_)))return false;
         if(seen_&&now<observed_)return Fail(DaytonaWheelProbeTerminal::ClockRewind);
         if(!seen_)origin_=now;
         const bool gap=seen_&&live_&&live&&(now-observed_>std::chrono::milliseconds(250)||

@@ -146,15 +146,38 @@ int main(){
     lost_boundary.Lost(p.id,boundary);
     CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,t,boundary));
     CHECK(!lost_boundary.Read(boundary).fresh);
-    CHECK(lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary));
+    // A provider poll at exactly the loss tick is ambiguous, even when
+    // it completes later. Only a strictly later start can re-arm.
+    CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary));
+    CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary+std::chrono::milliseconds(1)));
+    const auto rearmed=boundary+std::chrono::milliseconds(1);
+    CHECK(lost_boundary.PublishFromPoll(p.id,axes,13,64,7,rearmed,rearmed));
     lost_boundary.Lost(p.id,t);
     CHECK(!lost_boundary.Publish(p.id,axes,0,0,0,t));
-    CHECK(lost_boundary.Read(boundary).fresh);
-    const auto expired=boundary+std::chrono::milliseconds(251);
+    CHECK(lost_boundary.Read(rearmed).fresh);
+    const auto expired=rearmed+std::chrono::milliseconds(251);
     CHECK(!lost_boundary.Read(expired).fresh);
     CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,expired-std::chrono::milliseconds(1)));
     CHECK(!lost_boundary.Read(expired).fresh);
     CHECK(lost_boundary.Publish(p.id,axes,13,0,7,expired));
+    // Actual provider start/end admission is fenced at every reset and
+    // resume boundary, including equal ticks and obsolete failed polls.
+    SelectedWheelState exact_boundary(p);
+    CHECK(exact_boundary.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    exact_boundary.ResetGear(boundary);
+    CHECK(!exact_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary));
+    CHECK(exact_boundary.PublishFromPoll(p.id,axes,13,0,7,rearmed,rearmed));
+    exact_boundary.SetSuspended(true,rearmed);
+    CHECK(!exact_boundary.PublishFromPoll(p.id,axes,13,64,7,rearmed,rearmed));
+    exact_boundary.SetSuspended(false,rearmed);
+    CHECK(!exact_boundary.PublishFromPoll(p.id,axes,13,64,7,rearmed,rearmed));
+    CHECK(exact_boundary.PublishFromPoll(p.id,axes,13,0,7,rearmed+std::chrono::milliseconds(1),rearmed+std::chrono::milliseconds(1)));
+    // Production default reads use the real monotonic clock and consume
+    // the journal through the same locked admission path as MAME callers.
+    SelectedWheelState actual_clock(p);
+    CHECK(actual_clock.Publish(p.id,axes,13,0,7));
+    CHECK(actual_clock.ReadCabinet(false).fresh&&actual_clock.Read().fresh);
+    CHECK(actual_clock.ReadGear(false).count==1&&actual_clock.ReadGear().count==1&&actual_clock.ReadGear().count==0);
     // Successful reacquisition in the same provider poll still revokes
     // queued edges and suppresses a held paddle on the new generation.
     SelectedWheelState recovered(p);
@@ -371,6 +394,7 @@ int main(){
     CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1)));
     CHECK(fenced.Lost("ID",ms(3)));
     CHECK(!fenced.PublishFromPoll("ID",axes,13,64,7,ms(2),ms(4)));
+    CHECK(!fenced.PublishFromPoll("ID",axes,13,64,7,ms(3),ms(4)));
     CHECK(fenced.PublishFromPoll("ID",axes,13,64,7,ms(5),ms(6)));
     CHECK(!fenced.PublishFromPoll("ID",axes,13,0,7,ms(2),ms(300)));
     CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(7),ms(8)));
