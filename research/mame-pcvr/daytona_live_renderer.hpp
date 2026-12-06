@@ -35,7 +35,12 @@ public:
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         PreviewEyePair candidate;
-        if(!renderer_.Render(packet,extents,candidate,composite_layers))return DaytonaSceneStatus::RenderError;
+        const DaytonaRenderAdmission admit=[&](DaytonaRenderStage,unsigned){return !cancelled()&&mailbox_.Valid(lease);};
+        if(!renderer_.Render(packet,extents,candidate,composite_layers,admit)){
+            if(cancelled())return DaytonaSceneStatus::NotEvaluated;
+            if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
+            return DaytonaSceneStatus::RenderError;
+        }
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         out=std::move(candidate);

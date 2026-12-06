@@ -7,6 +7,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <utility>
+#include <functional>
 namespace model2vr_mame {
 using Microsoft::WRL::ComPtr;
 struct DaytonaEyeExtent {
@@ -27,15 +28,24 @@ struct PreviewVertex {
     std::array<std::uint32_t,3> material;
     float source_z;
 };
+// Admission is checked on the sole graphics owner. The live caller binds
+// the original scene lease and stop token; standalone previews may omit it.
+enum class DaytonaRenderStage { PrepareEye, VertexBatch, AllocateEye, UploadMaterial, UploadPlane, DrawEye, Publish };
+using DaytonaRenderAdmission=std::function<bool(DaytonaRenderStage,unsigned)>;
+inline bool DaytonaRenderAllowed(const DaytonaRenderAdmission& admit,DaytonaRenderStage stage,unsigned eye=0){
+    return !admit||admit(stage,eye);
+}
 inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
-                                  std::vector<PreviewVertex>& output){
+                                  std::vector<PreviewVertex>& output,const DaytonaRenderAdmission& admit={}){
     if(eye>1||p.triangles.empty()||p.triangles.size()>32768u*6u||
        (!p.material.empty()&&p.material.size()!=MaterialBytes)||
        (p.source_depth&&p.material.empty()))return false;
     try{
         std::vector<PreviewVertex> vertices;
         vertices.reserve(p.triangles.size()*3);
+        std::size_t index=0;
         for(const auto& triangle:p.triangles){
+            if((index++%256)==0&&!DaytonaRenderAllowed(admit,DaytonaRenderStage::VertexBatch,eye))return false;
             if(triangle.luma>255||triangle.lod< -1000000||triangle.lod>1000000)return false;
             const auto& h=triangle.texture;
             if(!p.material.empty()&&(h[0]&0x4000u)){
@@ -56,6 +66,7 @@ inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
                      static_cast<std::uint32_t>(triangle.lod)},v.source_z});
             }
         }
+        if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::VertexBatch,eye))return false;
         output=std::move(vertices);
         return true;
     }catch(...){return false;}
@@ -242,8 +253,9 @@ float4 PS(P p):SV_Target {
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
         return Render(p,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
     }
-    bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false){
-        if(!ready_||!p.total||!p.selected||p.selected>p.total)return false;
+    bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
+                const DaytonaRenderAdmission& admit={}){
+        if(!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
         for(const auto& e:extents)
             if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
         // Preflight and allocate both eyes before drawing; old output stays
@@ -269,7 +281,10 @@ float4 PS(P p):SV_Target {
         for(unsigned eye=0;eye<2;++eye){
             color.Width=depth.Width=extents[eye].width;
             color.Height=depth.Height=extents[eye].height;
-            if(!BuildPreviewVertices(p,eye,vertices[eye]))return false;
+            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye,eye)||
+               !BuildPreviewVertices(p,eye,vertices[eye],admit)||
+               !DaytonaRenderAllowed(admit,DaytonaRenderStage::AllocateEye,eye)||
+               FAILED(device_->GetDeviceRemovedReason()))return false;
             D3D11_BUFFER_DESC b{};
             b.ByteWidth=static_cast<UINT>(vertices[eye].size()*sizeof(PreviewVertex));
             b.Usage=D3D11_USAGE_IMMUTABLE;b.BindFlags=D3D11_BIND_VERTEX_BUFFER;
@@ -284,6 +299,7 @@ float4 PS(P p):SV_Target {
         ComPtr<ID3D11Buffer> board;
         ComPtr<ID3D11ShaderResourceView> material_view;
         if(!p.material.empty()){
+            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadMaterial)||FAILED(device_->GetDeviceRemovedReason()))return false;
             D3D11_BUFFER_DESC b{};
             b.ByteWidth=static_cast<UINT>(p.material.size());b.Usage=D3D11_USAGE_IMMUTABLE;
             b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -305,6 +321,7 @@ float4 PS(P p):SV_Target {
             desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             for(unsigned j=0;j<2;++j){
+                if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadPlane,j)||FAILED(device_->GetDeviceRemovedReason()))return false;
                 D3D11_SUBRESOURCE_DATA data{};
                 data.pSysMem=(j?p.foreground:p.background).data();data.SysMemPitch=w*4;
                 ComPtr<ID3D11Texture2D> texture;
@@ -313,6 +330,9 @@ float4 PS(P p):SV_Target {
             }
         }
         context_->ClearState();
+        // All early exits after binding must release context references.
+        // This renderer owns the dedicated immediate context exclusively.
+        struct ClearOnExit { ID3D11DeviceContext* context; ~ClearOnExit(){context->ClearState();} } cleanup{context_.Get()};
         ID3D11ShaderResourceView* material_srv=material_view.Get();
         context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->RSSetState(raster_.Get());
@@ -329,6 +349,7 @@ float4 PS(P p):SV_Target {
         const float clear[4]={0,0,0,1};
         const UINT stride=sizeof(PreviewVertex),offset=0;
         for(unsigned eye=0;eye<2;++eye){
+            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::DrawEye,eye)||FAILED(device_->GetDeviceRemovedReason()))return false;
             const D3D11_VIEWPORT vp{0,0,float(extents[eye].width),float(extents[eye].height),0,1};
             context_->RSSetViewports(1,&vp);
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
@@ -346,8 +367,7 @@ float4 PS(P p):SV_Target {
             context_->Draw(static_cast<UINT>(vertices[eye].size()),0);
             if(composite_layers)draw_plane(target,1);
         }
-        context_->ClearState();
-        if(FAILED(device_->GetDeviceRemovedReason()))return false;
+        if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::Publish)||FAILED(device_->GetDeviceRemovedReason()))return false;
         // Submission only, not an OpenXR frame or completed GPU fence.
         out=std::move(candidate);return true;
     }

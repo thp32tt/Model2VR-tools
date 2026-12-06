@@ -128,6 +128,22 @@ int main(){
     }
     CHECK(pixels[0]!=pixels[1]);
     auto prior=pair.colors[0];
+    auto prior_right=pair.colors[1];
+    // Exercise the real GPU owner: left eye was drawn, right eye admission
+    // is revoked. No partial output and no bound render target may escape.
+    unsigned draw_checks=0;
+    const DaytonaRenderAdmission revoke_right=[&](DaytonaRenderStage stage,unsigned eye){
+        if(stage==DaytonaRenderStage::DrawEye){++draw_checks;return eye==0;}
+        return true;
+    };
+    const DaytonaEyeExtents same_extents{{{128,128},{128,128}}};
+    CHECK(!renderer.Render(packet,same_extents,pair,true,revoke_right));
+    CHECK(draw_checks==2&&pair.frame==21&&pair.colors[0].Get()==prior.Get()&&pair.colors[1].Get()==prior_right.Get());
+    ComPtr<ID3D11RenderTargetView> bound_rt;ComPtr<ID3D11DepthStencilView> bound_ds;
+    c->OMGetRenderTargets(1,bound_rt.GetAddressOf(),bound_ds.GetAddressOf());
+    CHECK(!bound_rt&&!bound_ds);
+    PreviewEyePair retry;
+    CHECK(renderer.Render(packet,same_extents,retry,true)&&retry.colors[0]&&retry.colors[1]);
     auto newest=std::make_unique<LiveScene>(*source);newest->frame=22;CHECK(box.Publish(epoch,std::move(newest)));
     CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
