@@ -8,6 +8,9 @@ static unsigned calls[16]{},count=0,submitted=0;
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
+static float eye_half_gap=.032f;
+static bool invalid_view_pose=false,fail_locate=false;
+static unsigned locate_view_count=2;
 static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true;
 static XrSwapchain timeout_chain=XR_NULL_HANDLE;
@@ -35,10 +38,12 @@ static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSession,const XrFrameWaitInfo*,XrFr
 static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return begin_result;}
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
     uint32_t cap,uint32_t* n,XrView* v){
-    calls[count++]=3;if(i->displayTime!=123||cap!=2)return XR_ERROR_VALIDATION_FAILURE;
-    *n=2;s->viewStateFlags=tracked?15:3;
+    calls[count++]=3;if(cancel_on_call==3)cancel_frame.store(true);
+    if(fail_locate||i->displayTime!=123||i->space!=space||cap!=2)return XR_ERROR_VALIDATION_FAILURE;
+    *n=locate_view_count;s->viewStateFlags=tracked?15:3;
     for(unsigned e=0;e<2;++e){
-        v[e].pose.orientation.w=1;v[e].pose.position={e==0?-.032f:.032f,1.5f,0};
+        v[e].pose.orientation.w=invalid_view_pose?0.0f:1.0f;
+        v[e].pose.position={e==0?-eye_half_gap:eye_half_gap,1.5f,0};
         v[e].fov=flip_fov?XrFovf{.785398f,-.785398f,.785398f,-.785398f}:
             XrFovf{-.785398f,.785398f,.785398f,-.785398f};
     }return XR_SUCCESS;
@@ -224,25 +229,52 @@ int main(){
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_gpu.GetAddressOf())));
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
-    // The actual no-camera settings path must never locate game views,
-    // acquire game eye images or submit a projection, even with a live scene.
+    // The real camera-free settings path observes tracked LOCAL views,
+    // but never acquires game eye images or submits a projection.
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    DaytonaMenuTracking menu_tracking;
+    using Track=DaytonaMenuTrackingStatus;
     count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),false,true)==DaytonaXrResult::MenuOnly);
-    CHECK(count==6&&submitted==1&&calls[0]==1&&calls[1]==2&&calls[2]==11&&
-        calls[3]==12&&calls[4]==13&&calls[5]==10);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==64);
+    CHECK(count==7&&submitted==1&&calls[0]==1&&calls[1]==2&&calls[2]==3&&
+        calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
     count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),false,true)==DaytonaXrResult::MenuOnly);
-    CHECK(count==3&&submitted==1&&calls[2]==10);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // A tracking-only change refreshes the real quad. No stale gap during
+    // tracking loss, invalid poses, or a new runtime eye separation.
+    tracked=false;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&submitted==1&&menu_tracking.status==Track::Unavailable&&menu_tracking.gap_mm==0);
+    tracked=true;invalid_view_pose=true;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&menu_tracking.status==Track::Unavailable);
+    invalid_view_pose=false;eye_half_gap=.035f;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==70);
+    eye_half_gap=.032f;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&menu_tracking.gap_mm==64);
+    fail_locate=true;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
+    fail_locate=false;locate_view_count=1;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
+    locate_view_count=2;
+    cancel_frame.store(false);cancel_on_call=3;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
     cancel_frame.store(false);cancel_on_call=13;count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,true,&cancel_frame)==DaytonaXrResult::Empty);
-    CHECK(cancel_frame.load()&&count==6&&submitted==0&&calls[4]==13&&calls[5]==10);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&count==7&&submitted==0&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);
     cancel_on_call=0;cancel_frame.store(false);count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,false)==DaytonaXrResult::Empty);
-    CHECK(count==3&&submitted==0&&calls[2]==10);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,false,nullptr,&menu_tracking)==DaytonaXrResult::Empty);
+    CHECK(count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
     begin_result=XR_FRAME_DISCARDED;count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,true)==DaytonaXrResult::Empty);
-    CHECK(count==3&&submitted==0&&calls[2]==10);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,nullptr,&menu_tracking)==DaytonaXrResult::Empty);
+    CHECK(count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
     begin_result=XR_SUCCESS;menu.Close();
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;CHECK(fresh(8));
