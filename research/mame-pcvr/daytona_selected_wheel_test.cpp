@@ -284,5 +284,28 @@ int main(){
         "3\t1\tS\t15\t8\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // Production probe uses the same poll-start loss boundary as selected
+    // gameplay input, without treating late callbacks as a clock rewind.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe fenced(f,"ID");
+    const auto ms=[&](int n){return now+std::chrono::milliseconds(n);};
+    CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1)));
+    CHECK(fenced.Lost("ID",ms(3)));
+    CHECK(!fenced.PublishFromPoll("ID",axes,13,64,7,ms(2),ms(4)));
+    CHECK(fenced.PublishFromPoll("ID",axes,13,64,7,ms(5),ms(6)));
+    CHECK(!fenced.PublishFromPoll("ID",axes,13,0,7,ms(2),ms(300)));
+    CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(7),ms(8)));
+    CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(9),ms(260)));
+    CHECK(fenced.PublishFromPoll("ID",axes,13,0,7,ms(261),ms(262)));
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tID\n",
+        "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t2\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "3\t5\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "4\t7\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "5\t259\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "6\t261\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     return 0;
 }

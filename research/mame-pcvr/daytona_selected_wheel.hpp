@@ -269,9 +269,14 @@ private:
     Clock::time_point origin_{},observed_{},written_{};
     bool seen_=false,live_=false,stopped_=false;
     bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
-                std::uint32_t buttons,unsigned button_count,Clock::time_point now){
+                std::uint32_t buttons,unsigned button_count,Clock::time_point now,
+                bool from_poll=false,Clock::time_point started={}){
         std::lock_guard<std::mutex> lock(mutex_);
         if(stopped_||count_>=8192)return false;
+        // The provider may reacquire inside the same poll. Do not restore
+        // calibration evidence from a poll that began before a loss or
+        // newer observation. Do not poison the trace on a stale callback.
+        if(from_poll&&seen_&&started<observed_)return false;
         if(seen_&&now<observed_){stopped_=true;return false;}
         if(!seen_)origin_=now;
         const bool gap=seen_&&live_&&live&&(now-observed_>std::chrono::milliseconds(250)||
@@ -315,6 +320,17 @@ public:
         const unsigned count=button_count<32?button_count:32;
         const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
         return Record(true,axes,available,buttons&mask,count,now);
+    }
+    bool PublishFromPoll(std::string_view id,const std::array<std::int32_t,8>& axes,
+                 std::uint8_t available,std::uint32_t buttons,unsigned button_count,
+                 Clock::time_point started,Clock::time_point finished){
+        if(!Matches(id))return false;
+        bool valid=SelectedWheelState::PollTimely(started,finished);
+        for(auto axis:axes)if(axis< -65536||axis>65536)valid=false;
+        if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started);
+        const unsigned count=std::min(button_count,32u);
+        const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
+        return Record(true,axes,available,buttons&mask,count,finished,true,started);
     }
     bool Lost(std::string_view id,Clock::time_point now=Clock::now()){
         return Matches(id)&&Record(false,{},0,0,0,now);
