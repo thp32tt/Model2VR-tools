@@ -175,6 +175,46 @@ function Test-CaptureProfile([string]$Path) {
     Write-Warning "Capture profile missing or changed since preflight: $Path; profile-dependent report skipped."
     return $false
 }
+# Extract only complete read-only observations of the exact requested
+# wheel from this launch's verbose log. No driver/motor inference.
+function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
+    $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+    if ($item.PSIsContainer -or $item.Length -gt 67108864) { throw 'FFB observation log exceeds report scope.' }
+    $rows=[Collections.Generic.List[string]]::new()
+    $block=[Collections.Generic.List[string]]::new()
+    $active=$false
+    $complete=0
+    foreach ($line in [IO.File]::ReadLines($item.FullName)) {
+        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id=(.+) advertised=[01] caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
+        if ($header.Success) {
+            $block.Clear()
+            $active=$header.Groups[1].Value -ceq $ExpectedId
+            if ($active) { $block.Add($line) }
+            continue
+        }
+        if (!$active) { continue }
+        if ($line -ceq 'DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED') {
+            $block.Add($line)
+            $complete+=1
+            if ($complete -gt 16) { throw 'Too many FFB capability observations.' }
+            foreach ($row in $block) { $rows.Add($row) }
+            $active=$false
+            continue
+        }
+        if ($line.StartsWith('DaytonaVR FFB axis: ') -or $line.StartsWith('DaytonaVR FFB effect: ')) {
+            if ($block.Count -ge 14 -or $line.Length -gt 512) { throw 'Invalid FFB capability observation size.' }
+            $block.Add($line)
+        } elseif ($line.StartsWith('DaytonaVR FFB ')) {
+            # Do not splice a malformed or truncated block into a later one.
+            $active=$false
+        }
+    }
+    if ($complete) {
+        'scope=read_only_device_declarations_not_motor_semantics_or_hardware_pass'
+        "complete_observations=$complete"
+        $rows
+    }
+}
 foreach ($name in $managed) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
 function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
     if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
@@ -312,6 +352,12 @@ try {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
         }
         if ($WheelProbeId) {
+            try {
+                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $WheelProbeId)
+                if ($ffbRows.Count -gt 0) {
+                    $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'ffb-capabilities.txt') -Encoding UTF8 -ErrorAction Stop
+                } else { Write-Warning 'No complete read-only FFB capability observation for the exact probe ID.' }
+            } catch { Write-Warning "FFB capability report failed: $_" }
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
             if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
