@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 namespace model2vr_mame {
@@ -39,6 +40,22 @@ inline constexpr std::string_view DaytonaMenuRecenterLabel(DaytonaMenuRecenterSt
     case DaytonaMenuRecenterStatus::Anchored:return "CTRL+F11  RECENTER: ANCHORED";
     default:return "CTRL+F11  RECENTER";
     }
+}
+// Read-only runtime evidence for the camera-free VRMenu. The separation
+// is between OpenXR view origins, not a measured physical pupil distance.
+enum class DaytonaMenuTrackingStatus { Unobserved, Unavailable, Tracked };
+struct DaytonaMenuTracking {
+    DaytonaMenuTrackingStatus status=DaytonaMenuTrackingStatus::Unobserved;
+    unsigned gap_mm=0;
+    bool operator==(const DaytonaMenuTracking& other) const noexcept {
+        return status==other.status&&gap_mm==other.gap_mm;
+    }
+};
+inline std::string DaytonaMenuTrackingLabel(DaytonaMenuTracking tracking){
+    if(tracking.status==DaytonaMenuTrackingStatus::Tracked)
+        return "XR TRACKED: EYE GAP "+std::to_string(tracking.gap_mm)+" MM";
+    if(tracking.status==DaytonaMenuTrackingStatus::Unavailable)return "XR: WAITING FOR TRACKING";
+    return "CTRL+F11  NEEDS CAMERA";
 }
 enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
 inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
@@ -89,8 +106,13 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
         {17,17,10,4,4,4,4},{31,1,2,4,8,16,31}
     }};
     if(ch>='A'&&ch<='Z')return letters[static_cast<unsigned>(ch-'A')];
-    if(ch=='1')return {4,12,4,4,4,4,14};
-    if(ch=='3')return {30,1,1,14,1,1,30};
+    constexpr std::array<std::array<std::uint8_t,7>,10> digits{{
+        {14,17,19,21,25,17,14},{4,12,4,4,4,4,14},{14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30},{2,6,10,18,31,2,2},{31,16,16,30,1,1,30},
+        {14,16,16,30,17,17,14},{31,1,2,4,8,8,8},{14,17,17,14,17,17,14},
+        {14,17,17,15,1,1,14}
+    }};
+    if(ch>='0'&&ch<='9')return digits[static_cast<unsigned>(ch-'0')];
     if(ch=='+')return {0,4,4,31,4,4,0};
     if(ch==':')return {0,4,4,0,4,4,0};
     if(ch=='-')return {0,0,0,31,0,0,0};
@@ -98,7 +120,8 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
 }
 inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
     DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly,
-    DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable){
+    DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
+    DaytonaMenuTracking tracking={}){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -121,8 +144,10 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
     const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;
-    text(preflight?"CTRL+F11  NEEDS CAMERA":DaytonaMenuRecenterLabel(recenter),24,111,3,
-        !preflight&&recenter==DaytonaMenuRecenterStatus::Pending?RGB{245,185,110}:RGB{240,244,249});
+    const auto tracking_label=DaytonaMenuTrackingLabel(tracking);
+    text(preflight?std::string_view(tracking_label):DaytonaMenuRecenterLabel(recenter),24,111,3,
+        ((!preflight&&recenter==DaytonaMenuRecenterStatus::Pending)||
+         (preflight&&tracking.status==DaytonaMenuTrackingStatus::Unavailable))?RGB{245,185,110}:RGB{240,244,249});
     // The preflight never composes a game HUD; this is only a saved preference.
     text(preflight?(flat?"SHIFT+F11  HUD PREF: ON":"SHIFT+F11  HUD PREF: OFF"):
         (flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF"),24,144,3,{144,224,237});
