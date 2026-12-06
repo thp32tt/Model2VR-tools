@@ -175,6 +175,21 @@ function Test-CaptureProfile([string]$Path) {
     Write-Warning "Capture profile missing or changed since preflight: $Path; profile-dependent report skipped."
     return $false
 }
+# Decode the same bounded byte identity as the native selected profile.
+# Do not trim whitespace or strip a BOM; both would change the native ID.
+function Get-SelectedCaptureId([string]$Path) {
+    $item=Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($item.PSIsContainer -or $item.Length -le 0 -or $item.Length -gt 4096) { throw 'Invalid selected profile size.' }
+    $bytes=[IO.File]::ReadAllBytes($item.FullName)
+    if ($bytes.Length -le 0 -or $bytes.Length -gt 4096) { throw 'Invalid selected profile size.' }
+    $end=[Array]::IndexOf($bytes,[byte]10)
+    if ($end -lt 0) { throw 'Missing selected profile identity line.' }
+    if ($end -gt 0 -and $bytes[$end-1] -eq 13) { $end-=1 }
+    if ($end -le 0 -or $end -gt 1024) { throw 'Invalid selected profile identity length.' }
+    $id=[Text.UTF8Encoding]::new($false,$true).GetString($bytes,0,$end)
+    if ($id -match '[\x00-\x1f\x7f]') { throw 'Invalid selected profile identity.' }
+    return $id
+}
 # Extract only complete read-only observations of the exact requested
 # wheel from this launch's verbose log. No driver/motor inference.
 function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
@@ -290,9 +305,16 @@ try {
         Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES' ([string]$CameraSampleParses)
         Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE' (Join-Path $CaptureDirectory 'drive-timeline.tsv')
         Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS' ([string]$DriveStartSeconds)
-        if ($WheelProbeId) {
-            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE_ID' $WheelProbeId
+        if ($WheelProbeId -or $WheelProfile) {
+            # With a selected profile and no explicit override, the native
+            # probe reads the exact profile ID without a narrow env roundtrip.
+            if ($WheelProbeId) { Set-TestEnv 'DAYTONAVR_WHEEL_PROBE_ID' $WheelProbeId }
             Set-TestEnv 'DAYTONAVR_WHEEL_PROBE' (Join-Path $CaptureDirectory 'wheel.tsv')
+        }
+        foreach ($profile in @($CameraProfile,$WheelProfile,$NativeInputProfile)) {
+            if ($profile -and !(Test-CaptureProfile $profile)) {
+                throw 'Capture profile changed after validation. No game or VR session started.'
+            }
         }
         Write-Host "Local capture: $CaptureDirectory (optional bounded evidence, not a torque trace)."
     }
@@ -376,25 +398,23 @@ try {
                 } else { Write-Warning "No complete read-only FFB capability observation for $Name." }
             } catch { Write-Warning "FFB capability report failed: $_" }
         }
+        $selectedId=$null
         if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
-            # The first line is the exact validated selected-device ID.
-            # Report it independently even if no calibration probe was requested.
             try {
-                $selectedId=Get-Content -LiteralPath $WheelProfile -Encoding UTF8 -TotalCount 1 -ErrorAction Stop
-                if (!$selectedId -or $selectedId.Length -gt 1024 -or $selectedId -match '[\x00-\x1f\x7f]') {
-                    throw 'Invalid selected-device identity in capture snapshot.'
-                }
+                $selectedId=Get-SelectedCaptureId $WheelProfile
                 if (!$WheelProbeId -or $selectedId -cne $WheelProbeId) {
                     Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt'
                 }
             } catch { Write-Warning "Selected-device FFB observation unavailable: $_" }
         }
-        if ($WheelProbeId) {
-            Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt'
+        if ($WheelProbeId) { Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt' }
+        if ($WheelProbeId -or $WheelProfile) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
-            if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
+            if ($selectedId -and (!$WheelProbeId -or $selectedId -ceq $WheelProbeId) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
+            } elseif ($WheelProfile) {
+                Write-Warning 'Selected profile and probe identity not confirmed equal; mapped preview skipped.'
             }
         }
     }
