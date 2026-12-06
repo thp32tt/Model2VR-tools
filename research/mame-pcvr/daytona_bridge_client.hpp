@@ -44,8 +44,15 @@ public:
     bool Open(){
         if(module_)return false;
         try{
+            wchar_t menu_value[2]{};
+            const auto menu_n=GetEnvironmentVariableW(L"DAYTONAVR_MENU_ONLY",menu_value,2);
+            const bool menu_only=menu_n==1&&menu_value[0]==L'1';
+            if((menu_n&&!menu_only)||(menu_only&&GetEnvironmentVariableW(L"DAYTONAVR_PROFILE",nullptr,0))){
+                std::cerr<<"DaytonaVR: conflicting or invalid menu-only configuration; desktop only\n";
+                return false;
+            }
             DaytonaBridgeProfile profile{};
-            if(!LoadProfile(profile)){
+            if(!menu_only&&!LoadProfile(profile)){
                 if(GetEnvironmentVariableW(L"DAYTONAVR_PROFILE",nullptr,0))
                     std::cerr<<"DaytonaVR: invalid or unreadable camera profile; desktop only\n";
                 return false;
@@ -60,9 +67,22 @@ public:
                 std::cerr<<"DaytonaVR: renderer DLL load failed ("<<error<<"); desktop only\n";
                 return false;
             }
+            if(!Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)){
+                Close();return false;
+            }
+            if(menu_only){
+                DaytonaBridgeStartMenuOnly start_menu=nullptr;
+                if(!Resolve("DaytonaVRStartMenuOnly",start_menu)||start_menu()!=1){
+                    std::cerr<<"DaytonaVR: menu-only startup rejected; desktop only\n";
+                    Close();return false;
+                }
+                // Never arm the MAME producer or resolve game publication
+                // entrypoints for this explicitly settings-only session.
+                std::cerr<<"DaytonaVR: menu-only XR startup requested; F11, no game projection\n";
+                return true;
+            }
             if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublishDeadline",publish_)||
                !Resolve("DaytonaVRSceneEpoch",scene_epoch_)||
-               !Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||
                !Resolve("DaytonaVRInvalidate",invalidate_)||start_(&profile)!=1){
                 std::cerr<<"DaytonaVR: renderer ABI/profile start rejected; desktop only\n";
                 Close();return false;

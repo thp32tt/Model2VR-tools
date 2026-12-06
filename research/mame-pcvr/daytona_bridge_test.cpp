@@ -136,13 +136,13 @@ int main(){
     auto get=[&](const char* name,auto& f){
         FARPROC ptr=GetProcAddress(h,name);std::memcpy(&f,&ptr,sizeof(f));return f!=nullptr;
     };
-    DaytonaBridgeStart start=nullptr;DaytonaBridgePublish publish=nullptr;
+    DaytonaBridgeStart start=nullptr;DaytonaBridgeStartMenuOnly start_menu=nullptr;DaytonaBridgePublish publish=nullptr;
     DaytonaBridgeStop stop=nullptr;DaytonaBridgeStatus status=nullptr;
     DaytonaBridgeInvalidate invalidate=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch=nullptr;
     DaytonaBridgePublishEpoch publish_epoch=nullptr;
     DaytonaBridgePublishDeadline publish_deadline=nullptr;
-    if(!get("DaytonaVRStart",start)||!get("DaytonaVRPublish",publish)||
+    if(!get("DaytonaVRStart",start)||!get("DaytonaVRStartMenuOnly",start_menu)||!get("DaytonaVRPublish",publish)||
        !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
        !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
        !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline))return 8;

@@ -32,5 +32,7 @@ int main(){
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Ready)=="SCENE: BOTH EYES READY");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Expired)=="SCENE: FRAME EXPIRED");
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Expired)!=ready);
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::CalibrationRequired)=="SCENE: CAMERA PROFILE REQUIRED");
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired)!=ready);
     return 0;
 }

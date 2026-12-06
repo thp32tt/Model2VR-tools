@@ -14,7 +14,8 @@ int main(){
        DaytonaMayGrantSceneEpoch(false,false,false,0)||
        DaytonaMayGrantSceneEpoch(true,true,false,0)||
        DaytonaMayGrantSceneEpoch(true,false,true,0)||
-       DaytonaMayGrantSceneEpoch(true,false,false,1))return 3;
+       DaytonaMayGrantSceneEpoch(true,false,false,1)||
+       DaytonaMayGrantSceneEpoch(true,false,false,0,true))return 3;
     // Two focus events in one poll pass must close the old menu and
     // suppress a held key even when the final state is FOCUSED again.
     DaytonaControlBoundary boundary;
@@ -40,7 +41,7 @@ int main(){
     if(visible||denied!=2)return 8;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
-    if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.Focused()||runtime.RequestRecenter()||
+    if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.MenuReady()||runtime.Focused()||runtime.RequestRecenter()||
        runtime.RequestExit()||runtime.Tick()!=DaytonaRuntimeTick::Error||mailbox.ProducerEpoch()!=0)return 2;
     runtime.Close();runtime.Close();
     return 0;

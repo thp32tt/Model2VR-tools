@@ -40,6 +40,8 @@ typedef struct DaytonaBridgeFrame {
     const uint8_t* foreground;
 } DaytonaBridgeFrame;
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStart)(const DaytonaBridgeProfile*);
+/* Explicit settings-only session, no camera, game scene or force admission. */
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStartMenuOnly)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublish)(const DaytonaBridgeFrame*);
 typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeStop)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStatus)(void);
@@ -54,9 +56,10 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishEpoch)(const DaytonaBridge
  * process, not a C++ steady_clock epoch or a renewed relative timeout. */
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishDeadline)(const DaytonaBridgeFrame*,uint64_t,uint64_t);
 /* STARTING is a nonterminal wait for XR readiness, including between sessions.
- * RUNNING permits live scene publication; STOPPED and ERROR disarm capture. */
+ * RUNNING alone permits live scene publication; MENU_ONLY never does.
+ * STOPPED and ERROR disarm capture. Existing values are unchanged. */
 enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNING=2,
-       DAYTONA_BRIDGE_ERROR=-1 };
+       DAYTONA_BRIDGE_MENU_ONLY=3, DAYTONA_BRIDGE_ERROR=-1 };
 #ifdef __cplusplus
 }
 static_assert(sizeof(DaytonaBridgeProfile)==80);

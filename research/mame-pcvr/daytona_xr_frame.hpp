@@ -85,6 +85,34 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     return result==XR_SUCCESS&&(begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
+// Explicit settings-only frame. No game profile, scene, LOCAL locate,
+// recenter or game eye targets can enter this path.
+inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,
+    DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
+    const std::atomic<bool>* stop_requested=nullptr){
+    if(!session||!context)return DaytonaXrResult::SessionError;
+    const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+    XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
+    if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
+    if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
+    XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    auto result=begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
+    if(begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
+        const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
+            DaytonaSceneStatus::CalibrationRequired);
+        if(prepared==DaytonaMenuFrameResult::SessionError)result=DaytonaXrResult::SessionError;
+        else if(prepared==DaytonaMenuFrameResult::Ready&&!cancelled())result=DaytonaXrResult::MenuOnly;
+    }
+    XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+    end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    const XrCompositionLayerBaseHeader* layer=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+    if(result==DaytonaXrResult::MenuOnly){
+        if(cancelled())result=DaytonaXrResult::Empty;
+        else {end.layerCount=1;end.layers=&layer;}
+    }
+    return xr.end_frame(session,&end)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
+}
 inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace space,
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
     DaytonaLiveRenderer& live,ID3D11DeviceContext* context,std::uint64_t epoch,

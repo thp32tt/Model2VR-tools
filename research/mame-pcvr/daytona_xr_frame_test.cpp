@@ -224,6 +224,26 @@ int main(){
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_gpu.GetAddressOf())));
     menu_texture=menu_gpu.Get();
     DaytonaXrMenu menu;
+    // The actual no-camera settings path must never locate game views,
+    // acquire game eye images or submit a projection, even with a live scene.
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),false,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==6&&submitted==1&&calls[0]==1&&calls[1]==2&&calls[2]==11&&
+        calls[3]==12&&calls[4]==13&&calls[5]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),false,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==3&&submitted==1&&calls[2]==10);
+    cancel_frame.store(false);cancel_on_call=13;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,true,&cancel_frame)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&count==6&&submitted==0&&calls[4]==13&&calls[5]==10);
+    cancel_on_call=0;cancel_frame.store(false);count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,false)==DaytonaXrResult::Empty);
+    CHECK(count==3&&submitted==0&&calls[2]==10);
+    begin_result=XR_FRAME_DISCARDED;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,menu,c.Get(),true,true)==DaytonaXrResult::Empty);
+    CHECK(count==3&&submitted==0&&calls[2]==10);
+    begin_result=XR_SUCCESS;menu.Close();
     CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
     count=0;CHECK(fresh(8));
     // F11 upload follows the same timeout contract; retry without reacquire.

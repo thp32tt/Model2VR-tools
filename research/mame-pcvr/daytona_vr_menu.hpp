@@ -6,7 +6,7 @@
 #include <vector>
 namespace model2vr_mame {
 // Render status describes software evidence only, not physical headset output.
-enum class DaytonaSceneStatus {NotEvaluated,NoSnapshot,Rejected,RenderError,Ready,TrackingUnavailable,Expired};
+enum class DaytonaSceneStatus {NotEvaluated,NoSnapshot,Rejected,RenderError,Ready,TrackingUnavailable,Expired,CalibrationRequired};
 inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) noexcept {
     switch(s){
     case DaytonaSceneStatus::NoSnapshot:return "SCENE: WAITING FOR GAME";
@@ -15,6 +15,7 @@ inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) 
     case DaytonaSceneStatus::Ready:return "SCENE: BOTH EYES READY";
     case DaytonaSceneStatus::TrackingUnavailable:return "SCENE: WAITING FOR TRACKING";
     case DaytonaSceneStatus::Expired:return "SCENE: FRAME EXPIRED";
+    case DaytonaSceneStatus::CalibrationRequired:return "SCENE: CAMERA PROFILE REQUIRED";
     default:return "SCENE: NOT EVALUATED";
     }
 }
@@ -83,7 +84,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     };
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
-    text("CTRL+F11  RECENTER",24,111,3,{240,244,249});
+    text(status==DaytonaSceneStatus::CalibrationRequired?"CTRL+F11  NEEDS CAMERA":"CTRL+F11  RECENTER",24,111,3,{240,244,249});
     text(flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF",24,144,3,{144,224,237});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
     text(DaytonaSceneStatusLabel(status),24,226,2,{185,195,208});

@@ -44,8 +44,8 @@ public:
 };
 // A READY event alone is not enough: drain the entire bounded event queue
 // before granting a fresh scene epoch. A pending exit never grants one.
-inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch) noexcept {
-    return running&&!events_pending&&!exiting&&!epoch;
+inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch,bool menu_only=false) noexcept {
+    return !menu_only&&running&&!events_pending&&!exiting&&!epoch;
 }
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
@@ -56,6 +56,7 @@ class DaytonaXrRuntime {
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
+    bool menu_only_=false;
     DaytonaRecenterSchedule recenter_;
     DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
@@ -103,6 +104,16 @@ class DaytonaXrRuntime {
             D3D11_SDK_VERSION,device_.GetAddressOf(),&chosen,context_.GetAddressOf())))return false;
         return chosen>=req.minFeatureLevel;
     }
+    bool SelectColorFormat(const XrSystemGraphicsProperties& limits){
+        std::uint32_t count=0;
+        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,0,&count,nullptr))||!count||count>1024)return false;
+        std::vector<int64_t> formats(count);
+        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,count,&count,formats.data()))||count>formats.size())return false;
+        formats.resize(count);
+        color_format_=DaytonaSelectXrColorFormat(formats);
+        if(!DaytonaXrColorFormat(color_format_)||!limits.maxLayerCount)return false;
+        return true;
+    }
     bool CreateTargets(const XrSystemGraphicsProperties& limits){
         std::uint32_t count=0;
         if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr))||count!=2)return false;
@@ -110,12 +121,7 @@ class DaytonaXrRuntime {
         for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
         if(XR_FAILED(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data()))||count!=2)return false;
         // Preserve the recommended extent independently for each eye.
-        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,0,&count,nullptr))||!count||count>1024)return false;
-        std::vector<int64_t> formats(count);
-        if(XR_FAILED(xrEnumerateSwapchainFormats(session_,count,&count,formats.data()))||count>formats.size())return false;
-        formats.resize(count);
-        color_format_=DaytonaSelectXrColorFormat(formats);
-        if(!DaytonaXrColorFormat(color_format_)||!limits.maxLayerCount)return false;
+        if(!SelectColorFormat(limits))return false;
         for(unsigned e=0;e<2;++e){
             auto& t=targets_[e];const auto& v=views[e];
             const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
@@ -156,7 +162,7 @@ class DaytonaXrRuntime {
             }
             if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
-                if(e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
+                if(!menu_only_&&e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
                    !recenter_.Schedule(e.changeTime))return Fail();
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
@@ -172,7 +178,7 @@ class DaytonaXrRuntime {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
-                running_=true;recenter_.Request();
+                running_=true;if(!menu_only_)recenter_.Request();
                 // Scene ownership is granted only after Poll reports the
                 // entire event queue drained, not in this READY handler.
                 break;
@@ -197,9 +203,11 @@ public:
     DaytonaXrRuntime(const DaytonaXrRuntime&)=delete;
     DaytonaXrRuntime& operator=(const DaytonaXrRuntime&)=delete;
     ~DaytonaXrRuntime(){Close();}
-    bool Open(const DaytonaViewProfile& p){
-        if(!Owner()||instance_||error_||!ValidateView(p))return false;
-        profile_=p;
+private:
+    bool OpenInternal(const DaytonaViewProfile* p){
+        if(!Owner()||instance_||error_||(p&&!ValidateView(*p)))return false;
+        menu_only_=p==nullptr;
+        if(p)profile_=*p;
         try{
             std::uint32_t n=0;
             if(XR_FAILED(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr))||!n||n>4096)return Fail();
@@ -236,19 +244,28 @@ public:
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_)))return Fail();
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
-               !CreateTargets(props.graphicsProperties))return Fail();
-            // Optional additional compositor layer; failure preserves game projection.
-            const bool menu_supported=props.graphicsProperties.maxLayerCount>=2&&
+               !(menu_only_?SelectColorFormat(props.graphicsProperties):CreateTargets(props.graphicsProperties)))return Fail();
+            // A settings-only session owns exactly one quad, no eye targets.
+            // Normal game mode preserves the optional additional layer.
+            const bool menu_supported=props.graphicsProperties.maxLayerCount>=(menu_only_?1u:2u)&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
-            if(!menu_supported||!menu_.Open(session_,view_,{},color_format_))
+            if(!menu_supported||!menu_.Open(session_,view_,{},color_format_)){
+                if(menu_only_)return Fail();
                 std::cerr<<"DaytonaVR: F11 compositor menu unavailable; game projection retained\n";
-            renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
-            if(!renderer_->Initialize())return Fail();
-            live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
+            }
+            if(!menu_only_){
+                renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
+                if(!renderer_->Initialize())return Fail();
+                live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
+            }
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
             if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
                 std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
+            if(menu_only_){
+                std::cerr<<"DaytonaVR: menu-only OpenXR session created; no camera, scene epoch or eye targets\n";
+                return true;
+            }
             std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
                      <<" / "<<targets_[1].width<<"x"<<targets_[1].height
                      <<"; DXGI format="<<static_cast<int>(color_format_)
@@ -256,11 +273,15 @@ public:
             return true;
         }catch(...){return Fail();}
     }
+public:
+    bool Open(const DaytonaViewProfile& p){return OpenInternal(&p);}
+    bool OpenMenuOnly(){return OpenInternal(nullptr);}
     // Instance/session creation alone is not readiness. Only a running
-    // session with an owned scene epoch may request live producer work.
-    bool SceneReady()const{return Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_&&epoch_!=0;}
-    bool Focused()const{return SceneReady()&&state_==XR_SESSION_STATE_FOCUSED;}
-    bool RequestRecenter(){if(!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
+    // game session with an owned scene epoch may request live producer work.
+    bool SceneReady()const{return !menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_&&epoch_!=0;}
+    bool MenuReady()const{return menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_;}
+    bool Focused()const{return (SceneReady()||MenuReady())&&state_==XR_SESSION_STATE_FOCUSED;}
+    bool RequestRecenter(){if(menu_only_||!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
         if(exit_requested_||exit_)return true;
@@ -274,7 +295,7 @@ public:
     }
     DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={},
         const std::atomic<bool>* stop_requested=nullptr){
-        if(!Owner()||!instance_||!live_||error_)return DaytonaRuntimeTick::Error;
+        if(!Owner()||!instance_||(!menu_only_&&!live_)||error_)return DaytonaRuntimeTick::Error;
         if(!Poll())return DaytonaRuntimeTick::Error;
         if(stop_requested&&stop_requested->load()&&!exit_&&!exit_requested_){
             if(!RequestExit())return DaytonaRuntimeTick::Error;
@@ -290,7 +311,7 @@ public:
             }
             return DaytonaRuntimeTick::Empty;
         }
-        if(DaytonaMayGrantSceneEpoch(running_,events_pending_,exit_requested_||exit_,epoch_)){
+        if(DaytonaMayGrantSceneEpoch(running_,events_pending_,exit_requested_||exit_,epoch_,menu_only_)){
             epoch_=mailbox_.Subscribe();
             if(!epoch_){
                 // Stop closes mailbox admission concurrently. This is a
@@ -305,9 +326,12 @@ public:
         }
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         DaytonaSceneStatus observation{};
-        const auto result=SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
-            *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-            &menu_,show_menu&&Focused(),&observation,stop_requested);
+        const auto result=menu_only_?
+            SubmitDaytonaXrMenuFrame(DaytonaXrCalls{},session_,menu_,context_.Get(),
+                flat_tiles,show_menu&&Focused(),stop_requested):
+            SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
+                *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
+                &menu_,show_menu&&Focused(),&observation,stop_requested);
         if(observation!=DaytonaSceneStatus::NotEvaluated&&observation!=last_scene_status_){
             last_scene_status_=observation;
             std::cerr<<"DaytonaVR: "<<DaytonaSceneStatusLabel(observation)<<"; software evidence only\n";

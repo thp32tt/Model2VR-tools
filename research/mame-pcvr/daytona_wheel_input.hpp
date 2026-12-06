@@ -38,7 +38,10 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
             !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone))return false;
         r=clamp(r,std::min(c.released,c.pressed),std::max(c.released,c.pressed));
         const auto travel=(r-c.released)/(c.pressed-c.released);
-        dest=static_cast<std::uint8_t>(std::lround(32+192*DaytonaRemoveDeadzone(travel,c.deadzone)));
+        // Preserve the exact previous arithmetic when the extension is off.
+        dest=static_cast<std::uint8_t>(std::lround(c.deadzone==0?
+            32+192*(r-c.released)/(c.pressed-c.released):
+            32+192*DaytonaRemoveDeadzone(travel,c.deadzone)));
         return true;
     };
     DaytonaCabinetInput next;

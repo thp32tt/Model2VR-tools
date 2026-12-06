@@ -7,6 +7,8 @@
 #include <atomic>
 #include <mutex>
 #include <thread>
+#include <optional>
+#include <utility>
 using namespace model2vr_mame;
 namespace {
 std::mutex lifecycle;
@@ -14,10 +16,10 @@ DaytonaSceneMailbox box;
 std::thread worker;
 std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
 std::atomic<bool> stop_requested{false};
-void Run(DaytonaViewProfile profile) noexcept {
+void Run(std::optional<DaytonaViewProfile> profile) noexcept {
     try{
         DaytonaXrRuntime runtime(box);
-        if(!runtime.Open(profile)){status.store(DAYTONA_BRIDGE_ERROR);return;}
+        if(!(profile?runtime.Open(*profile):runtime.OpenMenuOnly())){status.store(DAYTONA_BRIDGE_ERROR);return;}
         // Remain STARTING until the first actual READY/begin-session and
         // scene ownership. Do not make MAME capture scenes for an idle XR.
         bool exiting=false;
@@ -61,7 +63,9 @@ void Run(DaytonaViewProfile profile) noexcept {
                 },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;
             if(tick==DaytonaRuntimeTick::Error){report("frame error");status.store(DAYTONA_BRIDGE_ERROR);return;}
-            status.store(!exiting&&!stop_requested.load()&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING);
+            const bool active=!exiting&&!stop_requested.load();
+            status.store(active&&runtime.SceneReady()?DAYTONA_BRIDGE_RUNNING:
+                active&&runtime.MenuReady()?DAYTONA_BRIDGE_MENU_ONLY:DAYTONA_BRIDGE_STARTING);
             if(tick==DaytonaRuntimeTick::Frame){
                 if(++projections==1)report("first stereo projection submitted");
             }else if(tick==DaytonaRuntimeTick::MenuOnly){
@@ -72,17 +76,24 @@ void Run(DaytonaViewProfile profile) noexcept {
         runtime.Close();report("stopped");status.store(DAYTONA_BRIDGE_STOPPED);
     }catch(...){status.store(DAYTONA_BRIDGE_ERROR);}
 }
+int StartWorker(std::optional<DaytonaViewProfile> profile){
+    std::lock_guard<std::mutex> guard(lifecycle);
+    if(worker.joinable())return 0;
+    if(profile)box.EnableSubscriptions();
+    else box.DisableSubscriptions();
+    stop_requested.store(false);status.store(DAYTONA_BRIDGE_STARTING);
+    try{worker=std::thread(Run,std::move(profile));return 1;}
+    catch(...){box.DisableSubscriptions();status.store(DAYTONA_BRIDGE_ERROR);return 0;}
+}
 }
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const DaytonaBridgeProfile* p){
     if(!p||p->size!=sizeof(*p)||p->version!=DAYTONA_BRIDGE_VERSION)return 0;
     const auto profile=ConvertDaytonaBridgeProfile(*p);
     if(!ValidateView(profile))return 0;
-    std::lock_guard<std::mutex> guard(lifecycle);
-    if(worker.joinable())return 0;
-    box.EnableSubscriptions();
-    stop_requested.store(false);status.store(DAYTONA_BRIDGE_STARTING);
-    try{worker=std::thread(Run,profile);return 1;}
-    catch(...){status.store(DAYTONA_BRIDGE_ERROR);return 0;}
+    return StartWorker(profile);
+}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStartMenuOnly(){
+    return StartWorker(std::nullopt);
 }
 extern "C" __declspec(dllexport) uint64_t DAYTONA_BRIDGE_CALL DaytonaVRSceneEpoch(){
     if(status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load())return 0;

@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$RomPath,
-    [ValidateSet('Desktop','Capture','VR')][string]$Mode='Desktop',
+    [ValidateSet('Desktop','Capture','VR','VRMenu')][string]$Mode='Desktop',
     [string]$CameraProfile,
     [string]$VrSettings,
     [string]$WheelProfile,
@@ -29,12 +29,16 @@ function Get-LocalPath([string]$Path,[bool]$Directory) {
 $exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
 $roms=Get-LocalPath $RomPath $true
 if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, not both.' }
-if ($Mode -eq 'VR') {
-    if (!$CameraProfile) { throw 'VR requires an explicitly calibrated Daytona camera profile.' }
-    $CameraProfile=Get-LocalPath $CameraProfile $false
-    $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
-    & $cameraCheck $CameraProfile
-    if ($LASTEXITCODE -ne 0) { throw 'Invalid camera profile. No game or VR session started.' }
+if ($Mode -eq 'VR' -or $Mode -eq 'VRMenu') {
+    if ($Mode -eq 'VR') {
+        if (!$CameraProfile) { throw 'VR requires an explicitly calibrated Daytona camera profile.' }
+        $CameraProfile=Get-LocalPath $CameraProfile $false
+        $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
+        & $cameraCheck $CameraProfile
+        if ($LASTEXITCODE -ne 0) { throw 'Invalid camera profile. No game or VR session started.' }
+    } elseif ($CameraProfile -or $Preclip) {
+        throw 'VRMenu accepts no camera profile or preclip; game projection remains disabled.'
+    }
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVRRenderer.dll') $false
     $null=Get-LocalPath (Join-Path $PSScriptRoot 'openxr_loader.dll') $false
     if ($VrSettings) {
@@ -75,7 +79,7 @@ if ($CaptureDirectory) {
 # Isolate all owned environment variables from an earlier test. Restore them
 # even if ROM verification, launch, or the game itself fails.
 $managed=@(
-    'DAYTONAVR_PROFILE','DAYTONAVR_SETTINGS','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
+    'DAYTONAVR_PROFILE','DAYTONAVR_MENU_ONLY','DAYTONAVR_SETTINGS','DAYTONAVR_WHEEL_PROFILE','DAYTONAVR_INPUT_PROFILE','DAYTONAVR_PRECLIP',
     'DAYTONAVR_WHEEL_PROBE','DAYTONAVR_WHEEL_PROBE_ID',
     'MODEL2VR_DAYTONA_CAMERA_TRACE','MODEL2VR_DAYTONA_CAMERA_START_SECONDS','MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES',
     'MODEL2VR_DAYTONA_DRIVE_TIMELINE',
@@ -100,6 +104,9 @@ try {
         Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
         if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
         if ($Preclip) { Set-TestEnv 'DAYTONAVR_PRECLIP' '1' }
+    } elseif ($Mode -eq 'VRMenu') {
+        Set-TestEnv 'DAYTONAVR_MENU_ONLY' '1'
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
     }
     if ($WheelProfile) { Set-TestEnv 'DAYTONAVR_WHEEL_PROFILE' $WheelProfile }
     if ($NativeInputProfile) { Set-TestEnv 'DAYTONAVR_INPUT_PROFILE' $NativeInputProfile }
@@ -119,6 +126,8 @@ try {
     }
     if ($Mode -eq 'VR') {
         Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
+    } elseif ($Mode -eq 'VRMenu') {
+        Write-Host 'Requested settings-only OpenXR. Keep the game foreground and release/press F11 in XR focus. No camera, game projection, recenter or force.'
     }
     Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
     if ($CaptureDirectory) {
