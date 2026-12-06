@@ -51,32 +51,37 @@ function Convert-DaytonaWheelIdHex([string]$Hex) {
 # malformed or truncated log evidence remains UNKNOWN, not a successful capture.
 function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
     if ($LogStatus -cne 'complete') { return $null }
-    $item=Get-Item -LiteralPath $Log -ErrorAction Stop
-    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
-    $result=$null
-    # PowerShell foreach may not dispose the ReadLines enumerator on early return.
-    # Own the reader explicitly so rejected evidence never locks the capture log.
-    $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+    $reader=$null
     try {
-      while ($null -ne ($line=$reader.ReadLine())) {
-        if (!$line.StartsWith('DaytonaVR wheel probe terminal:',[StringComparison]::Ordinal)) { continue }
-        if ($null -ne $result) { return $null }
-        $m=[regex]::Match($line,'\ADaytonaVR wheel probe terminal: status=(INVALID_IDENTITY|OPEN_FAILED|NO_LIVE_SAMPLES|SEALED|ROW_LIMIT|CLOCK_REWIND|WRITE_FAILED) rows=(0|[1-9][0-9]{0,3}) live_rows=(0|[1-9][0-9]{0,3}); raw input only; physical FFB UNTESTED\z')
-        if (!$m.Success) { return $null }
-        $status=$m.Groups[1].Value
-        $rows=[int]$m.Groups[2].Value
-        $live=[int]$m.Groups[3].Value
-        if ($rows -gt 8192 -or $live -gt $rows -or
-            ($status -ceq 'ROW_LIMIT' -and $rows -ne 8192) -or
-            ($status -cne 'ROW_LIMIT' -and $rows -eq 8192) -or
-            ($status -ceq 'SEALED' -and $live -eq 0) -or
-            ($status -ceq 'NO_LIVE_SAMPLES' -and $live -ne 0) -or
-            ($status -cin @('INVALID_IDENTITY','OPEN_FAILED') -and $rows -ne 0)) { return $null }
-        $result=[pscustomobject]@{Status=$status;Rows=$rows;LiveRows=$live}
-      }
-    } catch [Text.DecoderFallbackException] { return $null }
-    finally { $reader.Dispose() }
-    return $result
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
+        # PowerShell foreach may not dispose the ReadLines enumerator on early return.
+        # Own the reader explicitly so rejected evidence never locks the capture log.
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -gt 67108864) { return $null }
+        $result=$null
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.StartsWith('DaytonaVR wheel probe terminal:',[StringComparison]::Ordinal)) { continue }
+            if ($null -ne $result) { return $null }
+            $m=[regex]::Match($line,'\ADaytonaVR wheel probe terminal: status=(INVALID_IDENTITY|OPEN_FAILED|NO_LIVE_SAMPLES|SEALED|ROW_LIMIT|CLOCK_REWIND|WRITE_FAILED) rows=(0|[1-9][0-9]{0,3}) live_rows=(0|[1-9][0-9]{0,3}); raw input only; physical FFB UNTESTED\z')
+            if (!$m.Success) { return $null }
+            $status=$m.Groups[1].Value
+            $rows=[int]$m.Groups[2].Value
+            $live=[int]$m.Groups[3].Value
+            if ($rows -gt 8192 -or $live -gt $rows -or
+                ($status -ceq 'ROW_LIMIT' -and $rows -ne 8192) -or
+                ($status -cne 'ROW_LIMIT' -and $rows -eq 8192) -or
+                ($status -ceq 'SEALED' -and $live -eq 0) -or
+                ($status -ceq 'NO_LIVE_SAMPLES' -and $live -ne 0) -or
+                ($status -cin @('INVALID_IDENTITY','OPEN_FAILED') -and $rows -ne 0)) { return $null }
+            $result=[pscustomobject]@{Status=$status;Rows=$rows;LiveRows=$live}
+        }
+        return $result
+    } catch {
+        # Missing/unreadable files and strict UTF-8 decoder errors are UNKNOWN
+        # to the actual postflight caller, never successful native evidence.
+        return $null
+    } finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
 # A developer build without packaging metadata remains usable, but never
 # claims package integrity. Packaged launches validate the exact manifest
