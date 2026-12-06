@@ -158,6 +158,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     if(result!=DaytonaXrResult::SessionError&&begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
         if(!ObserveDaytonaMenuTracking(xr,session,local,state.predictedDisplayTime,tracking))
             result=DaytonaXrResult::SessionError;
+        else if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
         else if(!cancelled()){
             const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
                 DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking);
@@ -250,6 +251,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // Do not submit stale world poses or commit a pending recenter on loss.
     auto prepare_menu=[&](DaytonaSceneStatus status){
         if(observation)*observation=status;
+        // Rendering or a previous release may have removed the device.
+        // Never acquire a menu image after a known graphics failure.
+        if(!xr.graphics_healthy(context))return false;
         if(!show_menu||!menu||cancelled())return true;
         const auto recenter_status=!recenter_pending?DaytonaMenuRecenterStatus::Unavailable:
             recenter_pending->Pending()?DaytonaMenuRecenterStatus::Pending:DaytonaMenuRecenterStatus::Anchored;
@@ -305,6 +309,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             return end(false,DaytonaXrResult::SessionError);
     }
     if(!prepare_menu(scene_status))return end(false,DaytonaXrResult::SessionError);
+    if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if(scene_status!=DaytonaSceneStatus::Ready||cancelled())return end(false,DaytonaXrResult::Empty);
     // Preparing a settings quad can block independently of the game eyes.
     // Do not acquire either eye if the original scene expired in that wait.
@@ -317,18 +322,23 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     bool ok=true,interrupted=false,expired=false;
     // Both images must be acquired and waited before copying either eye.
     for(unsigned e=0;e<2;++e){
+        if(!xr.graphics_healthy(context)){ok=false;break;}
         if(cancelled()){interrupted=true;break;}
         if(!live.Valid(lease)){expired=true;break;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
         if(!DaytonaWaitImage(targets[e].chain,xr.wait_image)){ok=false;break;}
         waited[e]=true;
-        if(index[e]>=targets[e].images.size()){ok=false;break;}
+        // Once acquired, finish the successful wait/release protocol even
+        // if graphics was removed during that wait. Do not acquire the
+        // other eye or copy either image on the failed device.
+        if(!xr.graphics_healthy(context)||index[e]>=targets[e].images.size()){ok=false;break;}
     }
     // A successful wait can take longer than the original scene lifetime.
     // Release the waited images normally but do not copy or submit old pixels.
     interrupted=interrupted||cancelled();
     expired=expired||(ok&&!interrupted&&!live.Valid(lease));
+    if(!xr.graphics_healthy(context))ok=false;
     if(ok&&!expired&&!interrupted){
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
         ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&
@@ -344,7 +354,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(xr.release(targets[e].chain,&ri)!=XR_SUCCESS)ok=false;
     }
-    if(!ok)return end(false,DaytonaXrResult::SessionError);
+    if(!ok||!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if(interrupted||cancelled())return end(false,DaytonaXrResult::Empty);
     // Release may also block. Never advertise the earlier Ready menu on an
     // expired scene; refresh it independently after both releases.

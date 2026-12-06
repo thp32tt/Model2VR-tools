@@ -43,6 +43,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){c
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
     uint32_t cap,uint32_t* n,XrView* v){
     calls[count++]=3;if(cancel_on_call==3)cancel_frame.store(true);
+    if(lose_graphics_on_call==3)graphics_lost=true;
     if(fail_locate||i->displayTime!=123||i->space!=space||cap!=2)return XR_ERROR_VALIDATION_FAILURE;
     *n=locate_view_count;s->viewStateFlags=tracked?15:3;
     for(unsigned e=0;e<2;++e){
@@ -57,6 +58,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Acquire(XrSwapchain c,const XrSwapchainIma
 }
 static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainImageWaitInfo* i){
     calls[count++]=c==left?5:c==right?7:12;if(cancel_on_call==calls[count-1])cancel_frame.store(true);if(i->timeout!=DaytonaImageWaitNs)return XR_ERROR_VALIDATION_FAILURE;
+    if(lose_graphics_on_call==calls[count-1])graphics_lost=true;
     if(c==timeout_chain&&timeouts_remaining){--timeouts_remaining;return XR_TIMEOUT_EXPIRED;}
     if(c==left&&invalidate_on_left){invalidate_on_left->InvalidateTimeline();invalidate_on_left=nullptr;}
     if(c==menu_chain&&invalidate_on_menu){invalidate_on_menu->InvalidateTimeline();invalidate_on_menu=nullptr;}
@@ -523,6 +525,29 @@ int main(){
     CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(graphics_lost&&submitted==0&&count==7&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);
+    graphics_lost=false;lose_graphics_on_call=0;menu.Close();
+    // Loss during either successful eye wait must release every waited
+    // image, skip copies and never start the other eye after left loss.
+    for(unsigned trigger:{5u,7u}){
+        lose_graphics_on_call=trigger;count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::SessionError);
+        CHECK(graphics_lost&&submitted==0&&observation==DaytonaSceneStatus::NotEvaluated);
+        if(trigger==5)CHECK(count==7&&calls[5]==8&&calls[6]==10);
+        if(trigger==7)CHECK(count==10&&calls[7]==8&&calls[8]==9&&calls[9]==10);
+        graphics_lost=false;
+    }
+    // An optional game quad may lose graphics during release; neither eye
+    // may be acquired afterward. A camera-free locate loss must similarly
+    // prevent the very first menu image acquire.
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    lose_graphics_on_call=13;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==0&&count==7&&calls[5]==13&&calls[6]==10&&observation==DaytonaSceneStatus::NotEvaluated);
+    graphics_lost=false;lose_graphics_on_call=3;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==0&&count==4&&calls[3]==10&&menu_tracking.status==Track::Unobserved);
     graphics_lost=false;lose_graphics_on_call=0;menu.Close();
     // Reset while the left image is waiting: release it without acquiring
     // the right image or submitting either eye.
