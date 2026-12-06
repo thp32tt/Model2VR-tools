@@ -47,6 +47,31 @@ function Convert-DaytonaWheelIdHex([string]$Hex) {
     if ($id -match '[\x00-\x1f\x7f]') { throw 'Wheel candidate identity contains a control byte.' }
     return $id
 }
+# The actual MAME exit notifier seals the single probe. Missing, duplicate,
+# malformed or truncated log evidence remains UNKNOWN, not a successful capture.
+function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
+    if ($LogStatus -cne 'complete') { return $null }
+    $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
+    $result=$null
+    foreach ($line in [IO.File]::ReadLines($item.FullName,[Text.UTF8Encoding]::new($false,$true))) {
+        if (!$line.StartsWith('DaytonaVR wheel probe terminal:',[StringComparison]::Ordinal)) { continue }
+        if ($null -ne $result) { return $null }
+        $m=[regex]::Match($line,'\ADaytonaVR wheel probe terminal: status=(INVALID_IDENTITY|OPEN_FAILED|NO_LIVE_SAMPLES|SEALED|ROW_LIMIT|CLOCK_REWIND|WRITE_FAILED) rows=(0|[1-9][0-9]{0,3}) live_rows=(0|[1-9][0-9]{0,3}); raw input only; physical FFB UNTESTED\z')
+        if (!$m.Success) { return $null }
+        $status=$m.Groups[1].Value
+        $rows=[int]$m.Groups[2].Value
+        $live=[int]$m.Groups[3].Value
+        if ($rows -gt 8192 -or $live -gt $rows -or
+            ($status -ceq 'ROW_LIMIT' -and $rows -ne 8192) -or
+            ($status -cne 'ROW_LIMIT' -and $rows -eq 8192) -or
+            ($status -ceq 'SEALED' -and $live -eq 0) -or
+            ($status -ceq 'NO_LIVE_SAMPLES' -and $live -ne 0) -or
+            ($status -cin @('INVALID_IDENTITY','OPEN_FAILED') -and $rows -ne 0)) { return $null }
+        $result=[pscustomobject]@{Status=$status;Rows=$rows;LiveRows=$live}
+    }
+    return $result
+}
 # A developer build without packaging metadata remains usable, but never
 # claims package integrity. Packaged launches validate the exact manifest
 # before any native executable is invoked. The manifest is not a signature.
@@ -527,6 +552,18 @@ try {
         if ($WheelProbeId) { Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt' }
         if ($WheelProbeId -or $WheelProfile) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
+            try {
+                $terminal=Get-DaytonaWheelTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
+                if ($null -eq $terminal) {
+                    $terminal=[pscustomobject]@{Status='UNKNOWN';Rows='UNKNOWN';LiveRows='UNKNOWN'}
+                }
+                @("status=$($terminal.Status)","native_flushed_rows=$($terminal.Rows)","native_live_rows=$($terminal.LiveRows)",
+                    'scope=native_exit_report_only_not_trace_integrity_or_hardware_pass') |
+                    Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-terminal.txt') -Encoding UTF8 -ErrorAction Stop
+                if ($terminal.Status -cne 'SEALED') {
+                    Write-Warning "Wheel probe termination: $($terminal.Status); preserve raw trace as partial or unavailable evidence."
+                }
+            } catch { Write-Warning "Wheel probe terminal report unavailable: $_" }
             Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
             if ($selectedId -and (!$WheelProbeId -or [string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
