@@ -55,8 +55,8 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
     for ($i=0; $i -lt $lines.Length; ++$i) {
         $line=$lines[$i]
         if ($i -eq $lines.Length-1 -and $line.Length -eq 0) { continue }
-        $entry=[regex]::Match($line,'^([0-9a-fA-F]{64}) \*([A-Za-z0-9][A-Za-z0-9._-]{0,126}[A-Za-z0-9])$')
-        if (!$entry.Success) { throw 'Invalid package manifest entry.' }
+        $entry=[regex]::Match($line,'^([0-9a-fA-F]{64}) \*([A-Za-z0-9][A-Za-z0-9._+-]{0,126}[A-Za-z0-9])$')
+        if (!$entry.Success) { throw "Invalid package manifest entry at line $($i+1)." }
         $expectedHash=$entry.Groups[1].Value
         $name=$entry.Groups[2].Value
         if ($seen.ContainsKey($name) -or $name -ieq 'SHA256.txt') { throw "Duplicate or circular package entry: $name" }
@@ -184,16 +184,24 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
     $block=[Collections.Generic.List[string]]::new()
     $active=$false
     $complete=0
+    $axes=@{}
+    $effects=@{}
+    $advertised=$false
     foreach ($line in [IO.File]::ReadLines($item.FullName)) {
-        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id=(.+) advertised=[01] caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
+        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id=(.+) advertised=([01]) caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
         if ($header.Success) {
             $block.Clear()
+            $axes.Clear()
+            $effects.Clear()
+            $advertised=$header.Groups[2].Value -eq '1'
             $active=$header.Groups[1].Value -ceq $ExpectedId
             if ($active) { $block.Add($line) }
             continue
         }
         if (!$active) { continue }
         if ($line -ceq 'DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED') {
+            $active=$false
+            if (($advertised -and $effects.Count -ne 5) -or (!$advertised -and $effects.Count -ne 0)) { continue }
             $block.Add($line)
             $complete+=1
             if ($complete -gt 16) { throw 'Too many FFB capability observations.' }
@@ -201,8 +209,348 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
             $active=$false
             continue
         }
-        if ($line.StartsWith('DaytonaVR FFB axis: ') -or $line.StartsWith('DaytonaVR FFB effect: ')) {
+        # Accept only exact producer row shapes, including failed read-only
+        # queries. Duplicates or missing advertised effect queries invalidate
+        # this block; neither success nor failure declarations imply torque.
+        $axis=[regex]::Match($line,'^DaytonaVR FFB axis: index=([0-7]) (?:format_offset=[0-9]+ actuator=[01] object_type=0x[0-9A-Fa-f]{8} flags=0x[0-9A-Fa-f]{8} force_resolution_raw=[0-9]+|query_failed=0x[0-9A-Fa-f]{8})
+    }
+    if ($complete) {
+        'scope=read_only_device_declarations_not_motor_semantics_or_hardware_pass'
+        "complete_observations=$complete"
+        $rows
+    }
+}
+foreach ($name in $managed) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
+function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
+    if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
+    else { [Environment]::SetEnvironmentVariable($Name,$Value,'Process') }
+}
+Push-Location $PSScriptRoot
+try {
+    foreach ($name in $managed) { Set-TestEnv $name $null }
+    & $exe -verifyroms daytona -rompath $roms
+    if ($LASTEXITCODE -ne 0) { throw "Original Daytona ROM audit failed ($LASTEXITCODE). No game or VR session started." }
+    if ($VerifyOnly) { return }
+
+    if ($CaptureDirectory) {
+        $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
+        if ($package) {
+            @("integration_sha=$($package.Revision)","manifest_sha256=$($package.ManifestSha256)",
+                "files_checked=$($package.Files)","scope=preflight_local_hashes_not_signature_or_runtime_proof") |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'package-integrity.txt') -Encoding ASCII
+        }
+        if ($CameraProfile) {
+            $CameraProfile=Copy-CaptureProfile $CameraProfile 'camera-profile-used.txt'
+            & $cameraCheck $CameraProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied camera profile failed validation. No game or VR session started.' }
+        }
+        if ($WheelProfile) {
+            $WheelProfile=Copy-CaptureProfile $WheelProfile 'wheel-profile-used.txt'
+            & $calibrator --validate $WheelProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+        }
+        if ($NativeInputProfile) {
+            $NativeInputProfile=Copy-CaptureProfile $NativeInputProfile 'native-input-profile-used.txt'
+            & $calibrator --validate-native $NativeInputProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
+        }
+        if ($captureProfileHashes.Count -gt 0) {
+            $captureProfileHashes.GetEnumerator() | Sort-Object Name |
+                ForEach-Object { "$($_.Value)  $([IO.Path]::GetFileName($_.Key))" } |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'profile-sha256.txt') -Encoding ASCII
+        }
+    }
+
+    if ($Mode -eq 'VR') {
+        Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
+        if ($Preclip) { Set-TestEnv 'DAYTONAVR_PRECLIP' '1' }
+    } elseif ($Mode -eq 'VRMenu') {
+        Set-TestEnv 'DAYTONAVR_MENU_ONLY' '1'
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
+    }
+    if ($WheelProfile) { Set-TestEnv 'DAYTONAVR_WHEEL_PROFILE' $WheelProfile }
+    if ($NativeInputProfile) { Set-TestEnv 'DAYTONAVR_INPUT_PROFILE' $NativeInputProfile }
+
+    if ($CaptureDirectory) {
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_TRACE' (Join-Path $CaptureDirectory 'camera.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_START_SECONDS' ([string]$CameraStartSeconds)
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES' ([string]$CameraSampleParses)
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE' (Join-Path $CaptureDirectory 'drive-timeline.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS' ([string]$DriveStartSeconds)
+        if ($WheelProbeId) {
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE_ID' $WheelProbeId
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE' (Join-Path $CaptureDirectory 'wheel.tsv')
+        }
+        Write-Host "Local capture: $CaptureDirectory (optional bounded evidence, not a torque trace)."
+    }
+    if ($Mode -eq 'VR') {
+        Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
+    } elseif ($Mode -eq 'VRMenu') {
+        Write-Host 'Requested settings-only OpenXR. The settings quad opens on first XR focus with the game foreground. After focus loss, release/press F11 to reopen. No camera, game projection, recenter or force.'
+    }
+    Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
+    if ($CaptureDirectory) {
+        # PowerShell 5.1 can represent native stderr as ErrorRecord objects.
+        # Do not abort the actual game merely because it prints diagnostics.
+        # Tee failures, unlike native stderr, must still stop the launcher.
+        $previousPreference=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose 2>&1 |
+                ForEach-Object { $_.ToString() } |
+                Tee-Object -FilePath (Join-Path $CaptureDirectory 'game-verbose.log') -ErrorAction Stop
+            $gameExit=$LASTEXITCODE
+        } finally { $ErrorActionPreference=$previousPreference }
+    } else {
+        & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
+        $gameExit=$LASTEXITCODE
+    }
+    if ($CaptureDirectory) {
+        # Evidence checks never replace the actual game exit code. A missing
+        # or invalid optional capture is not evidence of a successful trace.
+        $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
+        if (Test-Path -LiteralPath $timeline -PathType Leaf) {
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $driveReport=@(& $driveCheck $timeline 2>&1)
+                $driveExit=$LASTEXITCODE
+                if ($driveExit -eq 0) {
+                    $driveReport | ForEach-Object { $_.ToString() } |
+                        Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
+                    Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
+                    Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
+                } else {
+                    Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
+                    $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }
+                }
+            } catch {
+                Write-Warning "Drive trace postflight failed: $_"
+            } finally { $ErrorActionPreference=$previousPreference }
+        } else {
+            Write-Warning 'No drive timeline file; check capture start time and game log.'
+        }
+    }
+    if ($CaptureDirectory) {
+        # Read-only independent evidence checks; neither a missing trace nor a
+        # metadata match changes the real game exit or proves hardware success.
+        function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report) {
+            if (!(Test-Path -LiteralPath $Trace -PathType Leaf)) {
+                Write-Warning "No capture file: $Trace"; return
+            }
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $lines=@(& $Tool @Arguments 2>&1)
+                $code=$LASTEXITCODE
+                if ($code -ne 0) { Write-Warning "Capture report rejected ($code): $Trace"; return }
+                $lines | ForEach-Object { $_.ToString() } |
+                    Set-Content -LiteralPath $Report -Encoding UTF8 -ErrorAction Stop
+            } catch { Write-Warning "Capture report failed: $_" }
+            finally { $ErrorActionPreference=$previousPreference }
+        }
+        $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
+        Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt')
+        Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
+        if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
+            Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
+        }
+        if ($WheelProbeId) {
+            try {
+                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $WheelProbeId)
+                if ($ffbRows.Count -gt 0) {
+                    $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'ffb-capabilities.txt') -Encoding UTF8 -ErrorAction Stop
+                } else { Write-Warning 'No complete read-only FFB capability observation for the exact probe ID.' }
+            } catch { Write-Warning "FFB capability report failed: $_" }
+            $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
+            Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
+            if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
+                Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
+            }
+        }
+    }
+    if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }
+} finally {
+    foreach ($name in $managed) { Set-TestEnv $name $saved[$name] }
+    Pop-Location
+}
+)
+        $effect=[regex]::Match($line,'^DaytonaVR FFB effect: kind=(constant|spring|damper|friction|sine) (?:advertised=1 type=0x[0-9A-Fa-f]{8} static=0x[0-9A-Fa-f]{8} dynamic=0x[0-9A-Fa-f]{8}|query_failed=0x[0-9A-Fa-f]{8})
+    }
+    if ($complete) {
+        'scope=read_only_device_declarations_not_motor_semantics_or_hardware_pass'
+        "complete_observations=$complete"
+        $rows
+    }
+}
+foreach ($name in $managed) { $saved[$name]=[Environment]::GetEnvironmentVariable($name,'Process') }
+function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
+    if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
+    else { [Environment]::SetEnvironmentVariable($Name,$Value,'Process') }
+}
+Push-Location $PSScriptRoot
+try {
+    foreach ($name in $managed) { Set-TestEnv $name $null }
+    & $exe -verifyroms daytona -rompath $roms
+    if ($LASTEXITCODE -ne 0) { throw "Original Daytona ROM audit failed ($LASTEXITCODE). No game or VR session started." }
+    if ($VerifyOnly) { return }
+
+    if ($CaptureDirectory) {
+        $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
+        if ($package) {
+            @("integration_sha=$($package.Revision)","manifest_sha256=$($package.ManifestSha256)",
+                "files_checked=$($package.Files)","scope=preflight_local_hashes_not_signature_or_runtime_proof") |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'package-integrity.txt') -Encoding ASCII
+        }
+        if ($CameraProfile) {
+            $CameraProfile=Copy-CaptureProfile $CameraProfile 'camera-profile-used.txt'
+            & $cameraCheck $CameraProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied camera profile failed validation. No game or VR session started.' }
+        }
+        if ($WheelProfile) {
+            $WheelProfile=Copy-CaptureProfile $WheelProfile 'wheel-profile-used.txt'
+            & $calibrator --validate $WheelProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+        }
+        if ($NativeInputProfile) {
+            $NativeInputProfile=Copy-CaptureProfile $NativeInputProfile 'native-input-profile-used.txt'
+            & $calibrator --validate-native $NativeInputProfile
+            if ($LASTEXITCODE -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
+        }
+        if ($captureProfileHashes.Count -gt 0) {
+            $captureProfileHashes.GetEnumerator() | Sort-Object Name |
+                ForEach-Object { "$($_.Value)  $([IO.Path]::GetFileName($_.Key))" } |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'profile-sha256.txt') -Encoding ASCII
+        }
+    }
+
+    if ($Mode -eq 'VR') {
+        Set-TestEnv 'DAYTONAVR_PROFILE' $CameraProfile
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
+        if ($Preclip) { Set-TestEnv 'DAYTONAVR_PRECLIP' '1' }
+    } elseif ($Mode -eq 'VRMenu') {
+        Set-TestEnv 'DAYTONAVR_MENU_ONLY' '1'
+        if ($VrSettings) { Set-TestEnv 'DAYTONAVR_SETTINGS' $VrSettings }
+    }
+    if ($WheelProfile) { Set-TestEnv 'DAYTONAVR_WHEEL_PROFILE' $WheelProfile }
+    if ($NativeInputProfile) { Set-TestEnv 'DAYTONAVR_INPUT_PROFILE' $NativeInputProfile }
+
+    if ($CaptureDirectory) {
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_TRACE' (Join-Path $CaptureDirectory 'camera.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_START_SECONDS' ([string]$CameraStartSeconds)
+        Set-TestEnv 'MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES' ([string]$CameraSampleParses)
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE' (Join-Path $CaptureDirectory 'drive-timeline.tsv')
+        Set-TestEnv 'MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS' ([string]$DriveStartSeconds)
+        if ($WheelProbeId) {
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE_ID' $WheelProbeId
+            Set-TestEnv 'DAYTONAVR_WHEEL_PROBE' (Join-Path $CaptureDirectory 'wheel.tsv')
+        }
+        Write-Host "Local capture: $CaptureDirectory (optional bounded evidence, not a torque trace)."
+    }
+    if ($Mode -eq 'VR') {
+        Write-Host 'Requested native OpenXR; the desktop can continue if XR fails. Verify the headset physically.'
+    } elseif ($Mode -eq 'VRMenu') {
+        Write-Host 'Requested settings-only OpenXR. The settings quad opens on first XR focus with the game foreground. After focus loss, release/press F11 to reopen. No camera, game projection, recenter or force.'
+    }
+    Write-Host 'DirectInput candidate IDs appear in verbose output. No verified motor torque is enabled.'
+    if ($CaptureDirectory) {
+        # PowerShell 5.1 can represent native stderr as ErrorRecord objects.
+        # Do not abort the actual game merely because it prints diagnostics.
+        # Tee failures, unlike native stderr, must still stop the launcher.
+        $previousPreference=$ErrorActionPreference
+        try {
+            $ErrorActionPreference='Continue'
+            & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose 2>&1 |
+                ForEach-Object { $_.ToString() } |
+                Tee-Object -FilePath (Join-Path $CaptureDirectory 'game-verbose.log') -ErrorAction Stop
+            $gameExit=$LASTEXITCODE
+        } finally { $ErrorActionPreference=$previousPreference }
+    } else {
+        & $exe daytona -rompath $roms -joystick -joystickprovider dinput -verbose
+        $gameExit=$LASTEXITCODE
+    }
+    if ($CaptureDirectory) {
+        # Evidence checks never replace the actual game exit code. A missing
+        # or invalid optional capture is not evidence of a successful trace.
+        $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
+        if (Test-Path -LiteralPath $timeline -PathType Leaf) {
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $driveReport=@(& $driveCheck $timeline 2>&1)
+                $driveExit=$LASTEXITCODE
+                if ($driveExit -eq 0) {
+                    $driveReport | ForEach-Object { $_.ToString() } |
+                        Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
+                    Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
+                    Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
+                } else {
+                    Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
+                    $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }
+                }
+            } catch {
+                Write-Warning "Drive trace postflight failed: $_"
+            } finally { $ErrorActionPreference=$previousPreference }
+        } else {
+            Write-Warning 'No drive timeline file; check capture start time and game log.'
+        }
+    }
+    if ($CaptureDirectory) {
+        # Read-only independent evidence checks; neither a missing trace nor a
+        # metadata match changes the real game exit or proves hardware success.
+        function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report) {
+            if (!(Test-Path -LiteralPath $Trace -PathType Leaf)) {
+                Write-Warning "No capture file: $Trace"; return
+            }
+            $previousPreference=$ErrorActionPreference
+            try {
+                $ErrorActionPreference='Continue'
+                $lines=@(& $Tool @Arguments 2>&1)
+                $code=$LASTEXITCODE
+                if ($code -ne 0) { Write-Warning "Capture report rejected ($code): $Trace"; return }
+                $lines | ForEach-Object { $_.ToString() } |
+                    Set-Content -LiteralPath $Report -Encoding UTF8 -ErrorAction Stop
+            } catch { Write-Warning "Capture report failed: $_" }
+            finally { $ErrorActionPreference=$previousPreference }
+        }
+        $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
+        Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt')
+        Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
+        if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
+            Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
+        }
+        if ($WheelProbeId) {
+            try {
+                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $WheelProbeId)
+                if ($ffbRows.Count -gt 0) {
+                    $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'ffb-capabilities.txt') -Encoding UTF8 -ErrorAction Stop
+                } else { Write-Warning 'No complete read-only FFB capability observation for the exact probe ID.' }
+            } catch { Write-Warning "FFB capability report failed: $_" }
+            $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
+            Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
+            if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
+                Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
+            }
+        }
+    }
+    if ($gameExit -ne 0) { throw "Daytona exited with code $gameExit." }
+} finally {
+    foreach ($name in $managed) { Set-TestEnv $name $saved[$name] }
+    Pop-Location
+}
+)
+        if ($axis.Success -or $effect.Success) {
             if ($block.Count -ge 14 -or $line.Length -gt 512) { throw 'Invalid FFB capability observation size.' }
+            if ($axis.Success) {
+                $key=$axis.Groups[1].Value
+                if ($axes.ContainsKey($key) -or $effects.Count) { $active=$false; continue }
+                $axes[$key]=$true
+            } else {
+                $key=$effect.Groups[1].Value
+                if (!$advertised -or $effects.ContainsKey($key)) { $active=$false; continue }
+                $effects[$key]=$true
+            }
             $block.Add($line)
         } elseif ($line.StartsWith('DaytonaVR FFB ')) {
             # Do not splice a malformed or truncated block into a later one.
