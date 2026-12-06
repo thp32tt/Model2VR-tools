@@ -22,6 +22,19 @@ inline DaytonaSessionAction SessionAction(XrSessionState s,bool running){
     default:return DaytonaSessionAction::None;
     }
 }
+inline constexpr const char* DaytonaXrSessionStateLabel(XrSessionState state) noexcept {
+    switch(state){
+    case XR_SESSION_STATE_IDLE:return "IDLE";
+    case XR_SESSION_STATE_READY:return "READY";
+    case XR_SESSION_STATE_SYNCHRONIZED:return "SYNCHRONIZED";
+    case XR_SESSION_STATE_VISIBLE:return "VISIBLE";
+    case XR_SESSION_STATE_FOCUSED:return "FOCUSED";
+    case XR_SESSION_STATE_STOPPING:return "STOPPING";
+    case XR_SESSION_STATE_LOSS_PENDING:return "LOSS_PENDING";
+    case XR_SESSION_STATE_EXITING:return "EXITING";
+    default:return "UNKNOWN";
+    }
+}
 enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
 // Invoked on the XR owner only AFTER event polling. The caller may update
 // settings and request recenter using the freshly observed focus state.
@@ -168,6 +181,9 @@ class DaytonaXrRuntime {
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             if(e.session!=session_)continue;
+            if(state_!=e.state)
+                std::cerr<<"DaytonaVR: XR session state "<<DaytonaXrSessionStateLabel(state_)
+                         <<" -> "<<DaytonaXrSessionStateLabel(e.state)<<"; software evidence only\n";
             state_=e.state;
             controls_boundary_.Observe(state_);
             switch(SessionAction(state_,running_)){
@@ -261,7 +277,14 @@ private:
             }
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
             if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
-                std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName<<"\n";
+                std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName
+                         <<"; runtime version="<<XR_VERSION_MAJOR(instance_props.runtimeVersion)
+                         <<'.'<<XR_VERSION_MINOR(instance_props.runtimeVersion)
+                         <<'.'<<XR_VERSION_PATCH(instance_props.runtimeVersion)<<"\n";
+            std::cerr<<"DaytonaVR: OpenXR system="<<props.systemName
+                     <<"; max layers="<<props.graphicsProperties.maxLayerCount
+                     <<"; max swapchain="<<props.graphicsProperties.maxSwapchainImageWidth
+                     <<"x"<<props.graphicsProperties.maxSwapchainImageHeight<<"\n";
             if(menu_only_){
                 std::cerr<<"DaytonaVR: menu-only OpenXR session created; no camera, scene epoch or eye targets\n";
                 return true;

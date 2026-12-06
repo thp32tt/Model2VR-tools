@@ -47,8 +47,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert dz.read_text().splitlines()[-1] == "deadzone 0.125 0.25 0"
     run("--validate", dz)
     intermediate = root / "intermediate.tsv"
-    intermediate.write_text(header + row(1,(-3750,30000,-60000)))
-    assert "1\t50\t0\tMAPPED\t128\t75\t32\t0" in run("--preview", intermediate, dz)
+    intermediate.write_text(header + row(1,(-3750,0,-60000)))
+    assert "1\t50\t0\tMAPPED\t128\t96\t32\t0" in run("--preview", intermediate, dz)
     dz.unlink()
     for bad in ("0.26", "-0.01", "nan", "0.1 extra"):
         run(trace, dz, *args, "--deadzone", bad, "0", "0", ok=False)

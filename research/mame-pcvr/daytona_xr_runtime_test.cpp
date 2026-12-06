@@ -2,6 +2,9 @@
 #include "daytona_xr_runtime.hpp"
 using namespace model2vr_mame;
 int main(){
+    if(std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_FOCUSED),"FOCUSED")||
+       std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_VISIBLE),"VISIBLE")||
+       std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_UNKNOWN),"UNKNOWN"))return 9;
     if(SessionAction(XR_SESSION_STATE_READY,false)!=DaytonaSessionAction::Begin||
        SessionAction(XR_SESSION_STATE_READY,true)!=DaytonaSessionAction::None||
        SessionAction(XR_SESSION_STATE_STOPPING,true)!=DaytonaSessionAction::End||
