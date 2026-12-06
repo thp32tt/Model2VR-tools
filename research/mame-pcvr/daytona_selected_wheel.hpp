@@ -289,7 +289,13 @@ public:
             RevokeAt(std::max(started,finished));
             return false;
         }
-        return PublishLocked(axes,available,buttons,button_count,started);
+        // A malformed capability/sample or overflowing gear journal also
+        // revokes the production poll at its completion boundary. Do not
+        // allow another overlapping or equal-tick poll to restore it.
+        if(!PublishLocked(axes,available,buttons,button_count,started)){
+            RevokeAt(finished);return false;
+        }
+        return true;
     }
 };
 // Read-only calibration of an explicitly selected existing DirectInput device.

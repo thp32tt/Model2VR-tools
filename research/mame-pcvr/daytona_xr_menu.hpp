@@ -117,14 +117,16 @@ public:
         PFN_xrReleaseSwapchainImage release,XrCompositionLayerQuad& layer,
         DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
         DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
-        DaytonaMenuTracking tracking={}){
+        DaytonaMenuTracking tracking={},
+        bool (*graphics_healthy)(ID3D11DeviceContext*)=nullptr){
         if(!chain_||!view_||!context||!acquire||!wait||!release)return DaytonaMenuFrameResult::Unavailable;
         Microsoft::WRL::ComPtr<ID3D11Device> device;
         context->GetDevice(device.GetAddressOf());
         // A cached quad still belongs to the original session graphics device.
         // Reject a lost/replaced device before advertising the previous image.
-        if(!device||FAILED(device->GetDeviceRemovedReason())||
-           graphics_device_.Get()!=device.Get())return DaytonaMenuFrameResult::SessionError;
+        const auto healthy=[&](){return device&&SUCCEEDED(device->GetDeviceRemovedReason())&&
+            graphics_device_.Get()==device.Get()&&(!graphics_healthy||graphics_healthy(context));};
+        if(!healthy())return DaytonaMenuFrameResult::SessionError;
         if(uploaded_&&flat_==flat&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
@@ -139,19 +141,24 @@ public:
             if(FAILED(device->CreateTexture2D(&desc,&init,src.GetAddressOf())))
                 return FAILED(device->GetDeviceRemovedReason())?DaytonaMenuFrameResult::SessionError:DaytonaMenuFrameResult::Unavailable;
         }catch(...){return DaytonaMenuFrameResult::Unavailable;}
+        // Texture allocation can outlive the graphics device. Do not begin
+        // a new acquisition on a device already known to be removed.
+        if(!healthy())return DaytonaMenuFrameResult::SessionError;
         std::uint32_t index=0;
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(acquire(chain_,&ai,&index)!=XR_SUCCESS)return DaytonaMenuFrameResult::SessionError;
         if(!DaytonaWaitImage(chain_,wait))return DaytonaMenuFrameResult::SessionError;
         bool ok=false;
-        if(index<images_.size()&&images_[index].texture){
+        // A successful wait transfers image ownership even if device loss
+        // occurred while blocked. Release it, but never copy into it.
+        if(healthy()&&index<images_.size()&&images_[index].texture){
             auto* dst=images_[index].texture;
             ok=DaytonaXrTargetTexture(dst,device.Get(),DaytonaMenuWidth,DaytonaMenuHeight,format_);
             if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
-        if(!ok||FAILED(device->GetDeviceRemovedReason()))return DaytonaMenuFrameResult::SessionError;
+        if(!ok||!healthy())return DaytonaMenuFrameResult::SessionError;
         uploaded_=true;flat_=flat;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {

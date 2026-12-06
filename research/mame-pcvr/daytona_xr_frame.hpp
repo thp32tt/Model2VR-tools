@@ -161,7 +161,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
         else if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
         else if(!cancelled()){
             const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
-                DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking);
+                DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking,xr.graphics_healthy);
             if(prepared==DaytonaMenuFrameResult::SessionError)result=DaytonaXrResult::SessionError;
             else if(prepared==DaytonaMenuFrameResult::Ready&&!cancelled())result=DaytonaXrResult::MenuOnly;
         }
@@ -257,7 +257,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(!show_menu||!menu||cancelled())return true;
         const auto recenter_status=!recenter_pending?DaytonaMenuRecenterStatus::Unavailable:
             recenter_pending->Pending()?DaytonaMenuRecenterStatus::Pending:DaytonaMenuRecenterStatus::Anchored;
-        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status);
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status,{},xr.graphics_healthy);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
         return result!=DaytonaMenuFrameResult::SessionError;
     };

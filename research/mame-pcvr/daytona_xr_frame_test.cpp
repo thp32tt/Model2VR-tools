@@ -549,6 +549,17 @@ int main(){
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(graphics_lost&&submitted==0&&count==4&&calls[3]==10&&menu_tracking.status==Track::Unobserved);
     graphics_lost=false;lose_graphics_on_call=0;menu.Close();
+    // Loss during the menu image wait must still release the waited image,
+    // but must not cache the upload or submit a quad. A fresh healthy
+    // transaction with identical content must acquire/upload again.
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    lose_graphics_on_call=12;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==0&&count==7&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    graphics_lost=false;lose_graphics_on_call=0;count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(submitted==1&&count==7&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+    menu.Close();
     // Reset while the left image is waiting: release it without acquiring
     // the right image or submitting either eye.
     CHECK(fresh(13,resumed_epoch));invalidate_on_left=&box;count=0;

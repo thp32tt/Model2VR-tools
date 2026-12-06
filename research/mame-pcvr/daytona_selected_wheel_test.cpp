@@ -172,6 +172,17 @@ int main(){
     exact_boundary.SetSuspended(false,rearmed);
     CHECK(!exact_boundary.PublishFromPoll(p.id,axes,13,64,7,rearmed,rearmed));
     CHECK(exact_boundary.PublishFromPoll(p.id,axes,13,0,7,rearmed+std::chrono::milliseconds(1),rearmed+std::chrono::milliseconds(1)));
+    // Invalid production samples revoke through completion, not just
+    // start. A concurrently delayed valid poll must not undo neutral.
+    SelectedWheelState invalid_poll(p);
+    CHECK(invalid_poll.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    CHECK(!invalid_poll.PublishFromPoll(p.id,axes,5,64,7,boundary,rearmed));
+    CHECK(!invalid_poll.Read(rearmed).fresh);
+    CHECK(!invalid_poll.PublishFromPoll(p.id,axes,13,64,7,boundary,rearmed));
+    CHECK(!invalid_poll.PublishFromPoll(p.id,axes,13,64,7,rearmed,rearmed));
+    const auto clean_poll=rearmed+std::chrono::milliseconds(1);
+    CHECK(invalid_poll.PublishFromPoll(p.id,axes,13,0,7,clean_poll,clean_poll));
+    CHECK(invalid_poll.Read(clean_poll).fresh);
     // Production default reads use the real monotonic clock and consume
     // the journal through the same locked admission path as MAME callers.
     SelectedWheelState actual_clock(p);
