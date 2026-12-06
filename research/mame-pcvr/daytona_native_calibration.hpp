@@ -20,8 +20,14 @@ struct DaytonaNativeCalibration {
         int invert=-1;
         if(!(in>>p.steering.minimum>>p.steering.center>>p.steering.maximum>>invert
             >>p.gas.released>>p.gas.pressed>>p.brake.released>>p.brake.pressed))return p;
+        if(invert!=0&&invert!=1)return p;
         in>>std::ws;
-        if(!in.eof()||(invert!=0&&invert!=1))return p;
+        if(!in.eof()){
+            std::string option;
+            if(!(in>>option)||option!="deadzone"||
+               !(in>>p.steering.deadzone>>p.gas.deadzone>>p.brake.deadzone))return p;
+            in>>std::ws;if(!in.eof())return p;
+        }
         for(double v:{p.steering.minimum,p.steering.center,p.steering.maximum,
                       p.gas.released,p.gas.pressed,p.brake.released,p.brake.pressed})
             if(!std::isfinite(v)||v<32||v>224)return p;

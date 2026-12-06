@@ -159,10 +159,16 @@ int main(){
     }
     const DaytonaViewProfile profile{1,{0,0,496,384},{248,192},{200,200},{1,2,-3},1,.01,100};
     const XrPosef anchor{{0,0,0,1},{0,1.5f,0}};
-    auto fresh=[&](unsigned number,std::uint64_t target_epoch=0){
+    auto fresh=[&](unsigned number,std::uint64_t target_epoch=0,bool colored_tiles=false){
         auto s=std::make_unique<LiveScene>();s->frame=number;s->clip={0,0,1,1};
         s->material.resize(MaterialBytes);s->background.resize(16);s->foreground.resize(16);
-        for(unsigned i=3;i<16;i+=4)s->background[i]=255;
+        for(unsigned i=0;i<16;i+=4){
+            s->background[i+3]=255;
+            if(colored_tiles){
+                s->background[i]=17;s->background[i+1]=34;s->background[i+2]=51;
+                s->foreground[i]=210;s->foreground[i+1]=12;s->foreground[i+2]=34;s->foreground[i+3]=255;
+            }
+        }
         // Solid RGB via the original palette / translation / gamma chain.
         s->material[0x2000]=0x41;s->material[0x2001]=0x0c;
         s->material[ColorOffset+2*(256+32)]=17;
@@ -289,6 +295,16 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // Mode alone must refresh the compositor quad, including camera-free
+    // preflight. Repeating the same mode keeps the exact cache.
+    for(auto layers:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){
+        count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,layers)==DaytonaXrResult::MenuOnly);
+        CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+        count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,layers)==DaytonaXrResult::MenuOnly);
+        CHECK(count==4&&submitted==1);
+    }
     // A stale cache cannot be submitted through a replacement graphics device.
     // The real frame must balance begin/end without acquiring any image.
     ComPtr<ID3D11Device> other_device;ComPtr<ID3D11DeviceContext> other_context;
@@ -607,6 +623,29 @@ int main(){
     CHECK(fresh(15,resumed_epoch));count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(submitted==1&&count==10);
+    // Verify the final submitted native eye swapchain images, not only the
+    // renderer's intermediate targets. Both eyes share one layer selection.
+    D3D11_TEXTURE2D_DESC split_desc{};tex[0]->GetDesc(&split_desc);
+    split_desc.Usage=D3D11_USAGE_STAGING;split_desc.BindFlags=0;split_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> split_readback;
+    CHECK(SUCCEEDED(d->CreateTexture2D(&split_desc,nullptr,split_readback.GetAddressOf())));
+    unsigned split_frame=16;
+    for(auto layers:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){
+        CHECK(fresh(split_frame++,resumed_epoch,true));count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,true,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,layers)==DaytonaXrResult::Submitted);
+        CHECK(count==10&&submitted==1&&observation==DaytonaSceneStatus::Ready);
+        const std::array<std::uint8_t,4> expected=layers==DaytonaFlatLayers::Background?
+            std::array<std::uint8_t,4>{17,34,51,255}:std::array<std::uint8_t,4>{210,12,34,255};
+        for(unsigned e=0;e<2;++e){
+            c->CopyResource(split_readback.Get(),tex[e].Get());
+            D3D11_MAPPED_SUBRESOURCE read{};
+            CHECK(SUCCEEDED(c->Map(split_readback.Get(),0,D3D11_MAP_READ,0,&read)));
+            const auto* bytes=static_cast<const std::uint8_t*>(read.pData);
+            const bool matches=std::equal(expected.begin(),expected.end(),bytes);
+            c->Unmap(split_readback.Get(),0);CHECK(matches);
+        }
+    }
     box.Unsubscribe(resumed_epoch);
     return 0;
 }

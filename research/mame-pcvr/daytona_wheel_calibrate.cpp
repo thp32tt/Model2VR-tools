@@ -166,7 +166,21 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
-        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
+        if(argc==6&&std::filesystem::path(argv[1])=="--preview-native"){
+            const auto profile=DaytonaNativeCalibration::Read(std::filesystem::path(argv[2]));
+            Require(profile.mode==DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");
+            std::array<std::uint8_t,3> adc{};
+            for(unsigned i=0;i<adc.size();++i){
+                const auto value=Number<unsigned>(std::filesystem::path(argv[3+i]).string());
+                Require(value>=32&&value<=224,"native ADC value outside 32..224");
+                adc[i]=static_cast<std::uint8_t>(value);
+            }
+            const auto mapped=profile.Apply(adc[0],adc[1],adc[2]);
+            std::cout<<"steering\tgas\tbrake\n"<<unsigned(mapped.steering)<<'\t'
+                <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
+            return 0;
+        }
+        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);
