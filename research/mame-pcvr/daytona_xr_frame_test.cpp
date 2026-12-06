@@ -12,7 +12,7 @@ static float eye_half_gap=.032f;
 static bool invalid_view_pose=false,fail_locate=false;
 static unsigned locate_view_count=2;
 static XrResult begin_result=XR_SUCCESS;
-static bool should_render=true;
+static bool should_render=true,fail_end=false;
 static XrSwapchain timeout_chain=XR_NULL_HANDLE;
 static unsigned timeouts_remaining=0;
 static DaytonaSceneMailbox* revoke_box=nullptr;
@@ -22,6 +22,7 @@ static std::uint64_t revoke_epoch=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
+    if(cancel_on_call==14)cancel_frame.store(true);
     if(t!=123)return XR_ERROR_VALIDATION_FAILURE;
     l->locationFlags=anchor_tracked?15:3;
     l->pose={{0,0,0,1},{0,1.5f,0}};
@@ -64,6 +65,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainIma
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
+    if(fail_end)return XR_ERROR_RUNTIME_FAILURE;
     if(i->displayTime!=123)return XR_ERROR_VALIDATION_FAILURE;
     if(i->layerCount>2)return XR_ERROR_VALIDATION_FAILURE;
     for(unsigned j=0;j<i->layerCount;++j){
@@ -417,6 +419,31 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(submitted==1&&count==10);
+    // The game rendered both eyes, but a failed runtime end call must not
+    // be observed as a successfully usable Ready frame.
+    fail_end=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::SessionError);
+    CHECK(count==10&&observation==DaytonaSceneStatus::NotEvaluated);
+    fail_end=false;fail_right=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::SessionError);
+    CHECK(submitted==0&&observation==DaytonaSceneStatus::NotEvaluated);
+    fail_right=false;
+    // Stop inside either native locate must preserve a pending recenter and
+    // end with zero layers. Do not make the second locate after first cancellation.
+    DaytonaRecenterSchedule cancelled_schedule;cancelled_schedule.Request();
+    XrPosef cancelled_anchor=anchor;
+    const auto locates_before_cancel=anchor_locates;
+    for(unsigned trigger:{3u,14u}){
+        cancel_frame.store(false);cancel_on_call=trigger;count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,cancelled_anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+            space,&cancelled_anchor,&cancelled_schedule,nullptr,false,&observation,&cancel_frame)==DaytonaXrResult::Empty);
+        CHECK(cancel_frame.load()&&count==4&&submitted==0&&cancelled_schedule.Due(123)&&
+            observation==DaytonaSceneStatus::NotEvaluated);
+        CHECK(anchor_locates==locates_before_cancel+(trigger==14?1u:0u));
+    }
+    cancel_on_call=0;cancel_frame.store(false);
     // Actual frame cancellation after wait, during left-eye wait, and after
     // right-eye release balances ownership without projecting old pixels.
     for(unsigned trigger:{1u,5u,9u}){
