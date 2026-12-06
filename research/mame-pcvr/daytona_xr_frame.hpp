@@ -85,12 +85,44 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     return result==XR_SUCCESS&&(begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
-// Explicit settings-only frame. No game profile, scene, LOCAL locate,
-// recenter or game eye targets can enter this path.
-inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,
+// The menu-only runtime can observe native tracked view poses without a
+// calibrated game camera. Reuse the production eye validation, but never
+// build a game projection or infer a physical IPD from the view origins.
+inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession session,XrSpace local,
+    XrTime display_time,DaytonaMenuTracking& observation){
+    observation={};
+    if(!session||!local||!xr.locate)return false;
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+    li.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime=display_time;li.space=local;
+    XrViewState vs{XR_TYPE_VIEW_STATE};std::array<XrView,2> views{};
+    for(auto& v:views)v.type=XR_TYPE_VIEW;
+    std::uint32_t n=0;
+    if(xr.locate(session,&li,&vs,2,&n,views.data())!=XR_SUCCESS||n!=2)return false;
+    observation.status=DaytonaMenuTrackingStatus::Unavailable;
+    constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
+        XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
+    if((vs.viewStateFlags&required)!=required)return true;
+    const XrPosef identity{{0,0,0,1},{0,0,0}};
+    std::array<DaytonaEye,2> eyes{};
+    for(unsigned e=0;e<2;++e)if(!XrCameraLocal(identity,views[e],eyes[e]))return true;
+    double squared=0;
+    for(unsigned i=0;i<3;++i){
+        const auto delta=eyes[1].position_m[i]-eyes[0].position_m[i];squared+=delta*delta;
+    }
+    const auto mm=std::sqrt(squared)*1000.0;
+    // Bound only the displayed integer; no assumed human IPD or camera scale.
+    if(!std::isfinite(mm)||mm>9999.0)return true;
+    observation={DaytonaMenuTrackingStatus::Tracked,static_cast<unsigned>(std::lround(mm))};
+    return true;
+}
+// Explicit settings-only frame. The LOCAL locate is read-only; no game
+// profile, scene, recenter, or game eye targets can enter this path.
+inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace local,
     DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
-    const std::atomic<bool>* stop_requested=nullptr){
-    if(!session||!context)return DaytonaXrResult::SessionError;
+    const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr){
+    if(observed)*observed={};
+    if(!session||!local||!context)return DaytonaXrResult::SessionError;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
@@ -98,11 +130,16 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     auto result=begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
+    DaytonaMenuTracking tracking;
     if(begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
-        const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
-            DaytonaSceneStatus::CalibrationRequired);
-        if(prepared==DaytonaMenuFrameResult::SessionError)result=DaytonaXrResult::SessionError;
-        else if(prepared==DaytonaMenuFrameResult::Ready&&!cancelled())result=DaytonaXrResult::MenuOnly;
+        if(!ObserveDaytonaMenuTracking(xr,session,local,state.predictedDisplayTime,tracking))
+            result=DaytonaXrResult::SessionError;
+        else if(!cancelled()){
+            const auto prepared=menu.Prepare(context,flat,xr.acquire,xr.wait_image,xr.release,quad,
+                DaytonaSceneStatus::CalibrationRequired,DaytonaMenuRecenterStatus::Unavailable,tracking);
+            if(prepared==DaytonaMenuFrameResult::SessionError)result=DaytonaXrResult::SessionError;
+            else if(prepared==DaytonaMenuFrameResult::Ready&&!cancelled())result=DaytonaXrResult::MenuOnly;
+        }
     }
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -111,7 +148,9 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
         if(cancelled())result=DaytonaXrResult::Empty;
         else {end.layerCount=1;end.layers=&layer;}
     }
-    return xr.end_frame(session,&end)==XR_SUCCESS?result:DaytonaXrResult::SessionError;
+    if(xr.end_frame(session,&end)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    if(observed&&result!=DaytonaXrResult::SessionError&&!cancelled())*observed=tracking;
+    return result;
 }
 inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace space,
     const XrPosef& camera_anchor,const std::array<DaytonaXrTarget,2>& targets,
