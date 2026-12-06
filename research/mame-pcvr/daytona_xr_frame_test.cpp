@@ -242,6 +242,19 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // A stale cache cannot be submitted through a replacement graphics device.
+    // The real frame must balance begin/end without acquiring any image.
+    ComPtr<ID3D11Device> other_device;ComPtr<ID3D11DeviceContext> other_context;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+        D3D11_SDK_VERSION,other_device.GetAddressOf(),nullptr,other_context.GetAddressOf())));
+    count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,other_context.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
+    CHECK(count==4&&submitted==0&&calls[2]==3&&calls[3]==10&&menu_tracking.status==Track::Unobserved);
+    menu.Close();
+    CHECK(menu.Open(session,space,{MenuCreate,MenuEnum,MenuDestroy}));
+    count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&submitted==1&&menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==64);
     // A tracking-only change refreshes the real quad. No stale gap during
     // tracking loss, invalid poses, or a new runtime eye separation.
     tracked=false;count=0;
