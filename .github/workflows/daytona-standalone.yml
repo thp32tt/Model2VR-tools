@@ -161,6 +161,7 @@ jobs:
           python research/mame-pcvr/test_daytona_wheel_calibrate.py .\build\Release\DaytonaWheelCalibrate.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\research\mame-pcvr\test_daytona_capture_profile.ps1
+          & .\research\mame-pcvr\test_daytona_package_integrity.ps1
           python research/mame-pcvr/test_daytona_camera_check.py .\build\Release\DaytonaCameraCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_camera_probe_test.exe

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Local developer test launcher. No ROM download, inferred camera or motor output.
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName='Game')]
 param(
-    [Parameter(Mandatory=$true)][string]$RomPath,
+    [Parameter(Mandatory=$true,ParameterSetName='Game')][string]$RomPath,
+    [Parameter(Mandatory=$true,ParameterSetName='Package')][switch]$VerifyPackageOnly,
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ExpectedIntegrationSha,
     [ValidateSet('Desktop','Capture','VR','VRMenu')][string]$Mode='Desktop',
     [string]$CameraProfile,
     [string]$VrSettings,
@@ -26,6 +28,66 @@ function Get-LocalPath([string]$Path,[bool]$Directory) {
     }
     return $item.FullName
 }
+# A developer build without packaging metadata remains usable, but never
+# claims package integrity. Packaged launches validate the exact manifest
+# before any native executable is invoked. The manifest is not a signature.
+function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManifest) {
+    $manifest=Join-Path $Root 'SHA256.txt'
+    $revisionPath=Join-Path $Root 'integration-revision.txt'
+    if (!(Test-Path -LiteralPath $manifest)) {
+        if ($RequireManifest -or $Expected -or (Test-Path -LiteralPath $revisionPath)) {
+            throw 'Package SHA256.txt missing; extract a complete matching developer artifact.'
+        }
+        Write-Warning 'Unpackaged developer files; exact package integrity not verified.'
+        return $null
+    }
+    $manifestItem=Get-Item -LiteralPath $manifest -ErrorAction Stop
+    if ($manifestItem.PSIsContainer -or ($manifestItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $manifestItem.Length -le 0 -or $manifestItem.Length -gt 65536) { throw 'Invalid package manifest file.' }
+    $bytes=[IO.File]::ReadAllBytes($manifestItem.FullName)
+    if ($bytes.Length -le 0 -or $bytes.Length -gt 65536) { throw 'Invalid package manifest size.' }
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try { $manifestHash=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+    finally { $sha.Dispose() }
+    $utf8=[Text.UTF8Encoding]::new($false,$true)
+    $lines=[regex]::Split($utf8.GetString($bytes).TrimStart([char]0xFEFF),'\r?\n')
+    $seen=@{}
+    for ($i=0; $i -lt $lines.Length; ++$i) {
+        $line=$lines[$i]
+        if ($i -eq $lines.Length-1 -and $line.Length -eq 0) { continue }
+        if ($line -notmatch '^([0-9a-fA-F]{64}) \*([A-Za-z0-9][A-Za-z0-9._-]{0,126}[A-Za-z0-9])$') {
+            throw 'Invalid package manifest entry.'
+        }
+        $expectedHash=$Matches[1]
+        $name=$Matches[2]
+        if ($seen.ContainsKey($name) -or $name -ieq 'SHA256.txt') { throw "Duplicate or circular package entry: $name" }
+        if ($seen.Count -ge 64) { throw 'Package manifest entry limit exceeded.' }
+        $item=Get-Item -LiteralPath (Join-Path $Root $name) -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Not a regular package file: $name"
+        }
+        if ((Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -ine $expectedHash) {
+            throw "Package hash mismatch: $name"
+        }
+        $seen[$name]=$true
+    }
+    foreach ($name in @('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
+        'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
+        'Launch-DaytonaVR.ps1','integration-revision.txt','mame-revision.txt',
+        'daytonavr.flt','driver-list.xml')) {
+        if (!$seen.ContainsKey($name)) { throw "Required package hash missing: $name" }
+    }
+    $revision=(Get-Content -LiteralPath $revisionPath -Raw -ErrorAction Stop).Trim()
+    if ($revision -notmatch '^[0-9a-fA-F]{40}$' -or ($Expected -and $revision -ine $Expected)) {
+        throw 'Package integration revision does not match the expected Git SHA.'
+    }
+    return [pscustomobject]@{Revision=$revision.ToLowerInvariant();ManifestSha256=$manifestHash;Files=$seen.Count}
+}
+$package=Test-DaytonaPackage $PSScriptRoot $ExpectedIntegrationSha ([bool]$VerifyPackageOnly)
+if ($package) {
+    Write-Host "Package integrity checked: $($package.Revision), $($package.Files) files (local hashes, not a signature)."
+}
+if ($VerifyPackageOnly) { return }
 $exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
 $roms=Get-LocalPath $RomPath $true
 if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, not both.' }
@@ -121,6 +183,11 @@ try {
 
     if ($CaptureDirectory) {
         $null=New-Item -ItemType Directory -Path $CaptureDirectory -ErrorAction Stop
+        if ($package) {
+            @("integration_sha=$($package.Revision)","manifest_sha256=$($package.ManifestSha256)",
+                "files_checked=$($package.Files)","scope=preflight_local_hashes_not_signature_or_runtime_proof") |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'package-integrity.txt') -Encoding ASCII
+        }
         if ($CameraProfile) {
             $CameraProfile=Copy-CaptureProfile $CameraProfile 'camera-profile-used.txt'
             & $cameraCheck $CameraProfile

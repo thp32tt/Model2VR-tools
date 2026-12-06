@@ -139,6 +139,7 @@ jobs:
           @'
           Developer test build only; no ROMs, proprietary assets or motor torque included.
           Supply your own original Daytona ROMs in a local directory.
+          Package integrity without ROMs: .\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha <exact-integration-sha>
           Desktop: .\Launch-DaytonaVR.ps1 -RomPath C:\roms
           Verify ROMs only: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -VerifyOnly
           Capture: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -Mode Capture -CaptureDirectory C:\daytona-capture-01
@@ -147,20 +148,25 @@ jobs:
           Inspect a completed wheel.tsv: .\DaytonaWheelCalibrate.exe --inspect C:\daytona-capture-01\wheel.tsv
           Run DaytonaWheelCalibrate.exe without arguments for explicit axis/row/button syntax.
           See integration-source/WHEEL-CALIBRATION.md for the measured profile workflow; pass -WheelProfile to the launcher.
+          VRMenu: add -Mode VRMenu (settings-only HMD preflight; no camera or game projection).
           VR: add -Mode VR -CameraProfile <verified-profile-file>; optional -Preclip.
           DaytonaCameraCheck.exe checks the explicit profile structure and numerical bounds only; it does not calibrate the camera.
           Inspect drive evidence: .\DaytonaDriveCheck.exe C:\daytona-capture-01\drive-timeline.tsv
-          Supports v1/v2/v3; reports sequence, clock segments and per-channel counts, not torque.
+          Supports v1/v2/v3/v4; reports sequence, clock segments and per-channel counts, not torque.
+          Selected-wheel FFB capability lines are read-only device declarations, not tested motor output.
+          Capture includes package-integrity.txt for the checked packaged launcher preflight.
           Capture retains game-verbose.log, including device candidates and separate projection/menu-only counts.
           Optional -VrSettings C:\daytona\vr-settings.txt saves only the F11 flat HUD toggle in an explicit local file.
           F11 open/close; Ctrl+F11 recenter; Shift+F11 toggle flat HUD while menu is open. No torque settings.
           No calibrated camera profile included. XR fallback and physical wheel/HMD are unverified.
           Full corresponding MAME source and notices required for further distribution.
           '@ | Set-Content stage-daytona/READ-ME.txt
+          if (Test-Path -LiteralPath stage-daytona/SHA256.txt) { throw 'Unexpected existing package manifest' }
           Get-ChildItem stage-daytona -File | Sort-Object Name | ForEach-Object {
             $hash=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$($_.Name)"
-          } | Set-Content stage-daytona/SHA256.txt
+          } | Set-Content stage-daytona/SHA256.txt -Encoding ASCII
+          & .\stage-daytona\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha $env:GITHUB_SHA
       - uses: actions/upload-artifact@v4
         with:
           name: DaytonaVR-Windows-x64-developer-test
