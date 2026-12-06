@@ -87,8 +87,9 @@ class DaytonaVrMenuState {
     const bool preflight_;
     bool initial_display_pending_;
 public:
-    explicit DaytonaVrMenuState(bool initial_flat=false,bool preflight=false) noexcept:
-        flat_(initial_flat),preflight_(preflight),initial_display_pending_(preflight){}
+    explicit DaytonaVrMenuState(bool initial_flat=false,bool preflight=false,
+        DaytonaFlatLayers initial_layers=DaytonaFlatLayers::Both) noexcept:
+        flat_(initial_flat),layers_(initial_layers),preflight_(preflight),initial_display_pending_(preflight){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}

@@ -13,6 +13,18 @@ int main(){
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=2\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=1\nffb=1\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS1\nflat_tiles=1").kind==DaytonaSettingsKind::Invalid);
+    // V1 is backward compatible; V2 carries only the explicit tile subset.
+    using Layers=DaytonaFlatLayers;
+    for(bool flat:{false,true})for(bool crlf:{false,true})
+        for(auto layers:{Layers::Both,Layers::Foreground,Layers::Background}){
+            const auto parsed=ParseDaytonaSettings(EncodeDaytonaSettings(flat,layers,true,crlf));
+            CHECK(parsed.kind==DaytonaSettingsKind::Valid&&parsed.flat==flat&&parsed.crlf==crlf&&parsed.layers==layers&&parsed.v2);
+        }
+    CHECK(!ParseDaytonaSettings(EncodeDaytonaSettings(true)).v2);
+    CHECK(!(ParseDaytonaSettings(EncodeDaytonaSettings(true))==ParseDaytonaSettings(EncodeDaytonaSettings(true,Layers::Both,true))));
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS2\nflat_tiles=1\nlayers=unknown\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS2\nflat_tiles=1\nlayers=foreground\nffb=1\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS2\r\nflat_tiles=1\nlayers=foreground\r\n").kind==DaytonaSettingsKind::Invalid);
 #ifdef _WIN32
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path()/(L"daytona-vr-settings-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
@@ -39,6 +51,21 @@ int main(){
     CHECK(!crlf.Save(true)&&!crlf.Enabled());
     DaytonaVrSettingsStore disabled;CHECK(!disabled.Enabled()&&!disabled.Save(true));
     DaytonaVrSettingsStore directory(root);CHECK(!directory.Enabled());
+    const auto split_path=root/L"split.txt";
+    DaytonaVrSettingsStore split(split_path);
+    CHECK(split.Enabled()&&!split.FlatTiles()&&split.FlatLayers()==Layers::Both);
+    CHECK(split.Save(true)&&split.Save(true,Layers::Foreground));
+    DaytonaVrSettingsStore split_reload(split_path);
+    CHECK(split_reload.Enabled()&&split_reload.FlatTiles()&&split_reload.FlatLayers()==Layers::Foreground);
+    CHECK(split_reload.Save(false,Layers::Foreground)&&split_reload.Save(false,Layers::Background));
+    DaytonaVrSettingsStore split_again(split_path);
+    CHECK(!split_again.FlatTiles()&&split_again.FlatLayers()==Layers::Background);
+    CHECK(split_again.Save(false,Layers::Both));
+    {std::ifstream in(split_path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw==EncodeDaytonaSettings(false,Layers::Both,true));}
+    {std::ofstream out(split_path,std::ios::binary|std::ios::trunc);out<<EncodeDaytonaSettings(false,Layers::Both,true,true);}
+    CHECK(!split_again.Save(true,Layers::Foreground)&&!split_again.Enabled());
+    CHECK(fs::remove(split_path));
     unsigned files=0;for(const auto& entry:fs::directory_iterator(root)){(void)entry;++files;}CHECK(files==1);
 #endif
     return 0;

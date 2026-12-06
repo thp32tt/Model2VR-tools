@@ -1,23 +1,48 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <string_view>
+#include "daytona_vr_menu.hpp"
 namespace model2vr_mame {
 enum class DaytonaSettingsKind {Missing,Valid,Invalid};
 struct DaytonaSettingsRead {
     DaytonaSettingsKind kind=DaytonaSettingsKind::Invalid;
     bool flat=false,crlf=false;
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both;
+    bool v2=false;
     bool operator==(const DaytonaSettingsRead& other) const noexcept {
-        return kind==other.kind&&flat==other.flat&&crlf==other.crlf;
+        return kind==other.kind&&flat==other.flat&&crlf==other.crlf&&layers==other.layers&&v2==other.v2;
     }
 };
-inline std::string_view EncodeDaytonaSettings(bool flat) noexcept {
-    return flat?"M2VRSETTINGS1\nflat_tiles=1\n":"M2VRSETTINGS1\nflat_tiles=0\n";
+// Preserve the original V1 encoding when no layer preference is present.
+// V2 is explicit, bounded and has no camera/force configuration fields.
+inline std::string_view EncodeDaytonaSettings(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
+    bool v2=false,bool crlf=false) noexcept {
+    if(layers==DaytonaFlatLayers::Both&&!v2){
+        if(crlf)return flat?"M2VRSETTINGS1\r\nflat_tiles=1\r\n":"M2VRSETTINGS1\r\nflat_tiles=0\r\n";
+        return flat?"M2VRSETTINGS1\nflat_tiles=1\n":"M2VRSETTINGS1\nflat_tiles=0\n";
+    }
+    if(layers==DaytonaFlatLayers::Both){
+        if(crlf)return flat?"M2VRSETTINGS2\r\nflat_tiles=1\r\nlayers=both\r\n":"M2VRSETTINGS2\r\nflat_tiles=0\r\nlayers=both\r\n";
+        return flat?"M2VRSETTINGS2\nflat_tiles=1\nlayers=both\n":"M2VRSETTINGS2\nflat_tiles=0\nlayers=both\n";
+    }
+    if(layers==DaytonaFlatLayers::Foreground){
+        if(crlf)return flat?"M2VRSETTINGS2\r\nflat_tiles=1\r\nlayers=foreground\r\n":"M2VRSETTINGS2\r\nflat_tiles=0\r\nlayers=foreground\r\n";
+        return flat?"M2VRSETTINGS2\nflat_tiles=1\nlayers=foreground\n":"M2VRSETTINGS2\nflat_tiles=0\nlayers=foreground\n";
+    }
+    if(layers==DaytonaFlatLayers::Background){
+        if(crlf)return flat?"M2VRSETTINGS2\r\nflat_tiles=1\r\nlayers=background\r\n":"M2VRSETTINGS2\r\nflat_tiles=0\r\nlayers=background\r\n";
+        return flat?"M2VRSETTINGS2\nflat_tiles=1\nlayers=background\n":"M2VRSETTINGS2\nflat_tiles=0\nlayers=background\n";
+    }
+    return {};
 }
 inline DaytonaSettingsRead ParseDaytonaSettings(std::string_view s) noexcept {
-    if(s==EncodeDaytonaSettings(false))return {DaytonaSettingsKind::Valid,false,false};
-    if(s==EncodeDaytonaSettings(true))return {DaytonaSettingsKind::Valid,true,false};
-    if(s=="M2VRSETTINGS1\r\nflat_tiles=0\r\n")return {DaytonaSettingsKind::Valid,false,true};
-    if(s=="M2VRSETTINGS1\r\nflat_tiles=1\r\n")return {DaytonaSettingsKind::Valid,true,true};
+    for(bool flat:{false,true})for(bool crlf:{false,true}){
+        if(s==EncodeDaytonaSettings(flat,DaytonaFlatLayers::Both,false,crlf))
+            return {DaytonaSettingsKind::Valid,flat,crlf};
+        for(auto layers:{DaytonaFlatLayers::Both,DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background})
+            if(s==EncodeDaytonaSettings(flat,layers,true,crlf))
+                return {DaytonaSettingsKind::Valid,flat,crlf,layers,true};
+    }
     return {};
 }
 }
@@ -69,12 +94,16 @@ public:
     bool Explicit()const noexcept{return !path_.empty();}
     bool Enabled()const noexcept{return Explicit()&&state_.kind!=DaytonaSettingsKind::Invalid;}
     bool FlatTiles()const noexcept{return state_.kind==DaytonaSettingsKind::Valid&&state_.flat;}
-    bool Save(bool flat) noexcept {
+    DaytonaFlatLayers FlatLayers()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.layers:DaytonaFlatLayers::Both;}
+    bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both) noexcept {
         try{
             if(!Enabled())return false;
             const auto now=Read(path_);
             if(!(now==state_)){state_={};return false;}
-            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat)return true;
+            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers)return true;
+            const bool v2=now.v2||layers!=DaytonaFlatLayers::Both;
+            const auto data=EncodeDaytonaSettings(flat,layers,v2);
+            if(data.empty())return false;
             std::filesystem::path temp;
             HANDLE file=INVALID_HANDLE_VALUE;
             const auto prefix=L".tmp."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".";
@@ -85,7 +114,7 @@ public:
                 const auto error=GetLastError();if(error!=ERROR_FILE_EXISTS&&error!=ERROR_ALREADY_EXISTS)return false;
             }
             if(file==INVALID_HANDLE_VALUE)return false;
-            const auto data=EncodeDaytonaSettings(flat);DWORD written=0;
+            DWORD written=0;
             const auto size=static_cast<DWORD>(data.size());
             const bool flushed=WriteFile(file,data.data(),size,&written,nullptr)&&written==size&&FlushFileBuffers(file);
             const bool closed=CloseHandle(file)!=0;
@@ -100,7 +129,7 @@ public:
             if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
                 DeleteFileW(temp.c_str());return false;
             }
-            state_={DaytonaSettingsKind::Valid,flat};return true;
+            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2};return true;
         }catch(...){return false;}
     }
 };
