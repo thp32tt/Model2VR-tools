@@ -336,14 +336,27 @@ public:
         return Matches(id)&&Record(false,{},0,0,0,now);
     }
 };
+// An explicit probe ID always wins, including an invalid one (fail closed).
+// Otherwise an explicitly requested trace may use the exact selected profile
+// bytes, avoiding a second device owner or narrow environment-ID roundtrip.
+inline std::string ResolveDaytonaWheelProbeId(const char* explicit_id,const DaytonaPathChar* profile_path){
+    if(explicit_id){
+        return DaytonaWheelProbe::ValidId(explicit_id)?std::string(explicit_id):std::string{};
+    }
+    if(!profile_path||!*profile_path)return {};
+    const auto profile=SelectedWheelProfile::Read(std::filesystem::path(profile_path));
+    return profile.mode==SelectedWheelMode::Explicit?profile.id:std::string{};
+}
 inline DaytonaWheelProbe& DaytonaWheelProbeState(){
     struct Sink {
         std::string id;
         std::FILE* file;
         DaytonaWheelProbe probe;
         static std::string ReadId(){
-            const char* value=std::getenv("DAYTONAVR_WHEEL_PROBE_ID");
-            return value?value:"";
+            const auto* trace=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE");
+            if(!trace||!*trace)return {};
+            return ResolveDaytonaWheelProbeId(std::getenv("DAYTONAVR_WHEEL_PROBE_ID"),
+                DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE"));
         }
         static std::FILE* Open(std::string_view id){
             return DaytonaWheelProbe::ValidId(id)?DaytonaOpenTrace("DAYTONAVR_WHEEL_PROBE"):nullptr;
