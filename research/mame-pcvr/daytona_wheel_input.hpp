@@ -6,8 +6,17 @@
 namespace model2vr_mame {
 // Original MAME Daytona input port range 0x20..0xe0, center 0x80.
 // Device raw axis calibration is deliberately independent of vendor IDs.
-struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false; };
-struct DaytonaPedalCalibration { double released=0,pressed=0; };
+// Optional operator-specified deadzones are fractions of calibrated travel,
+// not raw DirectInput units or a presumed MOZA hardware setting.
+struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0; };
+struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0; };
+inline bool DaytonaValidDeadzone(double fraction) noexcept {
+    return std::isfinite(fraction)&&fraction>=0&&fraction<=0.25;
+}
+inline double DaytonaRemoveDeadzone(double magnitude,double fraction) noexcept {
+    if(fraction==0)return magnitude;
+    return magnitude<=fraction?0:(magnitude-fraction)/(1-fraction);
+}
 struct DaytonaWheelSample {double steering=0,gas=0,brake=0;unsigned gear=0;bool connected=false;};
 struct DaytonaCabinetInput {std::uint8_t steering=0x80,gas=0x20,brake=0x20,gear=0;};
 inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalibration& steer,
@@ -16,17 +25,20 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
     if(!raw.connected||raw.gear>4||!std::isfinite(raw.steering)||!std::isfinite(raw.gas)||
        !std::isfinite(raw.brake)||!std::isfinite(steer.minimum)||!std::isfinite(steer.center)||
        !std::isfinite(steer.maximum)||steer.minimum>=steer.center||steer.center>=steer.maximum||
-       !std::isfinite(steer.center-steer.minimum)||!std::isfinite(steer.maximum-steer.center))return false;
+       !std::isfinite(steer.center-steer.minimum)||!std::isfinite(steer.maximum-steer.center)||
+       !DaytonaValidDeadzone(steer.deadzone))return false;
     const auto clamp=[](double v,double lo,double hi){return std::min(hi,std::max(lo,v));};
     const auto v=clamp(raw.steering,steer.minimum,steer.maximum);
     double x=v<steer.center?(v-steer.center)/(steer.center-steer.minimum):
         (v-steer.center)/(steer.maximum-steer.center);
     if(steer.invert)x=-x;
+    x=std::copysign(DaytonaRemoveDeadzone(std::abs(x),steer.deadzone),x);
     auto pedal=[&](double r,const DaytonaPedalCalibration& c,std::uint8_t& dest){
         if(!std::isfinite(c.released)||!std::isfinite(c.pressed)||c.released==c.pressed||
-            !std::isfinite(c.pressed-c.released))return false;
+            !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone))return false;
         r=clamp(r,std::min(c.released,c.pressed),std::max(c.released,c.pressed));
-        dest=static_cast<std::uint8_t>(std::lround(32+192*(r-c.released)/(c.pressed-c.released)));
+        const auto travel=(r-c.released)/(c.pressed-c.released);
+        dest=static_cast<std::uint8_t>(std::lround(32+192*DaytonaRemoveDeadzone(travel,c.deadzone)));
         return true;
     };
     DaytonaCabinetInput next;

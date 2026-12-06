@@ -48,7 +48,15 @@ struct SelectedWheelProfile {
             if(!(in>>b)||b< -1||b>31)return p;
             if(b>=0){const auto bit=std::uint32_t(1)<<b;if(used&bit)return p;used|=bit;}
         }
-        in>>std::ws;if(!in.eof())return p;
+        in>>std::ws;
+        if(!in.eof()){
+            // Backward compatible opt-in extension. No new default or
+            // inferred deadzone for an unmeasured physical wheel.
+            std::string option;
+            if(!(in>>option)||option!="deadzone"||
+                !(in>>p.steering.deadzone>>p.gas.deadzone>>p.brake.deadzone))return p;
+            in>>std::ws;if(!in.eof())return p;
+        }
         DaytonaCabinetInput check;
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
         p.mode=SelectedWheelMode::Explicit;return p;

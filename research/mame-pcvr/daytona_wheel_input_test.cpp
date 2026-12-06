@@ -14,6 +14,19 @@ int main(){
     if(MapDaytonaWheel({0,100,0,4,false},steer,gas,brake,out)||out.steering!=128||out.gas!=32||out.brake!=32||out.gear)return 4;
     if(MapDaytonaWheel({0,0,std::numeric_limits<double>::infinity(),1,true},steer,gas,brake,out))return 5;
     if(MapDaytonaWheel({0,0,0,1,true},steer,gas,{0,0},out)||out.steering!=128)return 6;
+    // The optional deadzone suppresses only the beginning of calibrated
+    // travel and remaps the rest to the original exact endpoints.
+    DaytonaAxisCalibration dz{-100,0,100,false,0.1};
+    DaytonaPedalCalibration dg{0,100,0.1},db{100,0,0.1};
+    if(!MapDaytonaWheel({10,10,90,0,true},dz,dg,db,out)||out.steering!=128||out.gas!=32||out.brake!=32)return 14;
+    if(!MapDaytonaWheel({55,55,45,0,true},dz,dg,db,out)||out.steering!=176||out.gas!=128||out.brake!=128)return 15;
+    if(!MapDaytonaWheel({-55,100,0,0,true},dz,dg,db,out)||out.steering!=80||out.gas!=224||out.brake!=224)return 16;
+    dz.invert=true;
+    if(!MapDaytonaWheel({-100,0,100,0,true},dz,dg,db,out)||out.steering!=224||out.gas!=32||out.brake!=32)return 17;
+    dg.deadzone=0.251;
+    if(MapDaytonaWheel({100,100,0,0,true},dz,dg,db,out)||out.steering!=128||out.gas!=32||out.brake!=32)return 18;
+    dg.deadzone=0;dz.deadzone=std::numeric_limits<double>::quiet_NaN();
+    if(MapDaytonaWheel({0,0,0,0,true},dz,dg,db,out))return 19;
     std::uint8_t prev=0x60,g=0;
     auto step=[&](std::uint8_t bits){g=DaytonaGearStep(bits,g,prev);return g;};
     if(step(0x40)!=0||step(0)!=0||step(0x40)!=1||step(0x40)!=1)return 7;
