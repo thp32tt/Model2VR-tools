@@ -336,6 +336,29 @@ public:
         return Matches(id)&&Record(false,{},0,0,0,now);
     }
 };
+// The Windows CRT narrow environment can replace non-ACP characters.
+// Convert the original UTF-16 identity without locale or replacement bytes.
+template<class Char> inline std::string DaytonaUtf16ProbeId(const Char* raw){
+    static_assert(sizeof(Char)==2,"UTF-16 code units required");
+    if(!raw)return {};
+    std::string result;
+    for(std::size_t i=0;raw[i];++i){
+        std::uint32_t cp=static_cast<std::uint16_t>(raw[i]);
+        if(cp>=0xd800&&cp<=0xdbff){
+            const auto low=static_cast<std::uint16_t>(raw[i+1]);
+            if(low<0xdc00||low>0xdfff)return {};
+            ++i;cp=0x10000+((cp-0xd800)<<10)+(low-0xdc00);
+        }else if(cp>=0xdc00&&cp<=0xdfff)return {};
+        if(cp<32||cp==127)return {};
+        auto byte=[&](std::uint32_t b){result.push_back(static_cast<char>(b));};
+        if(cp<0x80)byte(cp);
+        else if(cp<0x800){byte(0xc0|(cp>>6));byte(0x80|(cp&63));}
+        else if(cp<0x10000){byte(0xe0|(cp>>12));byte(0x80|((cp>>6)&63));byte(0x80|(cp&63));}
+        else{byte(0xf0|(cp>>18));byte(0x80|((cp>>12)&63));byte(0x80|((cp>>6)&63));byte(0x80|(cp&63));}
+        if(result.size()>1024)return {};
+    }
+    return result;
+}
 // An explicit probe ID always wins, including an invalid one (fail closed).
 // Otherwise an explicitly requested trace may use the exact selected profile
 // bytes, avoiding a second device owner or narrow environment-ID roundtrip.
@@ -355,8 +378,16 @@ inline DaytonaWheelProbe& DaytonaWheelProbeState(){
         static std::string ReadId(){
             const auto* trace=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE");
             if(!trace||!*trace)return {};
-            return ResolveDaytonaWheelProbeId(std::getenv("DAYTONAVR_WHEEL_PROBE_ID"),
-                DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE"));
+            const auto* profile=DaytonaPathEnv("DAYTONAVR_WHEEL_PROFILE");
+#ifdef _WIN32
+            if(const auto* raw=DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE_ID")){
+                const auto id=DaytonaUtf16ProbeId(raw);
+                return ResolveDaytonaWheelProbeId(id.c_str(),profile);
+            }
+            return ResolveDaytonaWheelProbeId(nullptr,profile);
+#else
+            return ResolveDaytonaWheelProbeId(std::getenv("DAYTONAVR_WHEEL_PROBE_ID"),profile);
+#endif
         }
         static std::FILE* Open(std::string_view id){
             return DaytonaWheelProbe::ValidId(id)?DaytonaOpenTrace("DAYTONAVR_WHEEL_PROBE"):nullptr;
