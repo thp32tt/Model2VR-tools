@@ -6,8 +6,17 @@ static std::atomic<bool> cancel_frame{false};
 static unsigned cancel_on_call=0;
 static unsigned lose_graphics_on_call=0;
 static bool graphics_lost=false;
-static bool GraphicsHealthy(ID3D11DeviceContext* context){return !graphics_lost&&DaytonaXrGraphicsHealthy(context);}
 static unsigned calls[16]{},count=0,submitted=0;
+static DaytonaSceneMailbox* invalidate_before_copy=nullptr;
+static unsigned right_wait_health_checks=0;
+static bool GraphicsHealthy(ID3D11DeviceContext* context){
+    // Third health check after the second image wait is after both
+    // descriptor/owner queries, immediately before the pair copy.
+    if(invalidate_before_copy&&count&&calls[count-1]==7&&++right_wait_health_checks==3){
+        invalidate_before_copy->InvalidateTimeline();invalidate_before_copy=nullptr;
+    }
+    return !graphics_lost&&DaytonaXrGraphicsHealthy(context);
+}
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
 static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
@@ -588,6 +597,16 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::Empty);
     CHECK(!invalidate_on_left&&observation==DaytonaSceneStatus::Expired&&submitted==0&&count==7);
     CHECK(calls[3]==4&&calls[4]==5&&calls[5]==8&&calls[6]==10);
+    // Revoke the source after descriptor validation, before issuing either
+    // D3D11 copy. Both waited images must be released, with no projection.
+    CHECK(fresh(14,resumed_epoch));invalidate_before_copy=&box;right_wait_health_checks=0;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation)==DaytonaXrResult::Empty);
+    CHECK(!invalidate_before_copy&&right_wait_health_checks==3&&observation==DaytonaSceneStatus::Expired);
+    CHECK(submitted==0&&count==10&&calls[7]==8&&calls[8]==9&&calls[9]==10);
+    CHECK(fresh(15,resumed_epoch));count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(submitted==1&&count==10);
     box.Unsubscribe(resumed_epoch);
     return 0;
 }

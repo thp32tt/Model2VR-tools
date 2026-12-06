@@ -163,7 +163,8 @@ public:
         if(ok&&!cancelled()){
             auto* dst=images_[index].texture;
             ok=DaytonaXrTargetTexture(dst,device.Get(),DaytonaMenuWidth,DaytonaMenuHeight,format_);
-            if(ok){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
+            if(ok)ok=healthy();
+            if(ok&&!cancelled()){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;

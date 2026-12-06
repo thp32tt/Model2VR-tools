@@ -351,7 +351,15 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         auto* l=targets[0].images[index[0]].texture;auto* r=targets[1].images[index[1]].texture;
         ok=l!=r&&XrCopyCompatible(pair.colors[0].Get(),l,context,extents[0].width,extents[0].height,targets[0].format)&&
             XrCopyCompatible(pair.colors[1].Get(),r,context,extents[1].width,extents[1].height,targets[1].format);
+        // Descriptor/owner queries can outlive the source lease. Recheck
+        // after both queries, at the last admission point before starting
+        // the atomic pair copy. Never stop between the two CopyResource calls.
         if(ok){
+            ok=xr.graphics_healthy(context);
+            interrupted=cancelled();
+            expired=!interrupted&&!live.Valid(lease);
+        }
+        if(ok&&!interrupted&&!expired){
             context->CopyResource(l,pair.colors[0].Get());context->CopyResource(r,pair.colors[1].Get());
             context->Flush();
             ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
