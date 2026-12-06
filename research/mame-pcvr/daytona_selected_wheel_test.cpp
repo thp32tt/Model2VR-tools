@@ -130,9 +130,17 @@ int main(){
     // edges. An obsolete failed poll cannot revoke a newer admitted sample.
     SelectedWheelState delayed_poll(p);
     CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,t,t+std::chrono::milliseconds(250)));
+    const auto completed=t+std::chrono::milliseconds(250);
+    // Overlapping successes and failures cannot overwrite or revoke a
+    // completed poll, even when their own start is later than its start.
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,boundary,completed));
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));
-    CHECK(!delayed_poll.Read(t).fresh&&delayed_poll.ReadGear(false,t).count==0);
-    const auto after_timeout=t+std::chrono::milliseconds(252);
+    CHECK(delayed_poll.Read(completed).fresh&&delayed_poll.Read(completed).gear_bits==0);
+    delayed_poll.Lost(p.id,boundary);
+    CHECK(delayed_poll.Read(completed).fresh);
+    CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,completed,completed+std::chrono::milliseconds(251)));
+    CHECK(!delayed_poll.Read(completed+std::chrono::milliseconds(251)).fresh);
+    const auto after_timeout=completed+std::chrono::milliseconds(252);
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,0,7,boundary,boundary));
     CHECK(delayed_poll.PublishFromPoll(p.id,axes,13,0,7,after_timeout,after_timeout));
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,t,t+std::chrono::milliseconds(251)));

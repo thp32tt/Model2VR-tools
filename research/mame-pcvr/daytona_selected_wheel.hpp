@@ -318,6 +318,11 @@ public:
         if(!PublishLocked(axes,available,buttons,button_count,started)){
             RevokeAt(finished);return false;
         }
+        // Keep sample/journal age anchored at poll start, but fence any
+        // subsequent callback against the completed provider interval.
+        // A delayed overlapping poll cannot replace a newer sample or
+        // revoke it with a stale failure.
+        admission_floor_=finished;
         return true;
     }
 };

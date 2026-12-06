@@ -119,6 +119,14 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return active_&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<lease.expires;
     }
+    // Serialize a short, nonblocking ownership transfer with reset/stop.
+    // Never execute GPU/runtime calls or release resources in this callback.
+    template<class Commit> bool CommitLease(const DaytonaSceneLease& lease,Commit&& commit) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!active_||!lease.scene||lease.epoch!=epoch_||lease.timeline!=timeline_||
+           Clock::now()>=lease.expires)return false;
+        return commit();
+    }
     std::shared_ptr<const LiveScene> Acquire(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
         return AcquireLease(epoch,max_age).scene;

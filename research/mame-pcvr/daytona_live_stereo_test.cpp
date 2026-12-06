@@ -68,6 +68,15 @@ int main(){
         }));
         CHECK(admission_checks==3&&packet.frame==20&&packet.triangles.size()==2);
         CHECK(!revocation_box.Valid(revoked_lease));
+        bool committed=false;
+        CHECK(!revocation_box.CommitLease(revoked_lease,[&](){committed=true;return true;}));
+        CHECK(!committed);
+        auto replacement=std::make_unique<LiveScene>(*source);replacement->frame=1;
+        CHECK(revocation_box.Publish(revocation_epoch,std::move(replacement)));
+        const auto replacement_lease=revocation_box.AcquireLease(revocation_epoch,std::chrono::seconds(5));
+        CHECK(revocation_box.CommitLease(replacement_lease,[&](){committed=true;return true;}));
+        CHECK(committed);
+        CHECK(!revocation_box.CommitLease(replacement_lease,[](){return false;}));
     }
     const auto v=packet.triangles[0].vertices[0];
     CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);

@@ -44,10 +44,16 @@ public:
             if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
             return DaytonaSceneStatus::RenderError;
         }
-        if(cancelled())return DaytonaSceneStatus::NotEvaluated;
-        if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
-        out=std::move(candidate);
-        if(rendered_lease)*rendered_lease=std::move(lease);
+        // Keep the previous pair in candidate for destruction outside the
+        // mailbox lock. Timeline reset cannot interleave between final
+        // lease validation and the paired ownership transfer.
+        if(!mailbox_.CommitLease(lease,[&](){
+            if(cancelled())return false;
+            using std::swap;
+            swap(out,candidate);
+            if(rendered_lease)*rendered_lease=lease;
+            return true;
+        }))return cancelled()?DaytonaSceneStatus::NotEvaluated:DaytonaSceneStatus::Expired;
         return DaytonaSceneStatus::Ready;
     }
     bool Render(std::uint64_t epoch,const DaytonaViewProfile& view,const std::array<DaytonaEye,2>& eyes,
