@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -182,7 +182,39 @@ try {
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 5) { throw 'Non-FFB device observation rejected' }
     @($header,$axis) | Set-Content -LiteralPath $log -Encoding UTF8
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Truncated observation admitted' }
-    Write-Host 'Capture profile snapshot/hash and FFB capability extraction regression PASS (software only)'
+    # Terminal marker is a native exit observation, never a hardware PASS.
+    $wheelTerminal='DaytonaVR wheel probe terminal: status=SEALED rows=3 live_rows=2; raw input only; physical FFB UNTESTED'
+    [IO.File]::WriteAllText($log,("other native log`n"+$wheelTerminal+"`n"),$utf8)
+    $terminal=Get-DaytonaWheelTerminal $log 'complete'
+    if ($null -eq $terminal -or $terminal.Status -cne 'SEALED' -or $terminal.Rows -ne 3 -or $terminal.LiveRows -ne 2) { throw 'Valid wheel terminal marker rejected' }
+    if ($null -ne (Get-DaytonaWheelTerminal $log 'truncated')) { throw 'Truncated log admitted' }
+    foreach ($badTerminal in @(
+        'unrelated log',
+        ($wheelTerminal+"`n"+$wheelTerminal),
+        $wheelTerminal.Replace('rows=3','rows=8193'),
+        $wheelTerminal.Replace('live_rows=2','live_rows=4'),
+        $wheelTerminal.Replace('live_rows=2','live_rows=0'),
+        $wheelTerminal.Replace('SEALED','ROW_LIMIT'),
+        $wheelTerminal.Replace('SEALED','NO_LIVE_SAMPLES'),
+        $wheelTerminal.Replace('SEALED','OPEN_FAILED'),
+        $wheelTerminal.Replace('rows=3','rows=03'),
+        $wheelTerminal.Replace('SEALED','sealed'),
+        ($wheelTerminal+' extra')
+    )) {
+        [IO.File]::WriteAllText($log,$badTerminal,$utf8)
+        if ($null -ne (Get-DaytonaWheelTerminal $log 'complete')) { throw "Malformed wheel terminal admitted: $badTerminal" }
+    }
+    foreach ($validTerminal in @(
+        $wheelTerminal.Replace('SEALED rows=3 live_rows=2','NO_LIVE_SAMPLES rows=1 live_rows=0'),
+        $wheelTerminal.Replace('SEALED rows=3 live_rows=2','ROW_LIMIT rows=8192 live_rows=8192'),
+        $wheelTerminal.Replace('SEALED rows=3 live_rows=2','OPEN_FAILED rows=0 live_rows=0'),
+        $wheelTerminal.Replace('SEALED','CLOCK_REWIND'),
+        $wheelTerminal.Replace('SEALED','WRITE_FAILED')
+    )) {
+        [IO.File]::WriteAllText($log,$validTerminal,$utf8)
+        if ($null -eq (Get-DaytonaWheelTerminal $log 'complete')) { throw "Valid terminal reason rejected: $validTerminal" }
+    }
+    Write-Host 'Capture profile snapshot/hash, wheel terminal and FFB capability extraction regression PASS (software only)'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }
