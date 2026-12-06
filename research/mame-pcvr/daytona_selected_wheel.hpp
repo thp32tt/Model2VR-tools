@@ -49,6 +49,8 @@ struct SelectedWheelProfile {
     DaytonaPedalCalibration gas{},brake{};
     // Native GEARS bit order: neutral,1,2,3,4,paddle-down,paddle-up.
     std::array<int,7> buttons{{-1,-1,-1,-1,-1,-1,-1}};
+    // Optional physical four-position shifter without a separate neutral switch.
+    bool hpattern_release_neutral=false;
     bool GearOverride()const noexcept {for(int b:buttons)if(b>=0)return true;return false;}
     static SelectedWheelProfile Parse(std::istream& in){
         SelectedWheelProfile p;p.mode=SelectedWheelMode::Invalid;
@@ -70,14 +72,22 @@ struct SelectedWheelProfile {
             if(!(in>>b)||b< -1||b>31)return p;
             if(b>=0){const auto bit=std::uint32_t(1)<<b;if(used&bit)return p;used|=bit;}
         }
+        bool deadzone_seen=false;
         in>>std::ws;
-        if(!in.eof()){
-            // Backward compatible opt-in extension. No new default or
-            // inferred deadzone for an unmeasured physical wheel.
+        while(!in.eof()){
             std::string option;
-            if(!(in>>option)||option!="deadzone"||
-                !(in>>p.steering.deadzone>>p.gas.deadzone>>p.brake.deadzone))return p;
-            in>>std::ws;if(!in.eof())return p;
+            if(!(in>>option))return p;
+            if(option=="deadzone"&&!deadzone_seen){
+                if(!(in>>p.steering.deadzone>>p.gas.deadzone>>p.brake.deadzone))return p;
+                deadzone_seen=true;
+            }else if(option=="hpattern_release_neutral"&&!p.hpattern_release_neutral){
+                // Four distinct gear switches only. Mixing a release-neutral
+                // selector with paddles or another neutral source is ambiguous.
+                if(p.buttons[0]>=0||p.buttons[5]>=0||p.buttons[6]>=0)return p;
+                for(unsigned g=1;g<=4;++g)if(p.buttons[g]<0)return p;
+                p.hpattern_release_neutral=true;
+            }else return p;
+            in>>std::ws;
         }
         DaytonaCabinetInput check;
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
@@ -230,6 +240,12 @@ private:
             const auto b=profile_.buttons[i];if(b<0)continue;
             if(static_cast<unsigned>(b)>=button_count){Clear();return false;}
             if(buttons&(std::uint32_t(1)<<b))next.gear_bits|=std::uint8_t(1u<<i);
+        }
+        if(profile_.hpattern_release_neutral){
+            // Exactly one physical gear is authoritative. Release or
+            // overlapping switches select neutral, never an arbitrary gear.
+            const auto gears=next.gear_bits;
+            if(!gears||(gears&(gears-1)))next.gear_bits=1;
         }
         if(!MapDaytonaWheel({double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
