@@ -62,8 +62,9 @@ def patch_dinput(original):
         "\t\t\tprobe.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished);\n"
         "\t\t}\n"
         "\t} else {\n"
-        "\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
-        "\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t\tconst auto daytona_poll_finished = model2vr_mame::SelectedWheelState::Clock::now();\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished);\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished);\n"
         "\t}\n"
         "}\n\n")
     s=s[:start]+segment+s[end:]

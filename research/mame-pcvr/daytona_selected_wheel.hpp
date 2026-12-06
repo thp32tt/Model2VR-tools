@@ -183,6 +183,14 @@ public:
         if(now<admission_floor_)return;
         RevokeAt(now);
     }
+    // Failed provider polls carry their original start as well as completion.
+    // A delayed failure must not revoke a newer completed sample or reset.
+    void LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
+        if(!Matches(id))return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return;
+        RevokeAt(std::max(started,finished));
+    }
     // MAME pause/resume runs on the emulation owner. Polls during pause
     // must not publish or accumulate shifts for subsequent gameplay.
     void SetSuspended(bool suspended,Clock::time_point now=Clock::time_point::min()){
@@ -446,6 +454,9 @@ public:
         const unsigned count=std::min(button_count,32u);
         const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
         return Record(true,axes,available,buttons&mask,count,finished,true,started);
+    }
+    bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
+        return Matches(id)&&Record(false,{},0,0,0,std::max(started,finished),true,started);
     }
     bool Lost(std::string_view id,Clock::time_point now=Clock::now()){
         return Matches(id)&&Record(false,{},0,0,0,now);

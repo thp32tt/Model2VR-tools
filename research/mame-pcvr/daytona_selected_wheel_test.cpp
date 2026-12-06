@@ -147,6 +147,20 @@ int main(){
     CHECK(delayed_poll.Read(after_timeout).fresh);
     CHECK(!delayed_poll.PublishFromPoll(p.id,axes,13,64,7,after_timeout,after_timeout-std::chrono::milliseconds(1)));
     CHECK(!delayed_poll.Read(after_timeout).fresh);
+    // Actual failed-poll callback must fence on its original start,
+    // not its late completion; a new failure still neutralizes the cabinet.
+    SelectedWheelState failed_completion(p);
+    CHECK(failed_completion.PublishFromPoll(p.id,axes,13,64,7,boundary,completed));
+    failed_completion.LostFromPoll(p.id,t,completed+std::chrono::milliseconds(1));
+    CHECK(failed_completion.Read(completed).fresh);
+    const auto failure_end=completed+std::chrono::milliseconds(2);
+    failed_completion.LostFromPoll(p.id,completed,failure_end);
+    CHECK(!failed_completion.Read(failure_end).fresh&&failed_completion.ReadGear(true,failure_end).count==0);
+    CHECK(!failed_completion.PublishFromPoll(p.id,axes,13,64,7,failure_end,failure_end));
+    const auto failure_rearm=failure_end+std::chrono::milliseconds(1);
+    CHECK(failed_completion.PublishFromPoll(p.id,axes,13,0,7,failure_rearm,failure_rearm));
+    failed_completion.LostFromPoll(p.id,completed,failure_rearm);
+    CHECK(failed_completion.Read(failure_rearm).fresh);
     // Loss inside Acquire invalidates a poll already in flight. Resume
     // only on the next poll; old loss/failure callbacks cannot clear it.
     SelectedWheelState lost_boundary(p);
@@ -497,6 +511,16 @@ int main(){
     CHECK(fenced.Finish(report)&&report.status==Terminal::Sealed&&report.rows==6&&report.live_rows==4);
     CHECK(!fenced.Finish(report)&&!fenced.Publish("ID",axes,13,0,7,ms(263))&&!fenced.Lost("ID",ms(264)));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe failed_probe(f,"ID");
+    CHECK(failed_probe.PublishFromPoll("ID",axes,13,0,7,ms(2),ms(4)));
+    CHECK(!failed_probe.LostFromPoll("ID",ms(1),ms(5)));
+    CHECK(failed_probe.LostFromPoll("ID",ms(4),ms(6)));
+    CHECK(!failed_probe.PublishFromPoll("ID",axes,13,64,7,ms(6),ms(7)));
+    CHECK(failed_probe.PublishFromPoll("ID",axes,13,64,7,ms(7),ms(8)));
+    CHECK(!failed_probe.LostFromPoll("ID",ms(4),ms(9)));
+    CHECK(failed_probe.Finish(report)&&report.status==Terminal::Sealed&&report.rows==3&&report.live_rows==2);
+    std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");
