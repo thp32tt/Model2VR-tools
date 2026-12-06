@@ -100,5 +100,21 @@ int main(){
     }
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,
         DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Pending)==session);
+    using Tracking=DaytonaMenuTrackingStatus;
+    CHECK(DaytonaMenuTrackingLabel({Tracking::Tracked,64})=="XR TRACKED: EYE GAP 64 MM");
+    CHECK(DaytonaMenuTrackingLabel({Tracking::Unavailable,0})=="XR: WAITING FOR TRACKING");
+    const auto tracking_lost=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,
+        Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{Tracking::Unavailable,0});
+    const auto tracking_64=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,
+        Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,64});
+    const auto tracking_70=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,
+        Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,70});
+    CHECK(tracking_lost!=tracking_64&&tracking_64!=tracking_70&&tracking_64!=session);
+    for(std::size_t i=0;i<tracking_64.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4);
+        if(y<111||y>=132)CHECK(tracking_lost[i]==tracking_64[i]&&tracking_64[i]==tracking_70[i]&&tracking_64[i]==session[i]);
+    }
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,64})==ready);
     return 0;
 }
