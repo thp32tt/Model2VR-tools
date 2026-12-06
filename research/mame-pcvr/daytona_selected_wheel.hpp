@@ -132,7 +132,7 @@ private:
     std::uint64_t generation_=0;
     std::uint8_t last_available_=0;
     unsigned last_button_count_=0;
-    bool suspended_=false;
+    bool suspended_=false,finished_=false;
     Clock::time_point admission_floor_=Clock::time_point::min();
     Clock::time_point revocation_floor_=Clock::time_point::min();
     bool revoked_=false;
@@ -175,26 +175,40 @@ public:
     bool Matches(std::string_view id)const noexcept {
         return profile_.mode==SelectedWheelMode::Explicit&&id==profile_.id;
     }
-    void Lost(std::string_view id,Clock::time_point now=Clock::now()){
+    void Lost(std::string_view id,Clock::time_point now=Clock::time_point::min()){
         if(!Matches(id))return;
         std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_)return;
+        if(now==Clock::time_point::min())now=Clock::now();
         if(now<admission_floor_)return;
         RevokeAt(now);
     }
     // MAME pause/resume runs on the emulation owner. Polls during pause
     // must not publish or accumulate shifts for subsequent gameplay.
-    void SetSuspended(bool suspended,Clock::time_point now=Clock::now()){
+    void SetSuspended(bool suspended,Clock::time_point now=Clock::time_point::min()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
-        if(suspended_==suspended)return;
+        if(finished_||suspended_==suspended)return;
+        // Sample the actual notifier boundary while holding the same lock
+        // as publication. A poll that began during lock contention must
+        // not enter gameplay after a pause/resume transition.
+        if(now==Clock::time_point::min())now=Clock::now();
         suspended_=suspended;RevokeAt(now);
+    }
+    // The standalone process owns one Daytona machine. Exit is terminal,
+    // unlike pause; a late resume/poll must never re-arm selected controls.
+    void Finish(){
+        if(profile_.mode!=SelectedWheelMode::Explicit)return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_)return;
+        finished_=true;suspended_=true;RevokeAt(Clock::now());
     }
 private:
     bool PublishLocked(const std::array<std::int32_t,8>& axes,std::uint8_t available,
                        std::uint32_t buttons,unsigned button_count,Clock::time_point now){
         // Reject samples timestamped before the latest pause/resume boundary,
         // even if their producer was delayed while waiting for this mutex.
-        if(suspended_||now<admission_floor_)return false;
+        if(finished_||suspended_||now<admission_floor_)return false;
         // Keep a monotonic floor even after invalid samples or loss. Older
         // callbacks must not revoke a newer valid sample either.
         admission_floor_=now;
@@ -265,9 +279,11 @@ public:
     // Reset/postload revokes the complete selected input, not merely its
     // journal: old steering/pedal levels and held selectors must not enter
     // the restored machine before a new provider poll.
-    void ResetGear(Clock::time_point now=Clock::now()){
+    void ResetGear(Clock::time_point now=Clock::time_point::min()){
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_)return;
+        if(now==Clock::time_point::min())now=Clock::now();
         RevokeAt(now);
     }
     static bool PollTimely(Clock::time_point started,Clock::time_point finished) noexcept {
@@ -284,7 +300,7 @@ public:
         // reset, pause or expiry. Reject that ambiguous in-flight poll; a
         // strictly later poll may re-arm. Do not let obsolete failures clear
         // a newer generation either. Admission and publication are atomic.
-        if(suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
+        if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
         if(!PollTimely(started,finished)){
             RevokeAt(std::max(started,finished));
             return false;

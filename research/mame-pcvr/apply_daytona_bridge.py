@@ -183,6 +183,7 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_exit()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().Finish();\n"
         "\tdaytona_wheel_pause();\n"
         "\tmodel2vr_mame::FinishDaytonaWheelProbe();\n}\n\n"
         "void model2_state::daytona_wheel_postload()\n{\n"

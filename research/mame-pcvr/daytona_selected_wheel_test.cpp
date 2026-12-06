@@ -202,6 +202,23 @@ int main(){
     CHECK(actual_clock.Publish(p.id,axes,13,0,7));
     CHECK(actual_clock.ReadCabinet(false).fresh&&actual_clock.Read().fresh);
     CHECK(actual_clock.ReadGear(false).count==1&&actual_clock.ReadGear().count==1&&actual_clock.ReadGear().count==0);
+    // Production machine exit is terminal, unlike pause/resume. Neither
+    // queued nor new polls (even a late resume) may restore active inputs.
+    SelectedWheelState exited(p);
+    CHECK(exited.Publish(p.id,axes,13,64,7));
+    exited.Finish();exited.Finish();exited.SetSuspended(false);exited.ResetGear();
+    const auto after_exit=SelectedWheelState::Clock::now()+std::chrono::milliseconds(1);
+    CHECK(!exited.PublishFromPoll(p.id,axes,13,64,7,after_exit,after_exit));
+    CHECK(!exited.Publish(p.id,axes,13,64,7,after_exit));
+    const auto sealed=exited.ReadGear(true,after_exit);
+    CHECK(!sealed.sample.fresh&&sealed.count==0&&sealed.sample.cabinet.steering==128&&sealed.sample.cabinet.gas==32&&sealed.sample.cabinet.brake==32);
+    // Exercise the real default-clock MAME pause/reset paths as well.
+    SelectedWheelState notifier(p);
+    CHECK(notifier.Publish(p.id,axes,13,0,7));
+    const auto before_pause=SelectedWheelState::Clock::now();
+    notifier.SetSuspended(true);notifier.SetSuspended(false);notifier.ResetGear();
+    CHECK(!notifier.PublishFromPoll(p.id,axes,13,64,7,before_pause,SelectedWheelState::Clock::now()));
+    CHECK(!notifier.Read().fresh);
     // Successful reacquisition in the same provider poll still revokes
     // queued edges and suppresses a held paddle on the new generation.
     SelectedWheelState recovered(p);
