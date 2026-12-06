@@ -168,6 +168,22 @@ int main(){
     CHECK(!lost_boundary.PublishFromPoll(p.id,axes,13,64,7,boundary,expired-std::chrono::milliseconds(1)));
     CHECK(!lost_boundary.Read(expired).fresh);
     CHECK(lost_boundary.Publish(p.id,axes,13,0,7,expired));
+    // Postload after the loss generation was already consumed must still
+    // neutralize a nonzero restored gearbox before a fresh selected sample.
+    SelectedWheelState postload(p);
+    CHECK(postload.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    postload.Lost(p.id,boundary);
+    previous=0;generation=0;gear=4;
+    CHECK(StepSelectedDaytonaGear(postload.ReadGear(true,boundary),0,gear,previous,generation)==0);
+    const auto consumed_loss=generation;
+    postload.ResetGear(boundary);
+    CHECK(postload.Read(boundary).generation==consumed_loss+1);
+    CHECK(!postload.PublishFromPoll(p.id,axes,13,0,7,boundary,boundary));
+    CHECK(postload.PublishFromPoll(p.id,axes,13,0,7,rearmed,rearmed));
+    // Emulate restoration of the saved gear; generation is process-local.
+    gear=4;previous=0x60;
+    CHECK(StepSelectedDaytonaGear(postload.ReadGear(true,rearmed),0,gear,previous,generation)==0);
+    CHECK(generation==consumed_loss+1);
     // Actual provider start/end admission is fenced at every reset and
     // resume boundary, including equal ticks and obsolete failed polls.
     SelectedWheelState exact_boundary(p);

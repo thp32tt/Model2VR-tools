@@ -93,7 +93,7 @@ struct SelectedWheelSample {
     bool fresh=false,gear_override=false;
     DaytonaCabinetInput cabinet{};
     std::uint8_t gear_bits=0;
-    std::uint64_t generation=0; // increments at each observed live-to-lost boundary
+    std::uint64_t generation=0; // increments at live-to-lost and explicit reset boundaries
 };
 // Preserve transitions between MAME gearbox reads. This is a bounded
 // chronological journal, not a second DirectInput owner or force producer.
@@ -284,6 +284,10 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_)return;
         if(now==Clock::time_point::min())now=Clock::now();
+        // A machine reset/postload is a new cabinet boundary even when
+        // the provider was already neutral. A restored gearbox can contain
+        // a nonzero saved gear with the last consumed loss generation.
+        if(!sample_.fresh)++generation_;
         RevokeAt(now);
     }
     static bool PollTimely(Clock::time_point started,Clock::time_point finished) noexcept {
