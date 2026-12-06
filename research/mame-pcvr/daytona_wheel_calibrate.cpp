@@ -98,7 +98,7 @@ double Deadzone(const std::string& text){
     in>>std::ws;Require(in.eof(),"invalid deadzone argument");return value;
 }
 std::string Build(const Trace& t,const std::array<std::string,15>& args,
-                  const std::optional<std::array<double,3>>& deadzones){
+                  const std::optional<std::array<double,3>>& deadzones,bool release_neutral){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -115,6 +115,26 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
         for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&unsigned(b)<r.count){
             if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
         Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
+    if(release_neutral){
+        Require(buttons[0]<0&&buttons[5]<0&&buttons[6]<0,"release-neutral requires only four physical gear buttons");
+        std::uint32_t gear_mask=0;unsigned required_count=0;
+        for(unsigned g=1;g<=4;++g){
+            Require(buttons[g]>=0,"release-neutral requires all four gears");
+            gear_mask|=std::uint32_t(1)<<buttons[g];
+            required_count=std::max(required_count,unsigned(buttons[g]+1));
+        }
+        // Require actual observations of no gear and each exclusive gear
+        // in the same calibration segment with all selected axes/buttons.
+        unsigned observed=0;
+        for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&
+            (r.available&mask)==mask&&r.count>=required_count){
+            const auto bits=r.buttons&gear_mask;
+            if(!bits)observed|=1u;
+            for(unsigned g=1;g<=4;++g)
+                if(bits==(std::uint32_t(1)<<buttons[g]))observed|=1u<<g;
+        }
+        Require(observed==31,"release-neutral requires observed neutral and each exclusive gear in one segment");
+    }
     std::ostringstream out;out.imbue(std::locale::classic());out<<t.id<<'\n'<<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<'\n'
         <<std::min(left,right)<<' '<<center<<' '<<std::max(left,right)<<' '<<(left>right?1:0)<<' '
         <<sample[1]->axes[axis[1]]<<' '<<sample[3]->axes[axis[1]]<<' '
@@ -123,6 +143,7 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     out<<'\n';
     if(deadzones)out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10)
                     <<(*deadzones)[0]<<' '<<(*deadzones)[1]<<' '<<(*deadzones)[2]<<'\n';
+    if(release_neutral)out<<"hpattern_release_neutral\n";
     const auto profile=out.str();
     std::istringstream check(profile);check.imbue(std::locale::classic());
     const auto parsed=SelectedWheelProfile::Parse(check);
@@ -145,16 +166,21 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
-        Require(argc==18||argc==22,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake]");
-        std::optional<std::array<double,3>> deadzones;
-        if(argc==22){
-            Require(std::filesystem::path(argv[18])=="--deadzone","unknown calibration option");
-            deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[19]).string()),
-                Deadzone(std::filesystem::path(argv[20]).string()),Deadzone(std::filesystem::path(argv[21]).string())};
+        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
+        std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
+        for(int i=18;i<argc;){
+            const auto option=std::filesystem::path(argv[i++]);
+            if(option=="--deadzone"&&!deadzones){
+                Require(i+3<=argc,"missing deadzone values");
+                deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[i]).string()),
+                    Deadzone(std::filesystem::path(argv[i+1]).string()),Deadzone(std::filesystem::path(argv[i+2]).string())};
+                i+=3;
+            }else if(option=="--hpattern-release-neutral"&&!release_neutral)release_neutral=true;
+            else Require(false,"unknown or duplicate calibration option");
         }
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
-        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones));
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
