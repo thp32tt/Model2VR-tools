@@ -44,7 +44,10 @@ inline bool ProjectDaytonaEye(const DaytonaEye& e,const std::array<double,3>& p,
 // Source -> both eyes in a single temporary packet. Original bucket/window
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
 inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
-                            std::array<DaytonaEye,2> eyes,StereoPacket& out){
+                            std::array<DaytonaEye,2> eyes,StereoPacket& out,
+                            const std::atomic<bool>* stop_requested=nullptr){
+    const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+    if(cancelled())return false;
     if(!ValidateView(p)||!NormalizeEye(eyes[0])||!NormalizeEye(eyes[1])||
        s.polygons.empty()||s.polygons.size()>32768||s.material.size()!=MaterialBytes)return false;
     double baseline2=0;
@@ -62,6 +65,9 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
         if(s.background[i]!=255||(s.foreground[i]!=0&&s.foreground[i]!=255))return false;
     try{
         for(std::uint32_t idx=0;idx<next.total;++idx){
+            // Bound cancellation latency during real scene conversion,
+            // without exposing a partially constructed stereo packet.
+            if((idx%64)==0&&cancelled())return false;
             const auto& poly=s.polygons[idx];
             if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
                poly.corners<3||poly.corners>8||poly.luma>255)return false;
@@ -100,9 +106,10 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             }
             ++next.selected;
         }
-        if(!next.selected)return false;
+        if(!next.selected||cancelled())return false;
         next.material=s.material;next.background=s.background;next.foreground=s.foreground;
     }catch(...){return false;}
+    if(cancelled())return false;
     out=std::move(next);return true;
 }
 }

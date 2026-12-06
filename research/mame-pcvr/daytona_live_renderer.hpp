@@ -22,15 +22,21 @@ public:
     }
     DaytonaSceneStatus RenderDetailed(std::uint64_t epoch,const DaytonaViewProfile& view,
         const std::array<DaytonaEye,2>& eyes,const DaytonaEyeExtents& extents,
-        PreviewEyePair& out,bool composite_layers=false,DaytonaSceneLease* rendered_lease=nullptr){
+        PreviewEyePair& out,bool composite_layers=false,DaytonaSceneLease* rendered_lease=nullptr,
+        const std::atomic<bool>* stop_requested=nullptr){
         if(rendered_lease)*rendered_lease={};
+        const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+        if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         auto lease=mailbox_.AcquireLease(epoch,max_age_);
         if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
         StereoPacket packet;
-        if(!BuildLiveStereo(*lease.scene,view,eyes,packet))return DaytonaSceneStatus::Rejected;
+        if(!BuildLiveStereo(*lease.scene,view,eyes,packet,stop_requested))
+            return cancelled()?DaytonaSceneStatus::NotEvaluated:DaytonaSceneStatus::Rejected;
+        if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         PreviewEyePair candidate;
         if(!renderer_.Render(packet,extents,candidate,composite_layers))return DaytonaSceneStatus::RenderError;
+        if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         out=std::move(candidate);
         if(rendered_lease)*rendered_lease=std::move(lease);

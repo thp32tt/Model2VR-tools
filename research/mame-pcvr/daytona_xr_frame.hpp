@@ -298,7 +298,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     PreviewEyePair pair;
-    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease);
+    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested);
     if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;
     if(observation)*observation=scene_status;
     // A lost D3D11 device cannot recover by retrying the same renderer.

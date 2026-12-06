@@ -47,6 +47,11 @@ int main(){
     }
     StereoPacket packet;CHECK(BuildLiveStereo(*source,profile,eyes,packet));
     CHECK(packet.frame==20&&packet.selected==1&&packet.total==2&&packet.triangles.size()==2);
+    std::atomic<bool> stop{true};
+    CHECK(!BuildLiveStereo(*source,profile,eyes,packet,&stop));
+    CHECK(packet.frame==20&&packet.selected==1&&packet.triangles.size()==2);
+    stop.store(false);
+    CHECK(BuildLiveStereo(*source,profile,eyes,packet,&stop));
     const auto v=packet.triangles[0].vertices[0];
     CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);
     CHECK(v.clip[0][3]==1&&v.source_z==1&&packet.triangles[1].vertices[1].uv[0]==8);
@@ -126,6 +131,10 @@ int main(){
     auto newest=std::make_unique<LiveScene>(*source);newest->frame=22;CHECK(box.Publish(epoch,std::move(newest)));
     CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
+    auto cancelled_lease=box.AcquireLease(epoch,std::chrono::seconds(5));CHECK(cancelled_lease.scene);
+    stop.store(true);
+    CHECK(live.RenderDetailed(epoch,profile,eyes,DaytonaEyeExtents{{{128,128},{128,128}}},pair,false,&cancelled_lease,&stop)==DaytonaSceneStatus::NotEvaluated);
+    CHECK(!cancelled_lease.scene&&pair.frame==21&&pair.colors[0].Get()==prior.Get());
 #endif
     auto lease=box.AcquireLease(epoch,std::chrono::seconds(5));CHECK(lease.scene&&box.Valid(lease));
     auto expired=lease;expired.expires={};CHECK(!box.Valid(expired));
