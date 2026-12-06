@@ -23,6 +23,8 @@ public:
     bool Due(std::int64_t display_time)const noexcept {
         return immediate_||(count_&&times_[0]<=display_time);
     }
+    // Includes a future LOCAL space change even when the current anchor is valid.
+    bool Pending() const noexcept {return immediate_||count_!=0;}
     // Called only after a valid tracked anchor AND both valid eye poses.
     void Commit(std::int64_t display_time) noexcept {
         immediate_=false;

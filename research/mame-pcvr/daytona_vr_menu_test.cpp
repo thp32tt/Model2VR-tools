@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_vr_menu.hpp"
+#include "daytona_recenter_schedule.hpp"
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
@@ -62,5 +63,24 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4);
         if(y<173||y>=187)CHECK(session[i]==save_failed[i]);
     }
+    DaytonaRecenterSchedule schedule;
+    CHECK(schedule.Pending()&&schedule.Due(10));
+    CHECK(schedule.Schedule(20));schedule.Commit(10);
+    CHECK(schedule.Pending()&&!schedule.Due(10)&&schedule.Due(20));
+    schedule.Request();schedule.Commit(15);CHECK(schedule.Pending()&&!schedule.Due(15));
+    schedule.Commit(20);CHECK(!schedule.Pending());schedule.Request();CHECK(schedule.Pending());
+    const auto pending=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Pending);
+    const auto anchored=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Anchored);
+    CHECK(pending!=anchored&&ready!=anchored&&ready!=pending);
+    CHECK(DaytonaMenuRecenterLabel(DaytonaMenuRecenterStatus::Pending)=="CTRL+F11  RECENTER: PENDING");
+    // Neither the saved preference nor other status rows change on recenter.
+    for(std::size_t i=0;i<pending.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4);
+        if(y<111||y>=132)CHECK(pending[i]==anchored[i]&&pending[i]==ready[i]);
+    }
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Pending)==session);
     return 0;
 }

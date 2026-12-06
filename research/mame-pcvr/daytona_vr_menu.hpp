@@ -31,6 +31,15 @@ inline constexpr std::string_view DaytonaMenuSettingsLabel(DaytonaMenuSettingsSt
     default:return "SETTINGS: SESSION ONLY";
     }
 }
+// Anchor admission is software-only, independent of game rendering or presentation.
+enum class DaytonaMenuRecenterStatus { Unavailable, Pending, Anchored };
+inline constexpr std::string_view DaytonaMenuRecenterLabel(DaytonaMenuRecenterStatus s) noexcept {
+    switch(s){
+    case DaytonaMenuRecenterStatus::Pending:return "CTRL+F11  RECENTER: PENDING";
+    case DaytonaMenuRecenterStatus::Anchored:return "CTRL+F11  RECENTER: ANCHORED";
+    default:return "CTRL+F11  RECENTER";
+    }
+}
 enum class DaytonaMenuAction { None, Changed, Recenter };
 // One physical F11 press yields at most one action, even if modifiers change
 // mid-press. Require release after focus loss. The menu itself closes on loss.
@@ -84,7 +93,8 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
     return {};
 }
 inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
-    DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly){
+    DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly,
+    DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -106,8 +116,12 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     };
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
-    text(status==DaytonaSceneStatus::CalibrationRequired?"CTRL+F11  NEEDS CAMERA":"CTRL+F11  RECENTER",24,111,3,{240,244,249});
-    text(flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF",24,144,3,{144,224,237});
+    const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;
+    text(preflight?"CTRL+F11  NEEDS CAMERA":DaytonaMenuRecenterLabel(recenter),24,111,3,
+        !preflight&&recenter==DaytonaMenuRecenterStatus::Pending?RGB{245,185,110}:RGB{240,244,249});
+    // The preflight never composes a game HUD; this is only a saved preference.
+    text(preflight?(flat?"SHIFT+F11  HUD PREF: ON":"SHIFT+F11  HUD PREF: OFF"):
+        (flat?"SHIFT+F11  FLAT HUD: ON":"SHIFT+F11  FLAT HUD: OFF"),24,144,3,{144,224,237});
     const bool settings_warning=settings==DaytonaMenuSettingsStatus::SaveFailed||settings==DaytonaMenuSettingsStatus::Invalid;
     text(DaytonaMenuSettingsLabel(settings),24,173,2,settings_warning?RGB{245,185,110}:RGB{185,195,208});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});

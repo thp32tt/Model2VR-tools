@@ -280,6 +280,16 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
     CHECK(!lost_schedule.Due(123)&&count==13&&submitted==2&&observation==DaytonaSceneStatus::Ready);
+    // A future reference-space event does not move the anchor yet, but
+    // the status-only change must invalidate the cached quad exactly once.
+    CHECK(!lost_schedule.Pending()&&lost_schedule.Schedule(124));count=0;CHECK(fresh(10));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
+    CHECK(lost_schedule.Pending()&&!lost_schedule.Due(123)&&count==13&&submitted==2);
+    count=0;CHECK(fresh(11));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
+    CHECK(count==10&&submitted==2);
     anchor_locates=0;
     // No valid scene: the settings quad still appears; no game eye is submitted.
     box.Unsubscribe(epoch);count=0;

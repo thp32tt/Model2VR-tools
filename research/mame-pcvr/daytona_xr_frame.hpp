@@ -175,7 +175,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     auto prepare_menu=[&](DaytonaSceneStatus status){
         if(observation)*observation=status;
         if(!show_menu||!menu||cancelled())return true;
-        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status);
+        const auto recenter_status=!recenter_pending?DaytonaMenuRecenterStatus::Unavailable:
+            recenter_pending->Pending()?DaytonaMenuRecenterStatus::Pending:DaytonaMenuRecenterStatus::Anchored;
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
         return result!=DaytonaMenuFrameResult::SessionError;
     };
