@@ -76,7 +76,7 @@ jobs:
           grep -F 'SelectedDaytonaWheel().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'probe.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F 'SelectedWheelState::PollTimely(started,finished)' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
-          grep -F 'else probe.Lost(id(),daytona_poll_finished)' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          grep -F 'if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started)' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
           grep -F 'DaytonaWheelProbeState().Lost(id())' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           grep -F "RecordDaytonaTimeline('C',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F "RecordDaytonaTimeline('P',0,data,0" /tmp/daytona-mame/src/mame/sega/model2.cpp
