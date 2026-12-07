@@ -452,7 +452,23 @@ int main(){
     const auto locates_before=anchor_locates;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
-    CHECK(anchor_locates==locates_before+1&&lost_schedule.Due(123)&&count==4&&submitted==1);
+    // Valid raw eyes, unavailable anchor: refresh the gap label without
+    // submitting a game projection or committing recenter.
+    CHECK(anchor_locates==locates_before+1&&lost_schedule.Due(123)&&count==7&&submitted==1);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(lost_schedule.Due(123)&&count==4&&submitted==1);
+    // Eye-origin separation changes while the anchor remains unavailable.
+    eye_half_gap=.035f;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(lost_schedule.Due(123)&&count==7&&submitted==1);
+    eye_half_gap=.032f;invalid_view_pose=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(lost_schedule.Due(123)&&count==7&&submitted==1);
+    invalid_view_pose=false;
     anchor_tracked=true;anchor_locates=0;count=0;CHECK(fresh(9));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
