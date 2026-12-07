@@ -54,6 +54,7 @@ struct SelectedWheelProfile {
     // Optional post-loss input interlock, not an actuator/force command.
     bool pedals_release_rearm=false;
     bool shifter_neutral_rearm=false;
+    bool steering_center_rearm=false;
     bool GearOverride()const noexcept {for(int b:buttons)if(b>=0)return true;return false;}
     static SelectedWheelProfile Parse(std::istream& in){
         SelectedWheelProfile p;p.mode=SelectedWheelMode::Invalid;
@@ -91,6 +92,8 @@ struct SelectedWheelProfile {
                 steering_saturation_seen=true;
             }else if(option=="pedals_release_rearm"&&!p.pedals_release_rearm){
                 p.pedals_release_rearm=true;
+            }else if(option=="steering_center_rearm"&&!p.steering_center_rearm){
+                p.steering_center_rearm=true;
             }else if(option=="shifter_neutral_rearm"&&!p.shifter_neutral_rearm){
                 p.shifter_neutral_rearm=true;
             }else if(option=="hpattern_release_neutral"&&!p.hpattern_release_neutral){
@@ -287,13 +290,15 @@ private:
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
             Clear();return false;
         }
-        // In explicit rearm mode, startup and every revocation require
-        // a new observation of BOTH calibrated pedals at the original
-        // released ADC value. No gear transition or throttle can enter
-        // while blocked, and the actual poll completion fences rearm.
+        // In explicit rearm modes, startup and every revocation require
+        // one new joint observation of the configured cabinet-safe values.
+        // Steering center is the original mapped ADC 0x80 (including
+        // the chosen deadzone/rounding), not a guessed wheel angle.
+        // No gear transition or throttle can enter while blocked.
         // Use the original direct switch bits, not the conflict-to-neutral
         // mapping: multiple asserted switches are never proof of neutral.
-        if(!sample_.fresh&&((profile_.pedals_release_rearm&&
+        if(!sample_.fresh&&((profile_.steering_center_rearm&&next.cabinet.steering!=0x80)||
+           (profile_.pedals_release_rearm&&
            (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20))||
            (profile_.shifter_neutral_rearm&&
             direct!=(profile_.hpattern_release_neutral?0u:1u)))){

@@ -101,6 +101,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not explicit.exists()
     run(etrace, explicit, *eargs, "--shifter-neutral-rearm")
     run("--validate", explicit)
+    centered = root / "centered.txt"
+    esamples[1] = row(2,(0,60000,-60000),16,5)
+    etrace.write_text(header + "".join(esamples))
+    run(etrace, centered, *eargs, "--steering-center-rearm", "--pedals-release-rearm", "--shifter-neutral-rearm")
+    run("--validate", centered)
+    assert "Steering center rearm enabled in game" in run("--preview", etrace, centered)
+    centered.unlink()
+    run(etrace, centered, *eargs, "--steering-center-rearm", "--steering-center-rearm", ok=False)
+    assert not centered.exists()
+    # All conditions exist individually but not simultaneously: neutral
+    # and released pedals occur at a noncenter steering observation.
+    esamples[1] = row(2,(0,60000,-60000),0,5)
+    etrace.write_text(header + "".join(esamples + [row(8,(15000,60000,-60000),16,5)]))
+    run(etrace, centered, *eargs, "--steering-center-rearm", "--pedals-release-rearm", "--shifter-neutral-rearm", ok=False)
+    assert not centered.exists()
+    run(etrace, centered, *eargs, "--pedals-release-rearm", "--shifter-neutral-rearm")
+    run("--validate", centered)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)

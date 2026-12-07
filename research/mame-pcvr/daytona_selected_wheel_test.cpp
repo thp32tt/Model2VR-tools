@@ -8,6 +8,30 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 1 60000 -60000 -60000 60000 4 0 1 2 3 -1 -1\nsteering_center_rearm pedals_release_rearm shifter_neutral_rearm deadzone 0.1 0 0");
+        CHECK(p.mode==SelectedWheelMode::Explicit&&p.steering_center_rearm);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\nsteering_center_rearm steering_center_rearm").mode==SelectedWheelMode::Invalid);
+        SelectedWheelState selected(p);
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{30000,60000,-60000};
+        auto poll=[&](int n,std::uint32_t bits){return selected.PublishFromPoll("ID",raw,7,bits,5,ms(n),ms(n+1));};
+        CHECK(!poll(1,16)&&!selected.Read(ms(2)).fresh);
+        raw[0]=5000;raw[1]=-60000;CHECK(!poll(3,16));
+        raw[1]=60000;CHECK(!poll(5,1));
+        CHECK(!poll(6,16)); // same-tick completion fence
+        CHECK(poll(7,16)&&selected.Read(ms(8)).cabinet.steering==128);
+        raw[0]=-30000;CHECK(poll(9,1)&&selected.Read(ms(10)).cabinet.steering>128);
+        selected.Lost("ID",ms(11));CHECK(!poll(12,16));
+        raw[0]=-5000;CHECK(poll(14,16));
+        selected.SetSuspended(true,ms(16));CHECK(!poll(17,16));
+        selected.SetSuspended(false,ms(19));raw[0]=30000;CHECK(!poll(20,16));
+        raw[0]=0;CHECK(poll(22,16));selected.ResetGear(ms(24));
+        raw[0]=-30000;CHECK(!poll(25,16));raw[0]=0;CHECK(poll(27,16));
+        CHECK(!selected.Read(ms(300)).fresh);raw[0]=30000;CHECK(!poll(301,16));
+        raw[0]=0;CHECK(poll(303,16));selected.Finish();CHECK(!poll(305,16));
+    }
+    {
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 4 0 1 2 3 -1 -1\nshifter_neutral_rearm pedals_release_rearm");
         CHECK(p.mode==SelectedWheelMode::Explicit&&p.shifter_neutral_rearm&&!p.hpattern_release_neutral);
         CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 4 0 1 2 -1 -1 -1\nshifter_neutral_rearm").mode==SelectedWheelMode::Invalid);
