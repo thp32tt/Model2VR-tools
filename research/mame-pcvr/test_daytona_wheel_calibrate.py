@@ -78,6 +78,29 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not shifter.exists()
     run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm")
     run("--validate", shifter)
+    explicit = root / "explicit-neutral.txt"
+    eargs = args[:8] + ["4", "0", "1", "2", "3", "-1", "-1"]
+    etrace = root / "five-switch.tsv"
+    esamples = [row(1,(30000,60000,-60000),0,5), row(2,(0,60000,-60000),16,5),
+                row(3,(-30000,60000,-60000),0,5), row(4,(0,-60000,-60000),1,5),
+                row(5,(0,60000,60000),2,5), row(6,(0,60000,-60000),4,5),
+                row(7,(0,60000,-60000),8,5)]
+    etrace.write_text(header + "".join(esamples))
+    run(etrace, explicit, *eargs, "--shifter-neutral-rearm", "--pedals-release-rearm")
+    run("--validate", explicit)
+    explicit.unlink()
+    # The neutral switch is observed only in conflict; no exclusive neutral.
+    esamples[1] = row(2,(0,60000,-60000),17,5)
+    etrace.write_text(header + "".join(esamples))
+    run(etrace, explicit, *eargs, "--shifter-neutral-rearm", ok=False)
+    assert not explicit.exists()
+    # An exclusive neutral exists, but no joint released-pedal observation.
+    esamples[1] = row(2,(0,60000,-60000),0,5)
+    etrace.write_text(header + "".join(esamples + [row(8,(0,-60000,-60000),16,5)]))
+    run(etrace, explicit, *eargs, "--shifter-neutral-rearm", "--pedals-release-rearm", ok=False)
+    assert not explicit.exists()
+    run(etrace, explicit, *eargs, "--shifter-neutral-rearm")
+    run("--validate", explicit)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)

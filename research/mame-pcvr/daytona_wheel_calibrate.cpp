@@ -153,25 +153,27 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
             (r.available&mask)==mask&&unsigned(b)<r.count){
             if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
         Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
-    if(release_neutral){
-        Require(buttons[0]<0&&buttons[5]<0&&buttons[6]<0,"release-neutral requires only four physical gear buttons");
+    if(release_neutral||shifter_neutral_rearm){
+        Require(buttons[5]<0&&buttons[6]<0,"physical neutral rearm cannot mix paddles");
+        Require(release_neutral?buttons[0]<0:buttons[0]>=0,"physical neutral requires release-neutral or an explicit neutral switch");
         std::uint32_t gear_mask=0;unsigned required_count=0;
-        for(unsigned g=1;g<=4;++g){
-            Require(buttons[g]>=0,"release-neutral requires all four gears");
+        const unsigned first=release_neutral?1u:0u;
+        for(unsigned g=first;g<=4;++g){
+            Require(buttons[g]>=0,"physical neutral rearm requires all four gears");
             gear_mask|=std::uint32_t(1)<<buttons[g];
             required_count=std::max(required_count,unsigned(buttons[g]+1));
         }
-        // Require actual observations of no gear and each exclusive gear
-        // in the same calibration segment with all selected axes/buttons.
+        // Each exclusive physical position must be observed in the same
+        // calibration segment, including explicit neutral where configured.
         unsigned observed=0;
         for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&
             (r.available&mask)==mask&&r.count>=required_count){
             const auto bits=r.buttons&gear_mask;
-            if(!bits)observed|=1u;
-            for(unsigned g=1;g<=4;++g)
+            if(release_neutral&&!bits)observed|=1u;
+            for(unsigned g=first;g<=4;++g)
                 if(bits==(std::uint32_t(1)<<buttons[g]))observed|=1u<<g;
         }
-        Require(observed==31,"release-neutral requires observed neutral and each exclusive gear in one segment");
+        Require(observed==31,"physical neutral requires observed neutral and each exclusive gear in one segment");
     }
     std::ostringstream out;out.imbue(std::locale::classic());out<<t.id<<'\n'<<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<'\n'
         <<std::min(left,right)<<' '<<center<<' '<<std::max(left,right)<<' '<<(left>right?1:0)<<' '

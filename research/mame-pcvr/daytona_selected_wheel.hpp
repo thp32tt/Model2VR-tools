@@ -102,9 +102,13 @@ struct SelectedWheelProfile {
             }else return p;
             in>>std::ws;
         }
-        // Only the measured four-switch release-neutral mode has an
-        // unambiguous physical neutral observation for this interlock.
-        if(p.shifter_neutral_rearm&&!p.hpattern_release_neutral)return p;
+        // The interlock requires a complete physical H-pattern, either
+        // four switches with release-neutral or five exclusive switches.
+        // Partial selectors and mixed paddles cannot establish neutral.
+        if(p.shifter_neutral_rearm&&!p.hpattern_release_neutral){
+            if(p.buttons[5]>=0||p.buttons[6]>=0)return p;
+            for(unsigned g=0;g<=4;++g)if(p.buttons[g]<0)return p;
+        }
         DaytonaCabinetInput check;
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
         p.mode=SelectedWheelMode::Explicit;return p;
@@ -291,7 +295,8 @@ private:
         // mapping: multiple asserted switches are never proof of neutral.
         if(!sample_.fresh&&((profile_.pedals_release_rearm&&
            (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20))||
-           (profile_.shifter_neutral_rearm&&direct!=0))){
+           (profile_.shifter_neutral_rearm&&
+            direct!=(profile_.hpattern_release_neutral?0u:1u)))){
             Clear();return false;
         }
         if(next.gear_override&&(!sample_.fresh||next.gear_bits!=sample_.gear_bits)){
