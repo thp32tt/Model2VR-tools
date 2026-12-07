@@ -117,7 +117,14 @@ public:
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
         if(alt){
-            if(shift||!visible_)return DaytonaMenuAction::None;
+            if(!visible_)return DaytonaMenuAction::None;
+            // Explicit, focus/release-gated reset of display preferences
+            // only. Never alter the calibrated camera or wheel profile.
+            if(shift){
+                if(!ctrl)return DaytonaMenuAction::None;
+                flat_=false;layers_=DaytonaFlatLayers::Both;size_=DaytonaMenuSize::Standard;
+                return DaytonaMenuAction::Changed;
+            }
             if(ctrl)size_=DaytonaNextMenuSize(size_);
             else layers_=DaytonaNextFlatLayers(layers_);
             return DaytonaMenuAction::Changed;
@@ -194,6 +201,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     const bool settings_warning=settings==DaytonaMenuSettingsStatus::SaveFailed||settings==DaytonaMenuSettingsStatus::Invalid;
     text(DaytonaMenuSettingsLabel(settings),24,173,2,settings_warning?RGB{245,185,110}:RGB{185,195,208});
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
+    text("CTRL+ALT+SHIFT+F11 RESET",350,195,2,{144,224,237});
     text(DaytonaSceneStatusLabel(status),24,226,2,{185,195,208});
     return pixels;
 }

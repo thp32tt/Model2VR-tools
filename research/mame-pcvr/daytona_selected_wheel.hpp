@@ -131,6 +131,20 @@ inline std::uint8_t StepSelectedDaytonaGear(const SelectedWheelGearBatch& batch,
     }
     return DaytonaGearStep(native_buttons,current,previous);
 }
+// The native provider exposes eight normalized axes (zero for unavailable
+// slots) and the first 32 digital buttons. Gameplay and probe admission
+// must agree on malformed actual poll payloads.
+inline bool DaytonaValidWheelPollPayload(const std::array<std::int32_t,8>& axes,
+    std::uint8_t available,std::uint32_t buttons,unsigned count) noexcept {
+    if(count>32)return false;
+    const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
+    if(buttons&~mask)return false;
+    for(unsigned a=0;a<axes.size();++a){
+        if(available&(1u<<a)){if(axes[a]< -65536||axes[a]>65536)return false;}
+        else if(axes[a]!=0)return false;
+    }
+    return true;
+}
 class SelectedWheelState {
 public:
     using Clock=std::chrono::steady_clock;
@@ -329,7 +343,7 @@ public:
         // strictly later poll may re-arm. Do not let obsolete failures clear
         // a newer generation either. Admission and publication are atomic.
         if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
-        if(!PollTimely(started,finished)){
+        if(!PollTimely(started,finished)||!DaytonaValidWheelPollPayload(axes,available,buttons,button_count)){
             RevokeAt(std::max(started,finished));
             return false;
         }
@@ -464,12 +478,10 @@ public:
                  std::uint8_t available,std::uint32_t buttons,unsigned button_count,
                  Clock::time_point started,Clock::time_point finished){
         if(!Matches(id))return false;
-        bool valid=SelectedWheelState::PollTimely(started,finished);
-        for(auto axis:axes)if(axis< -65536||axis>65536)valid=false;
-        if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started);
-        const unsigned count=std::min(button_count,32u);
-        const auto mask=count==32?~std::uint32_t(0):(std::uint32_t(1)<<count)-1;
-        return Record(true,axes,available,buttons&mask,count,finished,true,started);
+        if(!SelectedWheelState::PollTimely(started,finished)||
+           !DaytonaValidWheelPollPayload(axes,available,buttons,button_count))
+            return Record(false,{},0,0,0,std::max(started,finished),true,started);
+        return Record(true,axes,available,buttons,button_count,finished,true,started);
     }
     bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
         return Matches(id)&&Record(false,{},0,0,0,std::max(started,finished),true,started);

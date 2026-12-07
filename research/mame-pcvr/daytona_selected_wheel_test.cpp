@@ -87,6 +87,38 @@ int main(){
     CHECK(journal.Publish(p.id,axes,13,64,7,t));
     journal.ResetGear(t);previous=0x60;gear=0;
     CHECK(StepSelectedDaytonaGear(journal.ReadGear(true,t),0,gear,previous,generation)==0);
+    // The actual provider's first-32 payload is identical for selected
+    // gameplay and probe. Invalid unused/available slots and out-of-count
+    // button bits must revoke instead of admitting a partial sample.
+    {
+        SelectedWheelState strict(p);
+        auto* raw=std::tmpfile();CHECK(raw);
+        DaytonaWheelProbe raw_probe(raw,p.id);
+        const auto at=[&](int offset){return t+std::chrono::milliseconds(offset);};
+        CHECK(strict.PublishFromPoll(p.id,axes,13,0,7,at(0),at(1)));
+        CHECK(raw_probe.PublishFromPoll(p.id,axes,13,0,7,at(0),at(1)));
+        auto invalid=axes;invalid[1]=65537;
+        CHECK(!strict.PublishFromPoll(p.id,invalid,15,0,7,at(2),at(3)));
+        CHECK(raw_probe.PublishFromPoll(p.id,invalid,15,0,7,at(2),at(3)));
+        CHECK(!strict.Read(at(3)).fresh&&strict.ReadGear(false,at(3)).count==0);
+        CHECK(!strict.PublishFromPoll(p.id,axes,13,0,7,at(3),at(4)));
+        CHECK(!raw_probe.PublishFromPoll(p.id,axes,13,0,7,at(3),at(4)));
+        CHECK(strict.PublishFromPoll(p.id,axes,13,0,7,at(4),at(5)));
+        CHECK(raw_probe.PublishFromPoll(p.id,axes,13,0,7,at(4),at(5)));
+        CHECK(!strict.PublishFromPoll(p.id,axes,13,128,7,at(6),at(7)));
+        CHECK(raw_probe.PublishFromPoll(p.id,axes,13,128,7,at(6),at(7)));
+        const auto neutral=strict.Read(at(7));
+        CHECK(!neutral.fresh&&neutral.cabinet.steering==128&&neutral.cabinet.gas==32&&neutral.cabinet.brake==32);
+        invalid=axes;invalid[1]=1;
+        CHECK(!DaytonaValidWheelPollPayload(invalid,13,0,7));
+        CHECK(!DaytonaValidWheelPollPayload(axes,13,0,33));
+        CHECK(DaytonaValidWheelPollPayload(axes,13,0x80000000u,32));
+        CHECK(strict.PublishFromPoll(p.id,axes,13,0,7,at(8),at(9)));
+        CHECK(raw_probe.PublishFromPoll(p.id,axes,13,0,7,at(8),at(9)));
+        DaytonaWheelProbeReport seal;
+        CHECK(raw_probe.Finish(seal)&&seal.rows==5&&seal.live_rows==3);
+        std::fclose(raw);
+    }
     // A real pause boundary discards pending shifts and analog state; a
     // provider that still polls while paused cannot re-arm the sample.
     SelectedWheelState paused(p);

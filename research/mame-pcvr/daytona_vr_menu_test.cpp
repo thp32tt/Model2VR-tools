@@ -83,7 +83,20 @@ int main(){
         CHECK(sizing.FlatTiles()&&sizing.FlatLayers()==DaytonaFlatLayers::Foreground);
     }
     sizing.Poll(true,false,false,false);
-    CHECK(sizing.Poll(true,true,true,true,true)==Action::None&&sizing.MenuSize()==Size::Standard);
+    CHECK(sizing.Poll(true,true,true,true,true)==Action::Changed&&sizing.MenuSize()==Size::Standard);
+    CHECK(!sizing.FlatTiles()&&sizing.FlatLayers()==DaytonaFlatLayers::Both&&sizing.Visible());
+    CHECK(sizing.Poll(true,true,true,true,true)==Action::None);
+    DaytonaVrMenuState reset(true,false,DaytonaFlatLayers::Background,Size::Large);
+    reset.Poll(true,false,false,false);
+    CHECK(reset.Poll(true,true,true,true,true)==Action::None&&reset.MenuSize()==Size::Large);
+    reset.Poll(true,false,false,false);
+    CHECK(reset.Poll(true,true,false,false)==Action::Changed&&reset.Visible());
+    reset.Poll(true,false,false,false);
+    CHECK(reset.Poll(true,true,true,true,true)==Action::Changed&&reset.Visible());
+    CHECK(!reset.FlatTiles()&&reset.FlatLayers()==DaytonaFlatLayers::Both&&reset.MenuSize()==Size::Standard);
+    CHECK(DaytonaShouldSaveHud(Action::Changed,true,true,Status::Ready));
+    reset.Poll(false,true,true,true,true);
+    CHECK(!reset.Visible()&&reset.Poll(true,true,true,true,true)==Action::None);
     sizing.Poll(false,true,true,false,true);
     CHECK(!sizing.Visible()&&sizing.Poll(true,true,true,false,true)==Action::None);
     CHECK(DaytonaMenuWidthMetres(Size::Compact)<DaytonaMenuWidthMetres(Size::Standard));
