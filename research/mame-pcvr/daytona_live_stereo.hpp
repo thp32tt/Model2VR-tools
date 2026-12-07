@@ -98,7 +98,10 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                 const std::array<double,3> raw{double(v.x)/p.focus[0],double(v.y)/p.focus[1],v.z};
                 std::array<double,3> point{};
                 for(unsigned k=0;k<3;++k){
-                    const int a=p.axes[k];point[k]=raw[std::abs(a)-1]*(a>0?1:-1)/p.units_per_m;
+                    const int a=p.axes[k];const auto source_axis=static_cast<unsigned>(std::abs(a)-1);
+                    // Operator-measured source origin; default zero retains
+                    // the original camera transform and original UV/depth.
+                    point[k]=(raw[source_axis]-p.origin_source[source_axis])*(a>0?1:-1)/p.units_per_m;
                 }
                 auto& dest=projected[j];
                 for(unsigned e=0;e<2;++e)

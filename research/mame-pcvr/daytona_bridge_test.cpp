@@ -153,18 +153,30 @@ int main(){
     auto get=[&](const char* name,auto& f){
         FARPROC ptr=GetProcAddress(h,name);std::memcpy(&f,&ptr,sizeof(f));return f!=nullptr;
     };
-    DaytonaBridgeStart start=nullptr;DaytonaBridgeStartMenuOnly start_menu=nullptr;DaytonaBridgePublish publish=nullptr;
+    DaytonaBridgeStart start=nullptr;DaytonaBridgeStartCalibrated start_calibrated=nullptr;
+    DaytonaBridgeStartMenuOnly start_menu=nullptr;DaytonaBridgePublish publish=nullptr;
     DaytonaBridgeStop stop=nullptr;DaytonaBridgeStatus status=nullptr;
     DaytonaBridgeInvalidate invalidate=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch=nullptr;
     DaytonaBridgePublishEpoch publish_epoch=nullptr;
     DaytonaBridgePublishDeadline publish_deadline=nullptr;
-    if(!get("DaytonaVRStart",start)||!get("DaytonaVRStartMenuOnly",start_menu)||!get("DaytonaVRPublish",publish)||
+    if(!get("DaytonaVRStart",start)||!get("DaytonaVRStartCalibrated",start_calibrated)||
+       !get("DaytonaVRStartMenuOnly",start_menu)||!get("DaytonaVRPublish",publish)||
        !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
        !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
        !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline))return 8;
     DaytonaBridgeProfile bad{};
     if(start(&bad)||publish(nullptr)||status()!=DAYTONA_BRIDGE_STOPPED)return 9;
+    DaytonaBridgeCalibration bad_calibration{};
+    if(start_calibrated(nullptr)||start_calibrated(&bad_calibration))return 51;
+    bad_calibration.size=sizeof(bad_calibration);bad_calibration.version=DAYTONA_BRIDGE_CALIBRATION_VERSION;
+    bad_calibration.base.size=sizeof(bad_calibration.base);bad_calibration.base.version=DAYTONA_BRIDGE_VERSION;
+    bad_calibration.base.window=1;bad_calibration.base.viewport[2]=496;bad_calibration.base.viewport[3]=384;
+    bad_calibration.base.focus[0]=200;bad_calibration.base.focus[1]=200;
+    bad_calibration.base.axes[0]=1;bad_calibration.base.axes[1]=2;bad_calibration.base.axes[2]=-3;
+    bad_calibration.base.units_per_m=1;bad_calibration.base.near_m=.01;bad_calibration.base.far_m=100;
+    bad_calibration.origin_source[0]=std::numeric_limits<double>::infinity();
+    if(start_calibrated(&bad_calibration)||status()!=DAYTONA_BRIDGE_STOPPED)return 52;
     invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED||scene_epoch()||publish_epoch(nullptr,1)||publish_deadline(nullptr,1,1))return 26;
     stop();FreeLibrary(h);
 #endif

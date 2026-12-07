@@ -34,11 +34,11 @@ class DaytonaBridgeClient {
         static_assert(sizeof(proc)==sizeof(out));
         std::memcpy(&out,&proc,sizeof(out));return out!=nullptr;
     }
-    static bool LoadProfile(DaytonaBridgeProfile& p){
+    static bool LoadProfile(DaytonaBridgeCalibration& p){
         wchar_t path[32768]{};
         const DWORD n=GetEnvironmentVariableW(L"DAYTONAVR_PROFILE",path,32768);
         if(!n||n>=32768)return false;
-        return ReadDaytonaBridgeProfile(std::filesystem::path(path),p);
+        return ReadDaytonaBridgeCalibration(std::filesystem::path(path),p);
     }
 public:
     bool Open(){
@@ -51,7 +51,7 @@ public:
                 std::cerr<<"DaytonaVR: conflicting or invalid menu-only configuration; desktop only\n";
                 return false;
             }
-            DaytonaBridgeProfile profile{};
+            DaytonaBridgeCalibration profile{};
             if(!menu_only&&!LoadProfile(profile)){
                 if(GetEnvironmentVariableW(L"DAYTONAVR_PROFILE",nullptr,0))
                     std::cerr<<"DaytonaVR: invalid or unreadable camera profile; desktop only\n";
@@ -83,7 +83,17 @@ public:
             }
             if(!Resolve("DaytonaVRStart",start_)||!Resolve("DaytonaVRPublishDeadline",publish_)||
                !Resolve("DaytonaVRSceneEpoch",scene_epoch_)||
-               !Resolve("DaytonaVRInvalidate",invalidate_)||start_(&profile)!=1){
+               !Resolve("DaytonaVRInvalidate",invalidate_)){
+                std::cerr<<"DaytonaVR: renderer ABI missing; desktop only\n";
+                Close();return false;
+            }
+            bool started=false;
+            if(DaytonaHasOrigin(profile)){
+                DaytonaBridgeStartCalibrated calibrated=nullptr;
+                // Never silently fall back to an origin-free camera.
+                started=Resolve("DaytonaVRStartCalibrated",calibrated)&&calibrated(&profile)==1;
+            }else started=start_(&profile.base)==1;
+            if(!started){
                 std::cerr<<"DaytonaVR: renderer ABI/profile start rejected; desktop only\n";
                 Close();return false;
             }

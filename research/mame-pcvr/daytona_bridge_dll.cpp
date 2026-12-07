@@ -107,6 +107,12 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStart(const Da
     if(!ValidateView(profile))return 0;
     return StartWorker(profile);
 }
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStartCalibrated(const DaytonaBridgeCalibration* p){
+    // Read only the common size/version prefix before touching the payload.
+    if(!p||p->size!=sizeof(*p)||p->version!=DAYTONA_BRIDGE_CALIBRATION_VERSION||
+       !ValidateBridgeCalibration(*p))return 0;
+    return StartWorker(ConvertDaytonaBridgeCalibration(*p));
+}
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStartMenuOnly(){
     return StartWorker(std::nullopt);
 }

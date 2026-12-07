@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"calibration UNTESTED" in r.stdout
     run(valid.encode(), 0)
     run((valid + "\r\n").encode(), 0)
+    run((valid + "\norigin_source .25 -2 3\n").encode(), 0)
+    for suffix in ("origin_source 1 2", "origin_source 1 2 3 extra", "origin_source nan 0 0",
+                   "origin_source 1e13 0 0", "origin_source 0 0 0 origin_source 0 0 0"):
+        run((valid + "\n" + suffix).encode(), 1)
     run(valid.replace("0 0 496 384 248 192", "-2048 -100 2047 384 -2048 2047").encode(), 0)
     for bad_window in ("0 0 0 384 248 192", "0 0 496 -1 248 192",
                        "-2049 0 496 384 248 192", "0 0 2048 384 248 192",
@@ -47,6 +51,14 @@ with tempfile.TemporaryDirectory() as tmp:
     cli(*args)
     assert output.read_text().split() == "0 0 0 495 383 248 192 240 250 1 2 -3 1 0.01 100".split()
     cli(output)
+    with_origin = root / "origin.txt"
+    cli(*args[:-1], with_origin, "--origin", .25, -2, 3)
+    assert with_origin.read_text().split()[-4:] == ["origin_source", "0.25", "-2", "3"]
+    cli(with_origin)
+    assert b"matched\t1" in cli("--match", with_origin, trace)
+    bad_origin = root / "bad-origin.txt"
+    cli(*args[:-1], bad_origin, "--origin", 1e13, 0, 0, expected=1)
+    assert not bad_origin.exists()
     match = cli("--match", output, trace)
     assert b"1\tMATCH\t1\t2" in match and b"matched\t1" in match
     mixed = raw.replace("G\t1\t", "G\t0\t")

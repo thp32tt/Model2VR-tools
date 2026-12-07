@@ -181,3 +181,8 @@ The selected-wheel calibrator now bounds trace bytes and rows during reading (in
 
 ### F11 control admission
 The existing sole XR owner now distinguishes an open settings swapchain from a successfully submitted settings quad. Menu-only and combined stereo+menu paths report software submission only after successful xrEndFrame with the quad included. Hidden, discarded, cancelled, failed and lifecycle-boundary frames clear the admission. The next eligible F11 modifier press may change/persist display preferences only after a successful quad submission, rather than when a menu is merely allocated. Plain F11 open/close and independent calibrated Ctrl+F11 recenter remain available. Held keys still require release; no speculative HMD presentation or torque claim.
+
+
+## ITER54 — measured source camera origin, additive calibrated startup
+
+An explicit camera profile may append `origin_source X Y Z` (finite source units, after undoing focus, before signed axis permutation and metric scale). The two eye transforms subtract this same operator-measured origin from each vertex, leaving original texture coordinates, source depth, painter order and runtime eye poses unchanged. No offset is guessed or supplied by default. `DaytonaCameraCheck --build ... new-profile [--origin sourceX sourceY sourceZ]` writes the optional extension through the shared actual profile validator. Existing 15-field profiles and ABI v1 remain valid; a nonzero origin requires the additive `DaytonaVRStartCalibrated` export and exact package pairing, otherwise desktop fallback (never silently drop the offset). The camera metadata match is not physical proof of the supplied origin or metric calibration. HMD/FFB UNTESTED.

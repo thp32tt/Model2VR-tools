@@ -152,11 +152,11 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--candidates"){
             Candidates(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if(argc==4&&std::filesystem::path(argv[1])=="--match"){
-            DaytonaBridgeProfile p{};
-            Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[2]),p),"invalid camera profile");
-            MatchTrace(ReadTrace(std::filesystem::path(argv[3])),ConvertDaytonaBridgeProfile(p));return 0;
+            DaytonaBridgeCalibration c{};
+            Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[2]),c),"invalid camera profile");
+            MatchTrace(ReadTrace(std::filesystem::path(argv[3])),ConvertDaytonaBridgeCalibration(c));return 0;
         }
-        if(argc==12&&std::filesystem::path(argv[1])=="--build"){
+        if((argc==12||argc==16)&&std::filesystem::path(argv[1])=="--build"){
             const auto records=ReadTrace(std::filesystem::path(argv[2]));
             std::int64_t id=0;unsigned index=0;
             auto arg=[&](int i){return std::filesystem::path(argv[i]).string();};
@@ -167,15 +167,23 @@ template<class Char> int Run(int argc,Char** argv){
             Require(ReadFields(arg(5),p.axes[0])&&ReadFields(arg(6),p.axes[1])&&ReadFields(arg(7),p.axes[2])&&
                 ReadFields(arg(8),p.units_per_m)&&ReadFields(arg(9),p.near_m)&&ReadFields(arg(10),p.far_m)&&
                 ValidateView(ConvertDaytonaBridgeProfile(p)),"invalid explicit axes or distance calibration");
+            DaytonaBridgeCalibration c{};c.size=sizeof(c);c.version=DAYTONA_BRIDGE_CALIBRATION_VERSION;c.base=p;
+            if(argc==16){
+                Require(arg(12)=="--origin","unknown calibration option");
+                for(unsigned i=0;i<3;++i)
+                    Require(ReadFields(arg(13+i),c.origin_source[i]),"invalid explicit origin");
+            }
+            Require(ValidateBridgeCalibration(c),"invalid explicit source origin");
             std::ostringstream out;out.imbue(std::locale::classic());out<<std::setprecision(std::numeric_limits<double>::max_digits10);
             Prefix(out,p);for(auto v:p.axes)out<<' '<<v;
             out<<' '<<p.units_per_m<<' '<<p.near_m<<' '<<p.far_m<<'\n';
+            if(argc==16)out<<"origin_source "<<c.origin_source[0]<<' '<<c.origin_source[1]<<' '<<c.origin_source[2]<<'\n';
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile\n";return 2;}
-        DaytonaBridgeProfile p{};
-        Require(ReadDaytonaBridgeProfile(std::filesystem::path(argv[1]),p),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        DaytonaBridgeCalibration c{};
+        Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -19,6 +19,7 @@ struct DaytonaViewProfile {
     std::array<float,2> focus{};
     std::array<int,3> axes{};
     double units_per_m=0,near_m=0,far_m=0;
+    std::array<double,3> origin_source{};
 };
 // MAME 0.289 model2_v.cpp Window Data (0x03) decodes both the
 // viewport and all four centers from signed 12-bit command coordinates.
@@ -48,6 +49,7 @@ inline bool ValidateView(const DaytonaViewProfile& p){
        !std::isfinite(p.units_per_m)||p.units_per_m<1e-6||p.units_per_m>1e9||
        !std::isfinite(p.near_m)||!std::isfinite(p.far_m)||
        p.near_m<.001||p.far_m<=p.near_m||p.far_m>1e6||p.far_m/p.near_m>1e8)return false;
+    for(double v:p.origin_source)if(!Bounded(v))return false;
     unsigned mask=0;
     for(int a:p.axes){
         if(a==0||a< -3||a>3)return false;
@@ -66,9 +68,21 @@ inline DaytonaViewProfile ConvertDaytonaBridgeProfile(const DaytonaBridgeProfile
     std::copy_n(p.axes,3,out.axes.begin());out.units_per_m=p.units_per_m;
     out.near_m=p.near_m;out.far_m=p.far_m;return out;
 }
+inline DaytonaViewProfile ConvertDaytonaBridgeCalibration(const DaytonaBridgeCalibration& c){
+    auto out=ConvertDaytonaBridgeProfile(c.base);
+    std::copy_n(c.origin_source,3,out.origin_source.begin());return out;
+}
+inline bool ValidateBridgeCalibration(const DaytonaBridgeCalibration& c){
+    return c.size==sizeof(c)&&c.version==DAYTONA_BRIDGE_CALIBRATION_VERSION&&
+        c.base.size==sizeof(c.base)&&c.base.version==DAYTONA_BRIDGE_VERSION&&
+        ValidateView(ConvertDaytonaBridgeCalibration(c));
+}
+inline bool DaytonaHasOrigin(const DaytonaBridgeCalibration& c) noexcept {
+    return c.origin_source[0]!=0||c.origin_source[1]!=0||c.origin_source[2]!=0;
+}
 // Same parser for the packaged validator and the real MAME Windows main.
 // Valid structure does NOT establish actual camera axes or metric scale.
-inline bool ReadDaytonaBridgeProfile(const std::filesystem::path& path,DaytonaBridgeProfile& out) noexcept {
+inline bool ReadDaytonaBridgeCalibration(const std::filesystem::path& path,DaytonaBridgeCalibration& out) noexcept {
     try{
         if(!std::filesystem::is_regular_file(path))return false;
         std::ifstream in(path,std::ios::binary);
@@ -78,7 +92,8 @@ inline bool ReadDaytonaBridgeProfile(const std::filesystem::path& path,DaytonaBr
         if(in.bad()||!in.eof()||n<=0||n>4096)return false;
         std::istringstream f(std::string(bytes.data(),static_cast<std::size_t>(n)));
         f.imbue(std::locale::classic());
-        DaytonaBridgeProfile p{};p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
+        DaytonaBridgeCalibration c{};c.size=sizeof(c);c.version=DAYTONA_BRIDGE_CALIBRATION_VERSION;
+        auto& p=c.base;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
         if(!(f>>p.window))return false;
         for(auto& v:p.viewport)if(!(f>>v))return false;
         for(auto& v:p.center)if(!(f>>v))return false;
@@ -86,8 +101,20 @@ inline bool ReadDaytonaBridgeProfile(const std::filesystem::path& path,DaytonaBr
         for(auto& v:p.axes)if(!(f>>v))return false;
         if(!(f>>p.units_per_m>>p.near_m>>p.far_m))return false;
         f>>std::ws;
-        if(!f.eof()||!ValidateView(ConvertDaytonaBridgeProfile(p)))return false;
-        out=p;return true;
+        if(!f.eof()){
+            std::string key;
+            if(!(f>>key)||key!="origin_source")return false;
+            for(auto& v:c.origin_source)if(!(f>>v))return false;
+            f>>std::ws;
+        }
+        if(!f.eof()||!ValidateBridgeCalibration(c))return false;
+        out=c;return true;
     }catch(...){return false;}
+}
+// Legacy callers must not silently discard a nonzero calibration.
+inline bool ReadDaytonaBridgeProfile(const std::filesystem::path& path,DaytonaBridgeProfile& out) noexcept {
+    DaytonaBridgeCalibration c{};
+    if(!ReadDaytonaBridgeCalibration(path,c)||DaytonaHasOrigin(c))return false;
+    out=c.base;return true;
 }
 }

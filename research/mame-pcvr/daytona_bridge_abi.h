@@ -22,6 +22,15 @@ typedef struct DaytonaBridgeProfile {
     int32_t axes[3];
     double units_per_m,near_m,far_m;
 } DaytonaBridgeProfile;
+/* Additive calibrated start. The original profile/frame ABI v1 is unchanged.
+ * Origin is an explicitly measured point in source coordinates AFTER inverse
+ * focus and BEFORE signed axis mapping or conversion to metres. */
+#define DAYTONA_BRIDGE_CALIBRATION_VERSION 1u
+typedef struct DaytonaBridgeCalibration {
+    uint32_t size,version;
+    DaytonaBridgeProfile base;
+    double origin_source[3];
+} DaytonaBridgeCalibration;
 typedef struct DaytonaBridgePolygon {
     int32_t bucket,window,lod;
     uint32_t luma,corners,texture[4];
@@ -40,6 +49,7 @@ typedef struct DaytonaBridgeFrame {
     const uint8_t* foreground;
 } DaytonaBridgeFrame;
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStart)(const DaytonaBridgeProfile*);
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStartCalibrated)(const DaytonaBridgeCalibration*);
 /* Explicit settings-only session, no camera, game scene or force admission. */
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStartMenuOnly)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublish)(const DaytonaBridgeFrame*);
@@ -63,6 +73,7 @@ enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNI
 #ifdef __cplusplus
 }
 static_assert(sizeof(DaytonaBridgeProfile)==80);
+static_assert(sizeof(DaytonaBridgeCalibration)==112);
 static_assert(sizeof(DaytonaBridgePolygon)==280);
 #if INTPTR_MAX==INT64_MAX
 static_assert(sizeof(DaytonaBridgeFrame)==88);

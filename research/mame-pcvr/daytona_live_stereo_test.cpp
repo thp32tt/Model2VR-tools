@@ -82,6 +82,24 @@ int main(){
     CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);
     CHECK(v.clip[0][3]==1&&v.source_z==1&&packet.triangles[1].vertices[1].uv[0]==8);
     CHECK(packet.background[0]==0x11&&packet.foreground[3]==0);
+    // Explicit origin is subtracted in unscaled SOURCE coordinates,
+    // before signed permutation and conversion to metres, for both eyes.
+    auto calibrated=profile;calibrated.origin_source={.25,-.25,.5};
+    CHECK(BuildLiveStereo(*source,calibrated,eyes,packet));
+    auto origin_vertex=packet.triangles[0].vertices[0];
+    CHECK(std::abs(origin_vertex.clip[0][0]+.718f)<1e-6f&&
+          std::abs(origin_vertex.clip[1][0]+.782f)<1e-6f);
+    CHECK(origin_vertex.clip[0][1]==-.25f&&origin_vertex.clip[0][3]==.5f);
+    CHECK(origin_vertex.source_z==v.source_z&&origin_vertex.uv[0]==v.uv[0]&&origin_vertex.uv[1]==v.uv[1]);
+    calibrated.axes={2,-1,-3};calibrated.units_per_m=2;
+    CHECK(BuildLiveStereo(*source,calibrated,eyes,packet));
+    origin_vertex=packet.triangles[0].vertices[0];
+    CHECK(std::abs(origin_vertex.clip[0][0]+.093f)<1e-6f&&
+          std::abs(origin_vertex.clip[1][0]+.157f)<1e-6f);
+    CHECK(origin_vertex.clip[0][1]==.375f&&origin_vertex.clip[0][3]==.25f);
+    calibrated.origin_source[1]=std::numeric_limits<double>::infinity();
+    CHECK(!BuildLiveStereo(*source,calibrated,eyes,packet)&&packet.triangles[0].vertices[0].clip[0]==origin_vertex.clip[0]&&packet.triangles[0].vertices[0].clip[1]==origin_vertex.clip[1]);
+    CHECK(BuildLiveStereo(*source,profile,eyes,packet)&&packet.triangles[0].vertices[0].clip[0]==v.clip[0]&&packet.triangles[0].vertices[0].clip[1]==v.clip[1]);
     auto moved=eyes;for(auto& e:moved)e.position_m[2]=.2;
     CHECK(BuildLiveStereo(*source,profile,moved,packet));
     CHECK(std::abs(packet.triangles[0].vertices[0].clip[0][3]-1.2f)<1e-6f);
