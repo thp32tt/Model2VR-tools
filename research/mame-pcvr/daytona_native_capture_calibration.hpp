@@ -14,10 +14,12 @@ using DaytonaNativeCaptureRows=std::array<std::uint64_t,7>;
 // ADC endpoints. Both must pass the real MAME calibration parser.
 inline std::string DaytonaBuildNativeProfile(const DaytonaNativeEndpoints& adc,
     const std::optional<std::array<double,3>>& deadzones={},
-    const std::optional<std::array<double,2>>& saturation={}){
+    const std::optional<std::array<double,2>>& saturation={},
+    const std::optional<std::array<double,2>>& steering_saturation={}){
     for(auto v:adc)if(v<32||v>224)return {};
     if(deadzones)for(double v:*deadzones)if(!DaytonaValidDeadzone(v))return {};
     if(saturation)for(double v:*saturation)if(!DaytonaValidDeadzone(v))return {};
+    if(steering_saturation)for(double v:*steering_saturation)if(!DaytonaValidDeadzone(v))return {};
     std::ostringstream out;out.imbue(std::locale::classic());
     out<<std::min(adc[0],adc[2])<<' '<<adc[1]<<' '<<std::max(adc[0],adc[2])<<' '
        <<(adc[0]>adc[2]?1:0)<<' '<<adc[3]<<' '<<adc[4]<<' '<<adc[5]<<' '<<adc[6]<<'\n';
@@ -25,6 +27,8 @@ inline std::string DaytonaBuildNativeProfile(const DaytonaNativeEndpoints& adc,
         <<(*deadzones)[0]<<' '<<(*deadzones)[1]<<' '<<(*deadzones)[2]<<'\n';
     if(saturation)out<<"pedal_saturation "<<std::setprecision(std::numeric_limits<double>::max_digits10)
         <<(*saturation)[0]<<' '<<(*saturation)[1]<<'\n';
+    if(steering_saturation)out<<"steering_saturation "<<std::setprecision(std::numeric_limits<double>::max_digits10)
+        <<(*steering_saturation)[0]<<' '<<(*steering_saturation)[1]<<'\n';
     const auto text=out.str();
     std::istringstream check(text);check.imbue(std::locale::classic());
     return DaytonaNativeCalibration::Parse(check).mode==DaytonaNativeCalibration::Mode::Calibrated?text:std::string{};

@@ -7,6 +7,25 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
+    {
+        const auto profile=Parse("ID\n0 1 2 -60000 0 60000 1 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone .125 0 0 steering_saturation .25 .125");
+        CHECK(profile.mode==SelectedWheelMode::Explicit);
+        SelectedWheelState selected(profile);
+        const auto t=SelectedWheelState::Clock::time_point{};
+        std::array<std::int32_t,8> raw{45000,0,60000};
+        CHECK(selected.PublishFromPoll("ID",raw,7,0,0,t,t));
+        CHECK(selected.Read(t).cabinet.steering==32);
+        raw[0]=-52500;
+        CHECK(selected.PublishFromPoll("ID",raw,7,0,0,t,t));
+        CHECK(selected.Read(t).cabinet.steering==224);
+        raw[0]=26250;
+        CHECK(selected.PublishFromPoll("ID",raw,7,0,0,t,t));
+        CHECK(selected.Read(t).cabinet.steering==80);
+        selected.Lost("ID",t);
+        CHECK(selected.Read(t).cabinet.steering==128);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 1 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\nsteering_saturation .26 0").mode==SelectedWheelMode::Invalid);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 1 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\nsteering_saturation 0 0 steering_saturation 0 0").mode==SelectedWheelMode::Invalid);
+    }
     CHECK(DaytonaWheelIdHex(" Exact ID ")=="20457861637420494420");
     CHECK(DaytonaWheelIdHex("\xEA\xB0\x80")=="eab080");
     CHECK(DaytonaWheelIdHex("\xC3\xA9")=="c3a9");

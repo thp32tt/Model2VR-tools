@@ -72,7 +72,7 @@ struct SelectedWheelProfile {
             if(!(in>>b)||b< -1||b>31)return p;
             if(b>=0){const auto bit=std::uint32_t(1)<<b;if(used&bit)return p;used|=bit;}
         }
-        bool deadzone_seen=false,saturation_seen=false;
+        bool deadzone_seen=false,saturation_seen=false,steering_saturation_seen=false;
         in>>std::ws;
         while(!in.eof()){
             std::string option;
@@ -83,6 +83,9 @@ struct SelectedWheelProfile {
             }else if(option=="pedal_saturation"&&!saturation_seen){
                 if(!(in>>p.gas.saturation>>p.brake.saturation))return p;
                 saturation_seen=true;
+            }else if(option=="steering_saturation"&&!steering_saturation_seen){
+                if(!(in>>p.steering.left_saturation>>p.steering.right_saturation))return p;
+                steering_saturation_seen=true;
             }else if(option=="hpattern_release_neutral"&&!p.hpattern_release_neutral){
                 // Four distinct gear switches only. Mixing a release-neutral
                 // selector with paddles or another neutral source is ambiguous.

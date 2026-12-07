@@ -92,6 +92,20 @@ int main(){
                 "40 120 200 1 220 40 32 224 pedal_saturation 0.1",
                 "40 120 200 1 220 40 32 224 pedal_saturation 0 0 pedal_saturation 0 0"})
         require(parse(s).mode==DaytonaNativeCalibration::Mode::Invalid);
+    // Asymmetric steering margins are cabinet left/right even when raw polarity is inverted.
+    p=parse("40 120 200 1 220 40 32 224 deadzone .125 0 0 steering_saturation .25 .125");
+    require(p.mode==DaytonaNativeCalibration::Mode::Calibrated);
+    require(p.Apply(180,220,32).steering==32&&p.Apply(50,220,32).steering==224);
+    require(p.Apply(120,220,32).steering==128&&p.Apply(130,220,32).steering==128);
+    require(p.Apply(155,220,32).steering==80&&p.Apply(80,220,32).steering==176);
+    const auto steering_profile=DaytonaBuildNativeProfile({200,120,40,220,40,32,224},
+        std::array<double,3>{.125,0,0},{},std::array<double,2>{.25,.125});
+    require(!steering_profile.empty()&&parse(steering_profile.c_str()).Apply(180,220,32).steering==32);
+    for(auto s:{"40 120 200 1 220 40 32 224 steering_saturation .26 0",
+                "40 120 200 1 220 40 32 224 steering_saturation 0 -0.1",
+                "40 120 200 1 220 40 32 224 steering_saturation .1",
+                "40 120 200 1 220 40 32 224 steering_saturation 0 0 steering_saturation 0 0"})
+        require(parse(s).mode==DaytonaNativeCalibration::Mode::Invalid);
     for(auto s:{"","40 120 200 2 220 40 35 210","40 40 200 0 220 40 35 210",
                 "40 120 200 0 220 220 35 210","0 120 200 0 220 40 35 210",
                 "40 120 200 0 220 40 35 210 extra","nan 120 200 0 220 40 35 210",

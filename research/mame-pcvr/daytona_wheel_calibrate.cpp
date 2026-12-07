@@ -35,10 +35,21 @@ Trace ReadTrace(const std::filesystem::path& path){
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=2*1024*1024,"missing or oversized wheel trace");
     in.seekg(0);std::string line;Trace t;
-    auto next=[&](){if(!std::getline(in,line))return false;
-        Require(!in.eof()&&line.size()<=4096,"partial or oversized trace row");
-        if(!line.empty()&&line.back()=='\r')line.pop_back();
-        return true;};
+    std::size_t bytes=0;
+    auto next=[&](){
+        line.clear();
+        for(char ch;in.get(ch);){
+            Require(++bytes<=2*1024*1024,"oversized wheel trace");
+            if(ch=='\n'){
+                if(!line.empty()&&line.back()=='\r')line.pop_back();
+                return true;
+            }
+            Require(ch!='\0'&&line.size()<4096,"invalid or oversized trace row");
+            line.push_back(ch);
+        }
+        Require(line.empty()&&in.eof()&&!in.bad(),"partial or unreadable trace row");
+        return false;
+    };
     Require(next(),"missing wheel trace header");
     const auto header=Fields(line);
     Require(header.size()==2&&header[0]=="M2WHEELPROBE1"&&DaytonaWheelProbe::ValidId(header[1]),"invalid trace header or device ID");
@@ -51,10 +62,10 @@ Trace ReadTrace(const std::filesystem::path& path){
         Require(f[2]=="S"||f[2]=="L","unknown trace event");row.live=f[2]=="S";
         row.available=Number<unsigned>(f[3]);row.count=Number<unsigned>(f[4]);row.buttons=Number<std::uint32_t>(f[5]);
         Require(row.available<=255&&row.count<=32,"invalid capability mask/count");
-        const auto mask=row.count==32?~std::uint32_t(0):(std::uint32_t(1)<<row.count)-1;
-        Require(!(row.buttons&~mask),"buttons outside capability count");
-        for(unsigned a=0;a<8;++a){row.axes[a]=Number<int>(f[6+a]);
-            Require(row.axes[a]>=-65536&&row.axes[a]<=65536,"axis outside native range");}
+        std::array<std::int32_t,8> payload{};
+        for(unsigned a=0;a<8;++a){payload[a]=Number<std::int32_t>(f[6+a]);row.axes[a]=payload[a];}
+        Require(DaytonaValidWheelPollPayload(payload,static_cast<std::uint8_t>(row.available),
+            row.buttons,row.count),"invalid production wheel poll payload");
         if(!row.live){Require(!row.available&&!row.count&&!row.buttons&&row.axes==std::array<int,8>{},"invalid loss record");++segment;}
         // Older v1 traces may lack an explicit loss marker on capability changes.
         if(row.live&&!t.rows.empty()&&t.rows.back().live&&
@@ -84,8 +95,8 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
         std::array<std::int32_t,8> axes{};
         std::copy(r.axes.begin(),r.axes.end(),axes.begin());
         const auto now=SelectedWheelState::Clock::time_point{};
-        const bool mapped=r.live&&selected.Publish(t.id,axes,static_cast<std::uint8_t>(r.available),
-            r.buttons,r.count,now);
+        const bool mapped=r.live&&selected.PublishFromPoll(t.id,axes,static_cast<std::uint8_t>(r.available),
+            r.buttons,r.count,now,now);
         const auto s=selected.Read(now);
         std::cout<<i+1<<'\t'<<r.ms<<'\t'<<r.segment<<'\t'<<(mapped?"MAPPED":r.live?"REJECTED":"LOSS")
                  <<'\t'<<unsigned(s.cabinet.steering)<<'\t'<<unsigned(s.cabinet.gas)
@@ -100,7 +111,8 @@ double Deadzone(const std::string& text){
 std::string Build(const Trace& t,const std::array<std::string,15>& args,
                   const std::optional<std::array<double,3>>& deadzones,bool release_neutral,
                   const std::optional<std::array<unsigned,2>>& pedal_release_rows,
-                  const std::optional<std::array<double,2>>& saturation){
+                  const std::optional<std::array<double,2>>& saturation,
+                  const std::optional<std::array<double,2>>& steering_saturation){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -126,7 +138,8 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     for(unsigned i=0;i<7;++i){const int b=Number<int>(args[8+i]);buttons[i]=b;
         Require(b>=-1&&b<32,"button out of range");if(b<0)continue;
         Require(used.insert(b).second,"duplicate button binding");bool pressed=false,released=false;
-        for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&unsigned(b)<r.count){
+        for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&
+            (r.available&mask)==mask&&unsigned(b)<r.count){
             if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
         Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
     if(release_neutral){
@@ -159,6 +172,8 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
                     <<(*deadzones)[0]<<' '<<(*deadzones)[1]<<' '<<(*deadzones)[2]<<'\n';
     if(saturation)out<<"pedal_saturation "<<std::setprecision(std::numeric_limits<double>::max_digits10)
         <<(*saturation)[0]<<' '<<(*saturation)[1]<<'\n';
+    if(steering_saturation)out<<"steering_saturation "<<std::setprecision(std::numeric_limits<double>::max_digits10)
+        <<(*steering_saturation)[0]<<' '<<(*steering_saturation)[1]<<'\n';
     if(release_neutral)out<<"hpattern_release_neutral\n";
     const auto profile=out.str();
     std::istringstream check(profile);check.imbue(std::locale::classic());
@@ -190,7 +205,7 @@ template<class Char> int Run(int argc,Char** argv){
         if(native_values||native_capture){
             DaytonaNativeEndpoints adc{};
             const int first=native_capture?4:3;
-            Require(argc>=first+static_cast<int>(adc.size())&&argc<=first+static_cast<int>(adc.size())+7,
+            Require(argc>=first+static_cast<int>(adc.size())&&argc<=first+static_cast<int>(adc.size())+10,
                 "invalid native calibration argument count");
             if(native_capture){
                 const auto path=std::filesystem::path(argv[2]);
@@ -207,7 +222,7 @@ template<class Char> int Run(int argc,Char** argv){
                     adc[i]=Number<unsigned>(std::filesystem::path(argv[first+i]).string());
             }
             std::optional<std::array<double,3>> deadzones;
-            std::optional<std::array<double,2>> saturation;
+            std::optional<std::array<double,2>> saturation,steering_saturation;
             for(int i=first+static_cast<int>(adc.size());i<argc;){
                 const auto option=std::filesystem::path(argv[i++]);
                 if(option=="--deadzone"&&!deadzones){
@@ -220,9 +235,14 @@ template<class Char> int Run(int argc,Char** argv){
                     saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
                         Deadzone(std::filesystem::path(argv[i+1]).string())};
                     i+=2;
+                }else if(option=="--steering-saturation"&&!steering_saturation){
+                    Require(i+2<=argc,"missing steering saturation values");
+                    steering_saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
+                        Deadzone(std::filesystem::path(argv[i+1]).string())};
+                    i+=2;
                 }else Require(false,"unknown or duplicate native calibration option");
             }
-            const auto data=DaytonaBuildNativeProfile(adc,deadzones,saturation);
+            const auto data=DaytonaBuildNativeProfile(adc,deadzones,saturation,steering_saturation);
             Require(!data.empty(),"measured endpoints do not form a valid native profile");
             WriteNew(std::filesystem::path(argv[native_capture?3:2]),data);
             std::cout<<"Native ADC profile written; operator endpoints require physical verification. No torque enabled.\n";
@@ -242,10 +262,10 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=29,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] (native creation also accepts --pedal-saturation gas brake)");
+        Require(argc>=18&&argc<=32,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] (native creation also accepts both saturation options)");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
-        std::optional<std::array<double,2>> saturation;
+        std::optional<std::array<double,2>> saturation,steering_saturation;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);
             if(option=="--deadzone"&&!deadzones){
@@ -265,11 +285,16 @@ template<class Char> int Run(int argc,Char** argv){
                 saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
                     Deadzone(std::filesystem::path(argv[i+1]).string())};
                 i+=2;
+            }else if(option=="--steering-saturation"&&!steering_saturation){
+                Require(i+2<=argc,"missing steering saturation values");
+                steering_saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
+                    Deadzone(std::filesystem::path(argv[i+1]).string())};
+                i+=2;
             }else Require(false,"unknown or duplicate calibration option");
         }
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
-        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral,pedal_release_rows,saturation));
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral,pedal_release_rows,saturation,steering_saturation));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

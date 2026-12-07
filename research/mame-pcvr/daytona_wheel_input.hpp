@@ -8,7 +8,7 @@ namespace model2vr_mame {
 // Device raw axis calibration is deliberately independent of vendor IDs.
 // Optional operator-specified deadzones are fractions of calibrated travel,
 // not raw DirectInput units or a presumed MOZA hardware setting.
-struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0; };
+struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0,left_saturation=0,right_saturation=0; };
 struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0,saturation=0; };
 inline bool DaytonaValidDeadzone(double fraction) noexcept {
     return std::isfinite(fraction)&&fraction>=0&&fraction<=0.25;
@@ -26,13 +26,18 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
        !std::isfinite(raw.brake)||!std::isfinite(steer.minimum)||!std::isfinite(steer.center)||
        !std::isfinite(steer.maximum)||steer.minimum>=steer.center||steer.center>=steer.maximum||
        !std::isfinite(steer.center-steer.minimum)||!std::isfinite(steer.maximum-steer.center)||
-       !DaytonaValidDeadzone(steer.deadzone))return false;
+       !DaytonaValidDeadzone(steer.deadzone)||!DaytonaValidDeadzone(steer.left_saturation)||
+       !DaytonaValidDeadzone(steer.right_saturation))return false;
     const auto clamp=[](double v,double lo,double hi){return std::min(hi,std::max(lo,v));};
     const auto v=clamp(raw.steering,steer.minimum,steer.maximum);
     double x=v<steer.center?(v-steer.center)/(steer.center-steer.minimum):
         (v-steer.center)/(steer.maximum-steer.center);
     if(steer.invert)x=-x;
-    x=std::copysign(DaytonaRemoveDeadzone(std::abs(x),steer.deadzone),x);
+    // Left/right refer to cabinet direction after inversion, not raw polarity.
+    // Preserve the old arithmetic when the optional measured margin is zero.
+    const auto steering_margin=x<0?steer.left_saturation:steer.right_saturation;
+    x=std::copysign(steering_margin==0?DaytonaRemoveDeadzone(std::abs(x),steer.deadzone):
+        clamp((std::abs(x)-steer.deadzone)/(1-steer.deadzone-steering_margin),0,1),x);
     auto pedal=[&](double r,const DaytonaPedalCalibration& c,std::uint8_t& dest){
         if(!std::isfinite(c.released)||!std::isfinite(c.pressed)||c.released==c.pressed||
             !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone)||
