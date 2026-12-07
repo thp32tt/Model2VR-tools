@@ -388,9 +388,10 @@ int main(){
     const auto shift_time=SelectedWheelState::Clock::now();
     std::uint8_t shift_previous=0x60,shift_gear=0;
     std::uint64_t shift_generation=0;
+    auto shifter_axes=axes;shifter_axes[3]=0; // native provider canonicalizes absent axis slots
     const auto shift=[&](std::uint32_t bits,int ms){
         const auto at=shift_time+std::chrono::milliseconds(ms);
-        if(!shifter.PublishFromPoll("ID",axes,7,bits,4,at,at))return false;
+        if(!shifter.PublishFromPoll("ID",shifter_axes,7,bits,4,at,at))return false;
         shift_gear=StepSelectedDaytonaGear(shifter.ReadGear(true,at),0,shift_gear,shift_previous,shift_generation);
         return true;
     };
@@ -399,7 +400,7 @@ int main(){
     CHECK(shift(2,2)&&shift_gear==2);
     CHECK(shift(6,3)&&shift_gear==0);
     CHECK(shift(4,4)&&shift_gear==3);
-    CHECK(!shifter.PublishFromPoll("ID",axes,7,8,3,shift_time+std::chrono::milliseconds(5),shift_time+std::chrono::milliseconds(5)));
+    CHECK(!shifter.PublishFromPoll("ID",shifter_axes,7,8,3,shift_time+std::chrono::milliseconds(5),shift_time+std::chrono::milliseconds(5)));
     CHECK(!shifter.Read(shift_time+std::chrono::milliseconds(5)).fresh);
     CHECK(shift(1,6)&&shift_gear==1);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 0 1 2 -1 -1 -1 hpattern_release_neutral").mode==SelectedWheelMode::Invalid);
