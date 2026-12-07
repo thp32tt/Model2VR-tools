@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <locale>
 #include <mutex>
@@ -175,6 +176,7 @@ inline bool DaytonaValidWheelPollPayload(const std::array<std::int32_t,8>& axes,
 class SelectedWheelState {
 public:
     using Clock=std::chrono::steady_clock;
+    using AdmissionClock=std::function<Clock::time_point()>;
 private:
     const SelectedWheelProfile profile_;
     std::mutex mutex_;
@@ -238,11 +240,13 @@ public:
     }
     // Failed provider polls carry their original start as well as completion.
     // A delayed failure must not revoke a newer completed sample or reset.
-    void LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
+    void LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished,
+        const AdmissionClock& clock={}){
         if(!Matches(id))return;
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return;
-        RevokeAt(std::max(started,finished));
+        const auto admitted=clock?clock():finished;
+        RevokeAt(std::max({started,finished,admitted}));
     }
     // MAME pause/resume runs on the emulation owner. Polls during pause
     // must not publish or accumulate shifts for subsequent gameplay.
@@ -396,7 +400,8 @@ public:
     // A blocked provider must never enqueue an expired paddle transition.
     bool PublishFromPoll(std::string_view id,const std::array<std::int32_t,8>& axes,
                          std::uint8_t available,std::uint32_t buttons,unsigned button_count,
-                         Clock::time_point started,Clock::time_point finished){
+                         Clock::time_point started,Clock::time_point finished,
+                         const AdmissionClock& clock={}){
         if(!Matches(id))return false;
         std::lock_guard<std::mutex> lock(mutex_);
         // Equal clock ticks cannot establish that a poll began after loss,
@@ -404,28 +409,34 @@ public:
         // strictly later poll may re-arm. Do not let obsolete failures clear
         // a newer generation either. Admission and publication are atomic.
         if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
-        if(!PollTimely(started,finished)||!DaytonaValidWheelPollPayload(axes,available,buttons,button_count)){
-            RevokeAt(std::max(started,finished));
+        // Include the time spent waiting for the state lock in admission.
+        // The native caller supplies the real clock; explicit fixtures may
+        // use the provider completion or an injected deterministic clock.
+        const auto admitted=clock?clock():finished;
+        const auto boundary=std::max({started,finished,admitted});
+        if(!PollTimely(started,finished)||admitted<finished||!PollTimely(started,admitted)||
+           !DaytonaValidWheelPollPayload(axes,available,buttons,button_count)){
+            RevokeAt(boundary);
             return false;
         }
         // A pending shift or analog sample can expire while DirectInput
         // is blocked even when this poll itself is timely. Fence the
         // completion instead of hiding the intervening expiry.
-        if((GearExpired(finished)&&!GearExpired(started))||
-           (SampleExpired(finished)&&!SampleExpired(started))){
-            RevokeAt(finished);return false;
+        if((GearExpired(admitted)&&!GearExpired(started))||
+           (SampleExpired(admitted)&&!SampleExpired(started))){
+            RevokeAt(boundary);return false;
         }
         // A malformed capability/sample or overflowing gear journal also
         // revokes the production poll at its completion boundary. Do not
         // allow another overlapping or equal-tick poll to restore it.
         if(!PublishLocked(axes,available,buttons,button_count,started)){
-            RevokeAt(finished);return false;
+            RevokeAt(boundary);return false;
         }
         // Keep sample/journal age anchored at poll start, but fence any
         // subsequent callback against the completed provider interval.
         // A delayed overlapping poll cannot replace a newer sample or
         // revoke it with a stale failure.
-        admission_floor_=finished;
+        admission_floor_=admitted;
         return true;
     }
 };
@@ -521,7 +532,8 @@ private:
     }
     bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                 std::uint32_t buttons,unsigned button_count,Clock::time_point now,
-                bool from_poll=false,Clock::time_point started={}){
+                bool from_poll=false,Clock::time_point started={},
+                const SelectedWheelState::AdmissionClock& clock={}){
         std::lock_guard<std::mutex> lock(mutex_);
         // Native reset/reacquire uses Lost without an explicit timestamp.
         // Sample the boundary under the probe lock, just like gameplay.
@@ -529,6 +541,20 @@ private:
         // entire calibration trace as an artificial clock rewind.
         if(now==Clock::time_point::min()&&!from_poll)now=Clock::now();
         if(suspended_||(from_poll?started:now)<=lifecycle_floor_)return false;
+        if(from_poll&&clock){
+            if(finished_||stopped_|| (seen_&&(started<observed_||(!live_&&started==observed_))))return false;
+            const auto admitted=clock();
+            const bool crossed=seen_&&live_&&started>=sample_started_&&
+                started-sample_started_<=std::chrono::milliseconds(250)&&
+                admitted-sample_started_>std::chrono::milliseconds(250);
+            // Preserve the actual provider timestamp on successful evidence.
+            // A delayed admission records only loss at the real boundary.
+            if(!live||admitted<now||!SelectedWheelState::PollTimely(started,admitted)||crossed){
+                const auto boundary=std::max({started,now,admitted});
+                lifecycle_floor_=std::max(lifecycle_floor_,boundary);
+                return RecordLocked(false,{},0,0,0,boundary,true,started);
+            }
+        }
         return RecordLocked(live,axes,available,buttons,button_count,now,from_poll,started);
     }
     void BoundaryLocked(Clock::time_point now){
@@ -577,15 +603,17 @@ public:
     }
     bool PublishFromPoll(std::string_view id,const std::array<std::int32_t,8>& axes,
                  std::uint8_t available,std::uint32_t buttons,unsigned button_count,
-                 Clock::time_point started,Clock::time_point finished){
+                 Clock::time_point started,Clock::time_point finished,
+                 const SelectedWheelState::AdmissionClock& clock={}){
         if(!Matches(id))return false;
         const bool valid=SelectedWheelState::PollTimely(started,finished)&&
             DaytonaValidWheelPollPayload(axes,available,buttons,button_count);
-        if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started);
-        return Record(true,axes,available,buttons,button_count,finished,true,started);
+        if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started,clock);
+        return Record(true,axes,available,buttons,button_count,finished,true,started,clock);
     }
-    bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
-        return Matches(id)&&Record(false,{},0,0,0,std::max(started,finished),true,started);
+    bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished,
+        const SelectedWheelState::AdmissionClock& clock={}){
+        return Matches(id)&&Record(false,{},0,0,0,std::max(started,finished),true,started,clock);
     }
     bool Lost(std::string_view id,Clock::time_point now=Clock::time_point::min()){
         return Matches(id)&&Record(false,{},0,0,0,now);

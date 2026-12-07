@@ -59,13 +59,13 @@ def patch_dinput(original):
         "\t\t\tstd::uint32_t buttons=0;\n"
         "\t\t\tfor (unsigned b=0;b<count&&b<32;++b) if (m_joystick.state.rgbButtons[b]&0x80) buttons|=std::uint32_t(1)<<b;\n"
         "\t\t\tconst auto daytona_poll_finished = model2vr_mame::SelectedWheelState::Clock::now();\n"
-        "\t\t\tselected.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished);\n"
-        "\t\t\tprobe.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished);\n"
+        "\t\t\tselected.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
+        "\t\t\tprobe.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
         "\t\t}\n"
         "\t} else {\n"
         "\t\tconst auto daytona_poll_finished = model2vr_mame::SelectedWheelState::Clock::now();\n"
-        "\t\tmodel2vr_mame::SelectedDaytonaWheel().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished);\n"
-        "\t\tmodel2vr_mame::DaytonaWheelProbeState().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished);\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
         "\t}\n"
         "}\n\n")
     s=s[:start]+segment+s[end:]

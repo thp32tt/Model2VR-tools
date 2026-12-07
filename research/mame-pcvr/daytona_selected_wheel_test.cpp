@@ -873,6 +873,44 @@ int main(){
     CHECK(!native_loss.PublishFromPoll("ID",axes,13,64,7,before,DaytonaWheelProbe::Clock::now()));
     CHECK(native_loss.Finish(report)&&report.status==Terminal::Sealed&&report.rows==2&&report.live_rows==1);
     std::fclose(f);
+    // A timely device call can expire before the gameplay/probe lock is
+    // acquired. Use the actual caller's admission-clock overload, with a
+    // deterministic clock representing lock contention (no sleeping).
+    SelectedWheelState delayed(p);
+    CHECK(delayed.PublishFromPoll(p.id,axes,13,0,7,ms(0),ms(1),[&]{return ms(2);}));
+    CHECK(!delayed.PublishFromPoll(p.id,axes,13,64,7,ms(249),ms(250),[&]{return ms(251);}));
+    CHECK(!delayed.Read(ms(251)).fresh);
+    CHECK(!delayed.PublishFromPoll(p.id,axes,13,64,7,ms(251),ms(251),[&]{return ms(251);}));
+    CHECK(delayed.PublishFromPoll(p.id,axes,13,0,7,ms(252),ms(253),[&]{return ms(254);}));
+    CHECK(!delayed.PublishFromPoll(p.id,axes,13,64,7,ms(255),ms(256),[&]{return ms(506);}));
+    CHECK(!delayed.Read(ms(506)).fresh);
+    CHECK(delayed.PublishFromPoll(p.id,axes,13,0,7,ms(507),ms(508),[&]{return ms(509);}));
+    delayed.LostFromPoll(p.id,ms(510),ms(511),[&]{return ms(520);});
+    CHECK(!delayed.PublishFromPoll(p.id,axes,13,64,7,ms(520),ms(521),[&]{return ms(522);}));
+    CHECK(delayed.PublishFromPoll(p.id,axes,13,0,7,ms(521),ms(522),[&]{return ms(523);}));
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe delayed_probe(f,"ID");
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1),[&]{return ms(2);}));
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(249),ms(250),[&]{return ms(251);}));
+    CHECK(!delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(251),ms(251),[&]{return ms(251);}));
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(252),ms(253),[&]{return ms(254);}));
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(255),ms(256),[&]{return ms(506);}));
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(507),ms(508),[&]{return ms(509);}));
+    CHECK(delayed_probe.LostFromPoll("ID",ms(510),ms(511),[&]{return ms(520);}));
+    CHECK(!delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(520),ms(521),[&]{return ms(522);}));
+    CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(521),ms(522),[&]{return ms(523);}));
+    CHECK(delayed_probe.Finish(report)&&report.rows==7&&report.live_rows==4);
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tID\n",
+        "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t250\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "3\t252\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "4\t505\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "5\t507\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "6\t519\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "7\t521\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");
