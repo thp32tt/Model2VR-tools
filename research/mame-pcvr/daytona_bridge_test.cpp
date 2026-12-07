@@ -157,9 +157,19 @@ int main(){
     if(ExportBridgeFrame(s,Accept))return 55;
     s.polygons[0]=p;
     s.polygons[0].corners=9;if(ExportBridgeFrame(s,Accept))return 4;
-    s.polygons[0]=p;s.foreground[3]=128;if(ExportBridgeFrame(s,Accept))return 5;
-    s.foreground[3]=0;s.polygons.push_back(p);s.polygons[1].bucket=4;
-    if(ExportBridgeFrame(s,Accept))return 6;
+    // A permissive ABI callback must never see malformed alpha/order.
+    unsigned calls=0;
+    const auto permissive=[&](const DaytonaBridgeFrame*){++calls;return 1;};
+    s.polygons[0]=p;s.foreground[3]=128;
+    if(ExportBridgeFrameWith(s,permissive)||calls)return 5;
+    s.foreground[3]=0;s.background[15]=0;
+    if(ExportBridgeFrameWith(s,permissive)||calls)return 56;
+    s.background[15]=255;s.polygons.push_back(p);s.polygons[1].bucket=4;
+    if(ExportBridgeFrameWith(s,permissive)||calls)return 6;
+    s.polygons[1].bucket=5;s.polygons[1].window=2;
+    if(ExportBridgeFrameWith(s,permissive)||calls)return 57;
+    s.polygons[1].window=1;
+    if(!ExportBridgeFrameWith(s,permissive)||calls!=1||!ExportBridgeFrame(s,Accept))return 58;
 #ifdef _WIN32
     // Load the real built DLL without a headset and exercise exported ABI rejection.
     HMODULE h=LoadLibraryW(L"DaytonaVRRenderer.dll");if(!h)return 7;

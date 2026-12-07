@@ -72,12 +72,14 @@ public:
     }
     template<class Polygon>
     void PolygonBeforeProjection(const Polygon& p,int bucket,int window) noexcept {
-        if(!Active())return;
-        if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){Invalidate();return;}
+        // A transferred preclip scene already owns complete geometry. The
+        // subsequent clipped traversal is only an optional diagnostic.
+        if(!Active()||(live_preclip_&&!rows_))return;
+        if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){InvalidatePolygon();return;}
         for(unsigned j=0;j<p.num_vertices;++j){
             const auto& v=p.v[j];
             if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])||
-               !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){Invalidate();return;}
+               !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){InvalidatePolygon();return;}
         }
         try{
             if(live_&&!live_preclip_){
@@ -131,8 +133,8 @@ public:
                 *rows_<<"V\t"<<count_<<'\t'<<j<<'\t'<<v.x<<'\t'<<v.y
                       <<'\t'<<v.p[0]<<'\t'<<v.p[1]<<'\t'<<v.p[2]<<'\n';
             }
-            if(!*rows_)Invalidate();else ++count_;
-        }catch(...){Invalidate();}
+            if(!*rows_)InvalidatePolygon();else ++count_;
+        }catch(...){InvalidatePolygon();}
     }
     void Finish() noexcept {
         if(!Active()||(!count_&&(!live_||live_->polygons.empty())))return;
@@ -175,6 +177,7 @@ public:
 private:
     bool Active()const noexcept{return bool(rows_)||bool(live_);}
     void Invalidate()noexcept{rows_.reset();live_.reset();}
+    void InvalidatePolygon()noexcept{rows_.reset();if(!live_preclip_)live_.reset();}
     std::uint64_t live_epoch_=0;
     bool live_preclip_=false;
     std::unique_ptr<LiveScene> live_;

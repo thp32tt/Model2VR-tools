@@ -60,6 +60,8 @@ template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Pub
                 q[0]=v.x;q[1]=v.y;q[2]=v.z;q[3]=v.u;q[4]=v.v;
             }
             if(!BridgePolygonValid(d))return false;
+            if(i&&(d.window>polys[i-1].window||
+                (d.window==polys[i-1].window&&d.bucket<polys[i-1].bucket)))return false;
         }
         DaytonaBridgeFrame f{};
         f.size=sizeof(f);f.version=DAYTONA_BRIDGE_VERSION;f.frame=s.frame;
@@ -67,7 +69,14 @@ template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Pub
         f.polygon_count=static_cast<uint32_t>(polys.size());f.material_bytes=static_cast<uint32_t>(s.material.size());
         f.plane_bytes=static_cast<uint32_t>(s.background.size());
         f.polygons=polys.data();f.material=s.material.data();f.background=s.background.data();f.foreground=s.foreground.data();
-        return BridgeFrameShape(f)&&valid()&&publish(&f)==1;
+        if(!BridgeFrameShape(f))return false;
+        // Do not send a candidate the receiving ABI will reject. Keep the
+        // original lease admission checks during the bounded alpha scan.
+        for(std::size_t i=3;i<f.plane_bytes;i+=4){
+            if((i%16384)==3&&!valid())return false;
+            if(f.background[i]!=255||(f.foreground[i]!=0&&f.foreground[i]!=255))return false;
+        }
+        return valid()&&publish(&f)==1;
     }catch(...){return false;}
 }
 inline bool ExportBridgeFrame(const LiveScene& s,DaytonaBridgePublish publish){

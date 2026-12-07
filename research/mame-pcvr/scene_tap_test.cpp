@@ -104,6 +104,26 @@ int main(){
     recovered.PolygonBeforeProjection(p,2,1);recovered.Plane(Bitmap{true},true);recovered.Finish();
     auto fresh=mailbox.Acquire(epoch,std::chrono::seconds(5));
     if(!fresh||fresh->frame!=55||fresh->polygons.size()!=1)return 12;
+    // The original raster traversal cannot poison independently sealed preclip
+    // geometry; shared plane/material failures still invalidate both paths.
+    DaytonaPreclipStage stage;
+    stage.Begin(epoch);stage.Capture(p,3,2,1,p.viewport,p.center,p.model2vr_source);stage.Seal(true);
+    SceneFrame preclip(56,0,0,0,0,1,1,true,true);
+    preclip.Plane(Bitmap{},false);
+    preclip.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    if(!preclip.UsePreclip(stage))return 13;
+    Poly broken=p;broken.num_vertices=9;
+    preclip.PolygonBeforeProjection(broken,3,1);
+    preclip.Plane(Bitmap{true},true);preclip.Finish();
+    auto pre=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(!pre||pre->frame!=56||pre->polygons.size()!=1)return 14;
+    stage.Begin(epoch);stage.Capture(p,3,2,1,p.viewport,p.center,p.model2vr_source);stage.Seal(true);
+    SceneFrame no_plane(57,0,0,0,0,1,1,true,true);
+    if(!no_plane.UsePreclip(stage))return 15;
+    no_plane.Plane(Bitmap{},false);
+    no_plane.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    no_plane.Plane(Bitmap{},false);no_plane.Plane(Bitmap{true},true);no_plane.Finish();
+    if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=pre)return 16;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();
