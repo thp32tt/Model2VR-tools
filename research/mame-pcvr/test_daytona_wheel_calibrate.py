@@ -139,6 +139,27 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not paddle.exists()
     run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--pedals-release-rearm")
     run("--validate", paddle)
+    paddle.unlink()
+    # Both paddle buttons are observed individually as bits, but a chord
+    # alone cannot prove that either is usable by the production interlock.
+    chord = samples.copy()
+    chord[3] = row(4,(0,-60000,-60000),3)
+    chord[4] = row(5,(0,60000,60000),3)
+    ptrace.write_text(header + "".join(chord))
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", ok=False)
+    assert not paddle.exists()
+    run(ptrace, paddle, *pargs)
+    paddle.unlink()
+    mixed = args[:8] + ["-1", "2", "-1", "-1", "-1", "0", "1"]
+    ptrace.write_text(header + "".join(samples[:3] + [
+        row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2)]))
+    run(ptrace, paddle, *mixed, "--paddle-release-rearm", ok=False)
+    assert not paddle.exists()
+    ptrace.write_text(header + "".join(samples[:3] + [
+        row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2),
+        row(6,(0,60000,-60000),1), row(7,(0,60000,-60000),4)]))
+    run(ptrace, paddle, *mixed, "--paddle-release-rearm")
+    run("--validate", paddle)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)

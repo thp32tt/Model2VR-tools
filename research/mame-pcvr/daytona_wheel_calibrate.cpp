@@ -164,6 +164,24 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
             (r.available&mask)==mask&&unsigned(b)<r.count){
             if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
         Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
+    if(paddle_release_rearm){
+        // A chord-only or direct-selector-only assertion is suppressed
+        // by the production interlock, so it cannot prove usable paddles.
+        std::uint32_t mapped_mask=0;
+        unsigned required_count=0;
+        for(int b:buttons)if(b>=0){
+            mapped_mask|=std::uint32_t(1)<<b;
+            required_count=std::max(required_count,unsigned(b+1));
+        }
+        for(unsigned g=5;g<7;++g)if(buttons[g]>=0){
+            const auto bit=std::uint32_t(1)<<buttons[g];
+            bool exclusive=false;
+            for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&
+                (r.available&mask)==mask&&r.count>=required_count&&(r.buttons&mapped_mask)==bit)
+                exclusive=true;
+            Require(exclusive,"paddle rearm requires each mapped paddle observed without other mapped gear switches");
+        }
+    }
     if(release_neutral||shifter_neutral_rearm){
         Require(buttons[5]<0&&buttons[6]<0,"physical neutral rearm cannot mix paddles");
         Require(release_neutral?buttons[0]<0:buttons[0]>=0,"physical neutral requires release-neutral or an explicit neutral switch");

@@ -315,11 +315,14 @@ private:
         }
         // A simultaneous physical paddle assertion is ambiguous. With the
         // opt-in release interlock, suppress paddle levels until a subsequent
-        // poll observes both released. Analog and direct gear controls remain
-        // live; a partially released chord cannot manufacture a shift.
+        // poll observes both released. In a mixed direct/paddle mapping,
+        // an assertion while a direct selector is active is likewise
+        // suppressed until all mapped paddles release. A selector gap
+        // cannot turn that previously suppressed assertion into a shift.
+        // Analog and direct gear controls remain live.
         if(profile_.paddle_release_rearm){
             const auto paddles=next.gear_bits&0x60;
-            if(paddles==0x60)paddle_conflict_=true;
+            if(paddles==0x60||(paddles&&direct))paddle_conflict_=true;
             else if(!paddles)paddle_conflict_=false;
             if(paddle_conflict_)next.gear_bits&=0x1f;
         }

@@ -8,6 +8,31 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        // Real provider publication and chronological gear consumption:
+        // a paddle pressed while a direct gear wins must not be resurrected
+        // by a subsequent selector gap or alternating paddle assertions.
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 0 -1 -1 -1 1 2\npaddle_release_rearm");
+        CHECK(p.mode==SelectedWheelMode::Explicit);
+        SelectedWheelState selected(p);
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{0,60000,-60000};
+        auto poll=[&](int n,std::uint32_t bits){return selected.PublishFromPoll("ID",raw,7,bits,3,ms(n),ms(n+1));};
+        std::uint8_t previous=0x60,gear=0;std::uint64_t generation=0;
+        auto consume=[&](int n){gear=StepSelectedDaytonaGear(selected.ReadGear(true,ms(n)),0,gear,previous,generation);};
+        CHECK(poll(1,0));consume(2);CHECK(gear==0);
+        CHECK(poll(3,5));consume(4);CHECK(gear==1);
+        CHECK(poll(5,2));CHECK(poll(7,4));consume(8);CHECK(gear==1);
+        raw[1]=-60000;
+        CHECK(poll(9,4)&&selected.Read(ms(10)).cabinet.gas==224);
+        consume(10);CHECK(gear==1);
+        CHECK(poll(11,0));CHECK(poll(13,4));consume(14);CHECK(gear==2);
+        CHECK(poll(15,1));CHECK(poll(17,5));CHECK(poll(19,4));consume(20);CHECK(gear==1);
+        CHECK(poll(21,0));CHECK(poll(23,4));consume(24);CHECK(gear==2);
+        selected.Lost("ID",ms(25));CHECK(!poll(26,4));CHECK(poll(28,0));
+        consume(29);CHECK(gear==0);CHECK(poll(30,4));consume(31);CHECK(gear==1);
+    }
+    {
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm steering_center_rearm pedals_release_rearm");
         CHECK(p.mode==SelectedWheelMode::Explicit&&p.paddle_release_rearm);
         CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\npaddle_release_rearm").mode==SelectedWheelMode::Invalid);
