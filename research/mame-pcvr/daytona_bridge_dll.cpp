@@ -32,7 +32,7 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
         auto settings=DaytonaVrSettingsStore::FromEnvironment();
         if(settings.Explicit()&&!settings.Enabled())
             std::cerr<<"DaytonaVR: invalid settings file; display settings remain session-local\n";
-        DaytonaVrMenuState menu(settings.FlatTiles(),!profile.has_value(),settings.FlatLayers(),settings.MenuSize());
+        DaytonaVrMenuState menu(settings.FlatTiles(),!profile.has_value(),settings.FlatLayers(),settings.MenuSize(),settings.ForegroundOpacity());
         auto settings_status=!settings.Explicit()?DaytonaMenuSettingsStatus::SessionOnly:
             settings.Enabled()?DaytonaMenuSettingsStatus::Ready:DaytonaMenuSettingsStatus::Invalid;
         runtime.SetMenuSettingsStatus(settings_status);
@@ -55,16 +55,17 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                     DWORD foreground_pid=0;
                     GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
                     const bool old_flat=menu.FlatTiles();const auto old_layers=menu.FlatLayers();
-                    const auto old_size=menu.MenuSize();
+                    const auto old_size=menu.MenuSize();const auto old_opacity=menu.ForegroundOpacity();
                     const auto action=menu.Poll(focused&&!exiting&&!stop_requested.load()&&
                         foreground_pid==GetCurrentProcessId(),
                         (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-                        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0);
+                        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0,runtime.MenuAvailable());
                     runtime.SetFlatLayers(menu.FlatLayers());
                     runtime.SetMenuSize(menu.MenuSize());
+                    runtime.SetForegroundOpacity(menu.ForegroundOpacity());
                     if(action==DaytonaMenuAction::Recenter)runtime.RequestRecenter();
-                    if(DaytonaShouldSaveHud(action,old_flat!=menu.FlatTiles()||old_layers!=menu.FlatLayers()||old_size!=menu.MenuSize(),settings.Enabled(),settings_status)){
-                        const bool saved=settings.Save(menu.FlatTiles(),menu.FlatLayers(),menu.MenuSize());
+                    if(DaytonaShouldSaveHud(action,old_flat!=menu.FlatTiles()||old_layers!=menu.FlatLayers()||old_size!=menu.MenuSize()||old_opacity!=menu.ForegroundOpacity(),settings.Enabled(),settings_status)){
+                        const bool saved=settings.Save(menu.FlatTiles(),menu.FlatLayers(),menu.MenuSize(),menu.ForegroundOpacity());
                         // External mutation/invalid data disables the store. Never offer
                         // a retry that would bypass that original admission fence.
                         settings_status=saved?DaytonaMenuSettingsStatus::Saved:

@@ -187,7 +187,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
     const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false,
-    DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
@@ -308,7 +308,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         show_menu=false;
     }
     PreviewEyePair pair;
-    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested,layers);
+    auto scene_status=live.RenderDetailed(epoch,profile,eyes,extents,pair,flat_tiles,&lease,stop_requested,layers,opacity);
     if(scene_status==DaytonaSceneStatus::Ready&&!live.Valid(lease))scene_status=DaytonaSceneStatus::Expired;
     if(observation)*observation=scene_status;
     // A lost D3D11 device cannot recover by retrying the same renderer.

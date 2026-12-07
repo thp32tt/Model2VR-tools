@@ -12,8 +12,10 @@ struct DaytonaSettingsRead {
     bool v2=false;
     DaytonaMenuSize size=DaytonaMenuSize::Standard;
     bool v3=false;
+    DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full;
+    bool v4=false;
     bool operator==(const DaytonaSettingsRead& other) const noexcept {
-        return kind==other.kind&&flat==other.flat&&crlf==other.crlf&&layers==other.layers&&v2==other.v2&&size==other.size&&v3==other.v3;
+        return kind==other.kind&&flat==other.flat&&crlf==other.crlf&&layers==other.layers&&v2==other.v2&&size==other.size&&v3==other.v3&&opacity==other.opacity&&v4==other.v4;
     }
 };
 // Preserve the original V1 encoding when no layer preference is present.
@@ -54,6 +56,22 @@ inline std::string EncodeDaytonaSettings3(bool flat,DaytonaFlatLayers layers,Day
     std::string out=crlf?"M2VRSETTINGS3\r\n":"M2VRSETTINGS3\n";
     out+=base.substr(base.find('\n')+1);out+=suffix;return out;
 }
+inline constexpr std::string_view DaytonaSettingsOpacityLine(DaytonaForegroundOpacity opacity,bool crlf) noexcept {
+    switch(opacity){
+    case DaytonaForegroundOpacity::Full:return crlf?"fg_opacity=100\r\n":"fg_opacity=100\n";
+    case DaytonaForegroundOpacity::Half:return crlf?"fg_opacity=50\r\n":"fg_opacity=50\n";
+    case DaytonaForegroundOpacity::Quarter:return crlf?"fg_opacity=25\r\n":"fg_opacity=25\n";
+    }
+    return {};
+}
+inline std::string EncodeDaytonaSettings4(bool flat,DaytonaFlatLayers layers,DaytonaMenuSize size,
+    DaytonaForegroundOpacity opacity,bool crlf=false){
+    const auto base=EncodeDaytonaSettings3(flat,layers,size,crlf);
+    const auto suffix=DaytonaSettingsOpacityLine(opacity,crlf);
+    if(base.empty()||suffix.empty())return {};
+    std::string out=crlf?"M2VRSETTINGS4\r\n":"M2VRSETTINGS4\n";
+    out+=base.substr(base.find('\n')+1);out+=suffix;return out;
+}
 inline DaytonaSettingsRead ParseDaytonaSettings(std::string_view s) noexcept {
     for(bool flat:{false,true})for(bool crlf:{false,true}){
         if(s==EncodeDaytonaSettings(flat,DaytonaFlatLayers::Both,false,crlf))
@@ -61,15 +79,23 @@ inline DaytonaSettingsRead ParseDaytonaSettings(std::string_view s) noexcept {
         for(auto layers:{DaytonaFlatLayers::Both,DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background}){
             const auto v2=EncodeDaytonaSettings(flat,layers,true,crlf);
             if(s==v2)return {DaytonaSettingsKind::Valid,flat,crlf,layers,true};
-            const std::string_view header=crlf?"M2VRSETTINGS3\r\n":"M2VRSETTINGS3\n";
+            const std::string_view header3=crlf?"M2VRSETTINGS3\r\n":"M2VRSETTINGS3\n";
+            const std::string_view header4=crlf?"M2VRSETTINGS4\r\n":"M2VRSETTINGS4\n";
+            const bool v4=s.substr(0,header4.size())==header4;
+            const auto header=v4?header4:header3;
             const auto body=v2.substr(v2.find('\n')+1);
             if(s.substr(0,header.size())!=header)continue;
             const auto rest=s.substr(header.size());
             if(rest.substr(0,body.size())!=body)continue;
             const auto tail=rest.substr(body.size());
-            for(auto size:{DaytonaMenuSize::Standard,DaytonaMenuSize::Large,DaytonaMenuSize::Compact})
-                if(tail==DaytonaSettingsSizeLine(size,crlf))
-                    return {DaytonaSettingsKind::Valid,flat,crlf,layers,false,size,true};
+            for(auto size:{DaytonaMenuSize::Standard,DaytonaMenuSize::Large,DaytonaMenuSize::Compact}){
+                const auto size_line=DaytonaSettingsSizeLine(size,crlf);
+                if(!v4&&tail==size_line)return {DaytonaSettingsKind::Valid,flat,crlf,layers,false,size,true};
+                if(v4&&tail.substr(0,size_line.size())==size_line)
+                    for(auto opacity:{DaytonaForegroundOpacity::Full,DaytonaForegroundOpacity::Half,DaytonaForegroundOpacity::Quarter})
+                        if(tail.substr(size_line.size())==DaytonaSettingsOpacityLine(opacity,crlf))
+                            return {DaytonaSettingsKind::Valid,flat,crlf,layers,false,size,false,opacity,true};
+            }
         }
     }
     return {};
@@ -125,15 +151,19 @@ public:
     bool FlatTiles()const noexcept{return state_.kind==DaytonaSettingsKind::Valid&&state_.flat;}
     DaytonaFlatLayers FlatLayers()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.layers:DaytonaFlatLayers::Both;}
     DaytonaMenuSize MenuSize()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.size:DaytonaMenuSize::Standard;}
-    bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaMenuSize size=DaytonaMenuSize::Standard) noexcept {
+    DaytonaForegroundOpacity ForegroundOpacity()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.opacity:DaytonaForegroundOpacity::Full;}
+    bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaMenuSize size=DaytonaMenuSize::Standard,
+        DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full) noexcept {
         try{
-            if(!Enabled())return false;
+            if(!Enabled()||!DaytonaValidOpacity(opacity))return false;
             const auto now=Read(path_);
             if(!(now==state_)){state_={};return false;}
-            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers&&now.size==size)return true;
-            const bool v3=now.v3||size!=DaytonaMenuSize::Standard;
-            const bool v2=!v3&&(now.v2||layers!=DaytonaFlatLayers::Both);
-            const auto data=v3?EncodeDaytonaSettings3(flat,layers,size):std::string(EncodeDaytonaSettings(flat,layers,v2));
+            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers&&now.size==size&&now.opacity==opacity)return true;
+            const bool v4=now.v4||opacity!=DaytonaForegroundOpacity::Full;
+            const bool v3=!v4&&(now.v3||size!=DaytonaMenuSize::Standard);
+            const bool v2=!v4&&!v3&&(now.v2||layers!=DaytonaFlatLayers::Both);
+            const auto data=v4?EncodeDaytonaSettings4(flat,layers,size,opacity):
+                v3?EncodeDaytonaSettings3(flat,layers,size):std::string(EncodeDaytonaSettings(flat,layers,v2));
             if(data.empty())return false;
             std::filesystem::path temp;
             HANDLE file=INVALID_HANDLE_VALUE;
@@ -160,7 +190,7 @@ public:
             if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
                 DeleteFileW(temp.c_str());return false;
             }
-            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2,size,v3};return true;
+            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2,size,v3,opacity,v4};return true;
         }catch(...){return false;}
     }
 };

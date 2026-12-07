@@ -39,6 +39,20 @@ int main(){
     CHECK(ParseDaytonaSettings("M2VRSETTINGS3\nflat_tiles=1\nlayers=both\nmenu_size=large\r\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS3\nflat_tiles=1\nlayers=both\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(!(ParseDaytonaSettings(EncodeDaytonaSettings3(true,Layers::Both,Size::Standard))==ParseDaytonaSettings(EncodeDaytonaSettings(true,Layers::Both,true))));
+    using Opacity=DaytonaForegroundOpacity;
+    CHECK(ParseDaytonaSettings(EncodeDaytonaSettings3(true,Layers::Both,Size::Large)).opacity==Opacity::Full);
+    for(bool flat:{false,true})for(bool crlf:{false,true})
+        for(auto layers:{Layers::Both,Layers::Foreground,Layers::Background})
+            for(auto size:{Size::Standard,Size::Large,Size::Compact})
+                for(auto opacity:{Opacity::Full,Opacity::Half,Opacity::Quarter}){
+                    const auto encoded=EncodeDaytonaSettings4(flat,layers,size,opacity,crlf);
+                    const auto parsed=ParseDaytonaSettings(encoded);
+                    CHECK(parsed.kind==DaytonaSettingsKind::Valid&&parsed.flat==flat&&parsed.crlf==crlf&&parsed.layers==layers&&
+                        parsed.size==size&&parsed.opacity==opacity&&parsed.v4&&!parsed.v3&&!parsed.v2);
+                    CHECK(ParseDaytonaSettings(encoded+"ffb=1\n").kind==DaytonaSettingsKind::Invalid);
+                }
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS4\nflat_tiles=1\nlayers=both\nmenu_size=large\nfg_opacity=75\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS4\nflat_tiles=1\nlayers=both\nmenu_size=large\n").kind==DaytonaSettingsKind::Invalid);
 #ifdef _WIN32
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path()/(L"daytona-vr-settings-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
@@ -93,6 +107,17 @@ int main(){
     {std::ofstream out(size_path,std::ios::binary|std::ios::trunc);out<<EncodeDaytonaSettings3(false,Layers::Both,Size::Standard,true);}
     CHECK(!size_reload.Save(true,Layers::Both,Size::Large)&&!size_reload.Enabled());
     CHECK(fs::remove(size_path));
+    const auto opacity_path=root/L"opacity.txt";
+    DaytonaVrSettingsStore opacity_store(opacity_path);
+    CHECK(opacity_store.Save(true,Layers::Both,Size::Large,Opacity::Half));
+    DaytonaVrSettingsStore opacity_reload(opacity_path);
+    CHECK(opacity_reload.ForegroundOpacity()==Opacity::Half&&opacity_reload.MenuSize()==Size::Large);
+    CHECK(opacity_reload.Save(false,Layers::Both,Size::Standard,Opacity::Full));
+    {std::ifstream in(opacity_path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw==EncodeDaytonaSettings4(false,Layers::Both,Size::Standard,Opacity::Full));}
+    {std::ofstream out(opacity_path,std::ios::binary|std::ios::trunc);out<<EncodeDaytonaSettings4(false,Layers::Both,Size::Standard,Opacity::Full,true);}
+    CHECK(!opacity_reload.Save(true,Layers::Both,Size::Large,Opacity::Quarter)&&!opacity_reload.Enabled());
+    CHECK(fs::remove(opacity_path));
     unsigned files=0;for(const auto& entry:fs::directory_iterator(root)){(void)entry;++files;}CHECK(files==1);
 #endif
     return 0;

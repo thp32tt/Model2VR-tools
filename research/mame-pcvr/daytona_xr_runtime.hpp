@@ -71,6 +71,7 @@ class DaytonaXrRuntime {
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
     bool menu_only_=false,exclusive_menu_=false;
     DaytonaFlatLayers flat_layers_=DaytonaFlatLayers::Both;
+    DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
     DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
@@ -315,6 +316,10 @@ public:
     }
     void SetFlatLayers(DaytonaFlatLayers layers) noexcept {if(Owner())flat_layers_=layers;}
     void SetMenuSize(DaytonaMenuSize size) noexcept {if(Owner())menu_.SetSize(size);}
+    bool MenuAvailable()const noexcept{return Owner()&&menu_.IsOpen();}
+    void SetForegroundOpacity(DaytonaForegroundOpacity opacity) noexcept {
+        if(Owner()&&DaytonaValidOpacity(opacity)){foreground_opacity_=opacity;menu_.SetForegroundOpacity(opacity);}
+    }
     bool RequestRecenter(){if(menu_only_||!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
@@ -375,7 +380,7 @@ public:
                 flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_);
+                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_);
         if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
             last_menu_tracking_=menu_tracking.status;
             if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)

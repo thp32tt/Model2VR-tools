@@ -44,7 +44,7 @@ int main(){
     if(visible||denied!=2)return 8;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
-    if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.MenuReady()||runtime.Focused()||runtime.RequestRecenter()||
+    if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.MenuReady()||runtime.MenuAvailable()||runtime.Focused()||runtime.RequestRecenter()||
        runtime.RequestExit()||runtime.Tick()!=DaytonaRuntimeTick::Error||mailbox.ProducerEpoch()!=0)return 2;
     runtime.Close();runtime.Close();
     // Close is terminal for this owner object. Reopening requires a fresh runtime.

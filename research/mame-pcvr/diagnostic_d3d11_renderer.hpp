@@ -20,6 +20,7 @@ struct PreviewEyePair {
     unsigned width=0,height=0;
     bool layer_composited=false;
     DaytonaFlatLayers flat_layers=DaytonaFlatLayers::Both;
+    DaytonaForegroundOpacity foreground_opacity=DaytonaForegroundOpacity::Full;
     DaytonaEyeExtents extents{};
     std::array<ComPtr<ID3D11Texture2D>,2> colors{};
 };
@@ -250,14 +251,21 @@ float4 PS(P p):SV_Target {
                 "PS","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,ps.GetAddressOf(),nullptr))||
            FAILED(device_->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,plane_vs_.ReleaseAndGetAddressOf()))||
            FAILED(device_->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,plane_ps_.ReleaseAndGetAddressOf())))return false;
+        D3D11_BLEND_DESC blend{};
+        auto& rt=blend.RenderTarget[0];
+        rt.BlendEnable=TRUE;rt.SrcBlend=D3D11_BLEND_BLEND_FACTOR;rt.DestBlend=D3D11_BLEND_INV_BLEND_FACTOR;
+        rt.BlendOp=D3D11_BLEND_OP_ADD;rt.SrcBlendAlpha=D3D11_BLEND_ONE;rt.DestBlendAlpha=D3D11_BLEND_ZERO;
+        rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        if(FAILED(device_->CreateBlendState(&blend,foreground_blend_.ReleaseAndGetAddressOf())))return false;
         ready_=true;return true;
     }
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
         return Render(p,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
     }
     bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
-                const DaytonaRenderAdmission& admit={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
-        if(!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
+                const DaytonaRenderAdmission& admit={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
+                DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
+        if(!DaytonaValidOpacity(opacity)||!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
         for(const auto& e:extents)
             if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
         // Preflight and allocate both eyes before drawing; old output stays
@@ -268,7 +276,7 @@ float4 PS(P p):SV_Target {
         if(extents[0].width==extents[1].width&&extents[0].height==extents[1].height){
             candidate.width=extents[0].width;candidate.height=extents[0].height;
         }
-        candidate.layer_composited=composite_layers;candidate.flat_layers=layers;
+        candidate.layer_composited=composite_layers;candidate.flat_layers=layers;candidate.foreground_opacity=opacity;
         std::array<ComPtr<ID3D11RenderTargetView>,2> rt;
         std::array<ComPtr<ID3D11DepthStencilView>,2> ds;
         std::array<ComPtr<ID3D11Buffer>,2> vb;
@@ -347,7 +355,14 @@ float4 PS(P p):SV_Target {
             context_->PSSetShader(plane_ps_.Get(),nullptr,0);
             ID3D11ShaderResourceView* plane=planes[layer].Get();
             context_->PSSetShaderResources(0,1,&plane);
+            if(layer==1&&opacity!=DaytonaForegroundOpacity::Full){
+                const float f=DaytonaOpacityFactor(opacity),factors[4]={f,f,f,f};
+                context_->OMSetBlendState(foreground_blend_.Get(),factors,0xffffffffu);
+            }
             context_->Draw(3,0);
+            // Never leak optional foreground blending into background or
+            // geometry of the other eye.
+            context_->OMSetBlendState(nullptr,nullptr,0xffffffffu);
         };
         const float clear[4]={0,0,0,1};
         const UINT stride=sizeof(PreviewVertex),offset=0;
@@ -383,6 +398,7 @@ private:
     ComPtr<ID3D11InputLayout> layout_;
     ComPtr<ID3D11RasterizerState> raster_;
     ComPtr<ID3D11DepthStencilState> order_;
+    ComPtr<ID3D11BlendState> foreground_blend_;
     bool ready_=false;
 };
 }

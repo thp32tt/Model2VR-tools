@@ -83,6 +83,23 @@ inline constexpr DaytonaMenuSize DaytonaNextMenuSize(DaytonaMenuSize size) noexc
 inline constexpr float DaytonaMenuWidthMetres(DaytonaMenuSize size) noexcept {
     return size==DaytonaMenuSize::Large?1.45f:size==DaytonaMenuSize::Compact?0.85f:1.15f;
 }
+// Foreground-only flat tile opacity. Original 3D painter order and the
+// background plane do not participate in this optional blend.
+enum class DaytonaForegroundOpacity { Full, Half, Quarter };
+inline constexpr bool DaytonaValidOpacity(DaytonaForegroundOpacity value) noexcept {
+    return value==DaytonaForegroundOpacity::Full||value==DaytonaForegroundOpacity::Half||value==DaytonaForegroundOpacity::Quarter;
+}
+inline constexpr float DaytonaOpacityFactor(DaytonaForegroundOpacity value) noexcept {
+    return value==DaytonaForegroundOpacity::Half?.5f:value==DaytonaForegroundOpacity::Quarter?.25f:1.f;
+}
+inline constexpr DaytonaForegroundOpacity DaytonaNextOpacity(DaytonaForegroundOpacity value) noexcept {
+    return value==DaytonaForegroundOpacity::Full?DaytonaForegroundOpacity::Half:
+        value==DaytonaForegroundOpacity::Half?DaytonaForegroundOpacity::Quarter:DaytonaForegroundOpacity::Full;
+}
+inline constexpr std::string_view DaytonaOpacityLabel(DaytonaForegroundOpacity value) noexcept {
+    return value==DaytonaForegroundOpacity::Half?"ALT+SHIFT+F11 FG OPACITY: 50":
+        value==DaytonaForegroundOpacity::Quarter?"ALT+SHIFT+F11 FG OPACITY: 25":"ALT+SHIFT+F11 FG OPACITY: 100";
+}
 enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
 inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
     DaytonaMenuSettingsStatus status) noexcept {
@@ -94,19 +111,31 @@ class DaytonaVrMenuState {
     bool armed_=false,visible_=false,flat_=false;
     DaytonaFlatLayers layers_=DaytonaFlatLayers::Both;
     DaytonaMenuSize size_=DaytonaMenuSize::Standard;
+    DaytonaForegroundOpacity opacity_=DaytonaForegroundOpacity::Full;
     const bool preflight_;
     bool initial_display_pending_;
 public:
     explicit DaytonaVrMenuState(bool initial_flat=false,bool preflight=false,
         DaytonaFlatLayers initial_layers=DaytonaFlatLayers::Both,
-        DaytonaMenuSize initial_size=DaytonaMenuSize::Standard) noexcept:
-        flat_(initial_flat),layers_(initial_layers),size_(initial_size),preflight_(preflight),initial_display_pending_(preflight){}
+        DaytonaMenuSize initial_size=DaytonaMenuSize::Standard,
+        DaytonaForegroundOpacity initial_opacity=DaytonaForegroundOpacity::Full) noexcept:
+        flat_(initial_flat),layers_(initial_layers),size_(initial_size),opacity_(initial_opacity),preflight_(preflight),initial_display_pending_(preflight){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}
     DaytonaMenuSize MenuSize() const noexcept {return size_;}
-    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false) noexcept {
+    DaytonaForegroundOpacity ForegroundOpacity() const noexcept {return opacity_;}
+    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false,bool menu_available=true) noexcept {
         if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
+        // When the optional quad could not be created, preserve the
+        // independent recenter shortcut but never edit an invisible menu.
+        if(!menu_available){
+            visible_=false;
+            if(!f11){armed_=true;return DaytonaMenuAction::None;}
+            if(!armed_)return DaytonaMenuAction::None;
+            armed_=false;
+            return ctrl&&!shift&&!alt&&!preflight_?DaytonaMenuAction::Recenter:DaytonaMenuAction::None;
+        }
         // Explicit VRMenu shows the first eligible quad. A held startup key
         // is not a new control action; focus loss still closes the menu.
         if(initial_display_pending_){
@@ -121,8 +150,9 @@ public:
             // Explicit, focus/release-gated reset of display preferences
             // only. Never alter the calibrated camera or wheel profile.
             if(shift){
-                if(!ctrl)return DaytonaMenuAction::None;
+                if(!ctrl){opacity_=DaytonaNextOpacity(opacity_);return DaytonaMenuAction::Changed;}
                 flat_=false;layers_=DaytonaFlatLayers::Both;size_=DaytonaMenuSize::Standard;
+                opacity_=DaytonaForegroundOpacity::Full;
                 return DaytonaMenuAction::Changed;
             }
             if(ctrl)size_=DaytonaNextMenuSize(size_);
@@ -166,7 +196,8 @@ inline std::array<std::uint8_t,7> DaytonaMenuGlyph(char ch){
 inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneStatus status=DaytonaSceneStatus::NotEvaluated,
     DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly,
     DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
-    DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
+    DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
+    DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -187,6 +218,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
         }
     };
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
+    text(DaytonaOpacityLabel(opacity),24,48,2,{144,224,237});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
     text("CTRL+ALT+F11 SIZE",394,82,2,{144,224,237});
     const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;

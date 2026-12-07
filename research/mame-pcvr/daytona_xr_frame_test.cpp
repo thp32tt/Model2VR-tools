@@ -656,6 +656,27 @@ int main(){
             c->Unmap(split_readback.Get(),0);CHECK(matches);
         }
     }
+    // Check the real final eye textures, foreground-only blend and
+    // opaque alpha. Full opacity must recover after the reduced setting.
+    using Opacity=DaytonaForegroundOpacity;
+    for(auto opacity:{Opacity::Half,Opacity::Quarter,Opacity::Full}){
+        CHECK(fresh(split_frame++,resumed_epoch,true));count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,true,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,DaytonaFlatLayers::Both,opacity)==DaytonaXrResult::Submitted);
+        CHECK(count==10&&submitted==1);
+        const float factor=DaytonaOpacityFactor(opacity);
+        const std::array<int,3> bg{17,34,51},fg{210,12,34};
+        for(unsigned e=0;e<2;++e){
+            c->CopyResource(split_readback.Get(),tex[e].Get());
+            D3D11_MAPPED_SUBRESOURCE read{};
+            CHECK(SUCCEEDED(c->Map(split_readback.Get(),0,D3D11_MAP_READ,0,&read)));
+            const auto* bytes=static_cast<const std::uint8_t*>(read.pData);
+            bool matches=bytes[3]==255;
+            for(unsigned channel=0;channel<3;++channel)
+                matches=matches&&std::abs(float(bytes[channel])-(bg[channel]*(1.f-factor)+fg[channel]*factor))<=1.f;
+            c->Unmap(split_readback.Get(),0);CHECK(matches);
+        }
+    }
     box.Unsubscribe(resumed_epoch);
     return 0;
 }

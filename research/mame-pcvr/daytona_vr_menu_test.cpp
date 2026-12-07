@@ -61,7 +61,10 @@ int main(){
     CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Foreground&&split.FlatTiles());
     CHECK(split.Poll(true,true,false,false,true)==Action::None);
     split.Poll(true,false,false,false);
-    CHECK(split.Poll(true,true,false,true,true)==Action::None&&split.FlatLayers()==DaytonaFlatLayers::Foreground);
+    CHECK(split.Poll(true,true,false,true,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Foreground);
+    using Opacity=DaytonaForegroundOpacity;
+    CHECK(split.ForegroundOpacity()==Opacity::Half);
+    CHECK(split.Poll(true,true,false,true,true)==Action::None);
     split.Poll(true,false,false,false);
     CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Background);
     split.Poll(true,false,false,false);
@@ -112,6 +115,32 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4);
         if(y<148||y>=162)CHECK(fg_only[i]==bg_only[i]&&fg_only[i]==both_layers[i]);
     }
+    const auto half=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Half);
+    CHECK(half!=both_layers&&DaytonaOpacityFactor(Opacity::Half)==.5f&&DaytonaOpacityFactor(Opacity::Quarter)==.25f);
+    for(std::size_t i=0;i<half.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4);
+        if(y<48||y>=62)CHECK(half[i]==both_layers[i]);
+    }
+    DaytonaVrMenuState opacity(true,false,DaytonaFlatLayers::Both,Size::Standard,Opacity::Half);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,false,true,true)==Action::None&&opacity.ForegroundOpacity()==Opacity::Half);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,false,false)==Action::Changed);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,false,true,true)==Action::Changed&&opacity.ForegroundOpacity()==Opacity::Quarter);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,false,true,true)==Action::Changed&&opacity.ForegroundOpacity()==Opacity::Full);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,false,true,true)==Action::Changed&&opacity.ForegroundOpacity()==Opacity::Half);
+    opacity.Poll(true,false,false,false);
+    CHECK(opacity.Poll(true,true,true,true,true)==Action::Changed&&opacity.ForegroundOpacity()==Opacity::Full);
+    opacity.Poll(true,false,false,false,false,false);
+    CHECK(!opacity.Visible()&&opacity.Poll(true,true,false,false,false,false)==Action::None);
+    opacity.Poll(true,false,false,false,false,false);
+    CHECK(opacity.Poll(true,true,false,true,true,false)==Action::None&&opacity.ForegroundOpacity()==Opacity::Full);
+    opacity.Poll(true,false,false,false,false,false);
+    CHECK(opacity.Poll(true,true,true,false,false,false)==Action::Recenter&&!opacity.Visible());
     auto off=BuildDaytonaMenuPixels(false),on=BuildDaytonaMenuPixels(true);
     CHECK(off.size()==DaytonaMenuWidth*DaytonaMenuHeight*4&&off.size()==on.size()&&off!=on);
     CHECK(off[0]==25&&off[1]==69&&off[2]==88&&off[3]==255);
