@@ -98,7 +98,8 @@ double Deadzone(const std::string& text){
     in>>std::ws;Require(in.eof(),"invalid deadzone argument");return value;
 }
 std::string Build(const Trace& t,const std::array<std::string,15>& args,
-                  const std::optional<std::array<double,3>>& deadzones,bool release_neutral){
+                  const std::optional<std::array<double,3>>& deadzones,bool release_neutral,
+                  const std::optional<std::array<unsigned,2>>& pedal_release_rows){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -107,6 +108,18 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
         Require(seq>0&&seq<=t.rows.size()&&seqs.insert(seq).second,"sample rows must be distinct valid sequence numbers");
         const auto& r=t.rows[seq-1];Require(r.live&&(r.available&mask)==mask,"sample lacks all selected axes");
         Require(!i||r.segment==sample[0]->segment,"samples cross device loss");sample[i]=&r;}
+    // Legacy captures use the common center/released row. Optionally take
+    // two additional independently labelled release observations in the
+    // same live device segment, without changing the production profile.
+    std::array<const Row*,2> released{sample[1],sample[1]};
+    if(pedal_release_rows)for(unsigned i=0;i<released.size();++i){
+        const auto seq=(*pedal_release_rows)[i];
+        Require(seq>0&&seq<=t.rows.size()&&seqs.insert(seq).second,"pedal release rows must be distinct valid sequence numbers");
+        const auto& r=t.rows[seq-1];
+        Require(r.live&&(r.available&mask)==mask&&r.segment==sample[0]->segment,
+            "pedal release rows must share the live calibration segment and selected axes");
+        released[i]=&r;
+    }
     const auto left=sample[0]->axes[axis[0]],center=sample[1]->axes[axis[0]],right=sample[2]->axes[axis[0]];
     std::array<int,7> buttons{};std::set<int> used;
     for(unsigned i=0;i<7;++i){const int b=Number<int>(args[8+i]);buttons[i]=b;
@@ -137,8 +150,8 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     }
     std::ostringstream out;out.imbue(std::locale::classic());out<<t.id<<'\n'<<axis[0]<<' '<<axis[1]<<' '<<axis[2]<<'\n'
         <<std::min(left,right)<<' '<<center<<' '<<std::max(left,right)<<' '<<(left>right?1:0)<<' '
-        <<sample[1]->axes[axis[1]]<<' '<<sample[3]->axes[axis[1]]<<' '
-        <<sample[1]->axes[axis[2]]<<' '<<sample[4]->axes[axis[2]]<<'\n';
+        <<released[0]->axes[axis[1]]<<' '<<sample[3]->axes[axis[1]]<<' '
+        <<released[1]->axes[axis[2]]<<' '<<sample[4]->axes[axis[2]]<<'\n';
     for(auto b:buttons)out<<b<<' ';
     out<<'\n';
     if(deadzones)out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10)
@@ -215,8 +228,9 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
+        Require(argc>=18&&argc<=26,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row]");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
+        std::optional<std::array<unsigned,2>> pedal_release_rows;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);
             if(option=="--deadzone"&&!deadzones){
@@ -225,11 +239,17 @@ template<class Char> int Run(int argc,Char** argv){
                     Deadzone(std::filesystem::path(argv[i+1]).string()),Deadzone(std::filesystem::path(argv[i+2]).string())};
                 i+=3;
             }else if(option=="--hpattern-release-neutral"&&!release_neutral)release_neutral=true;
-            else Require(false,"unknown or duplicate calibration option");
+            else if(option=="--pedal-release-rows"&&!pedal_release_rows){
+                Require(i+2<=argc,"missing pedal release row numbers");
+                pedal_release_rows=std::array<unsigned,2>{
+                    Number<unsigned>(std::filesystem::path(argv[i]).string()),
+                    Number<unsigned>(std::filesystem::path(argv[i+1]).string())};
+                i+=2;
+            }else Require(false,"unknown or duplicate calibration option");
         }
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
-        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral));
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral,pedal_release_rows));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }
