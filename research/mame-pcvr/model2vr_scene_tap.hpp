@@ -81,6 +81,29 @@ public:
         }
         try{
             if(live_&&!live_preclip_){
+                // Match the native bridge contract before publishing into
+                // the source mailbox. A malformed clipped fallback must
+                // not evict the previous complete scene merely to be
+                // rejected later by the DLL. Keep the desktop and optional
+                // diagnostic traversal independent.
+                bool valid=bucket>=0&&bucket<=65535&&window>=0&&window<=255&&
+                    static_cast<unsigned>(p.luma)<=255&&
+                    DaytonaWindowDataValid(p.viewport,p.center)&&
+                    DaytonaGeometrySourceValid(p.model2vr_source);
+                for(unsigned i=0;i<4;++i)
+                    valid=valid&&static_cast<unsigned>(p.texheader[i])<=65535;
+                for(unsigned i=0;i<p.num_vertices;++i){
+                    const auto& v=p.v[i];
+                    for(float value:{v.x,v.y,v.p[0],v.p[1],v.p[2]})
+                        valid=valid&&std::abs(value)<=1e12f;
+                }
+                if(!live_->polygons.empty()){
+                    const auto& prev=live_->polygons.back();
+                    valid=valid&&(window<prev.window||(window==prev.window&&bucket>=prev.bucket));
+                }
+                if(!valid)live_.reset();
+            }
+            if(live_&&!live_preclip_){
                 LivePolygon poly;
                 poly.bucket=bucket;poly.window=window;poly.lod=p.texlod;poly.luma=p.luma;
                 poly.corners=p.num_vertices;poly.source=p.model2vr_source;

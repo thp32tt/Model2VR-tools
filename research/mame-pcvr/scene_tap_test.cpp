@@ -61,7 +61,7 @@ int main(){
         first->polygons[0].vertices[0].x!=-20||first->polygons[0].vertices[1].z!=10||
         first->polygons[0].vertices[1].u!=8||first->polygons[0].vertices[2].v!=8||first->background[0]!=0x11||
         first->foreground[3]!=255)return 6;
-    model2vr_mame::SceneFrame invalid(43,0,0,0,0,495,383);
+    model2vr_mame::SceneFrame invalid(43,0,0,0,0,495,383,true,true);
     invalid.PolygonBeforeProjection(p,2,1);
     p.v[0].p[0]=std::numeric_limits<float>::infinity();
     invalid.PolygonBeforeProjection(p,3,1);
@@ -81,6 +81,29 @@ int main(){
     auto last=mailbox.Acquire(epoch,std::chrono::seconds(5));
     if(!last||last->frame!=49||first->frame!=42||first->polygons.size()!=3||
         mailbox.Acquire(epoch,std::chrono::milliseconds(0)))return 8;
+    // Each rejected candidate contains an initial valid polygon and all
+    // materials/planes, so failure proves clipped production admission,
+    // not a missing resource. The previous complete snapshot stays live.
+    for(unsigned i=0;i<5;++i){
+        SceneFrame bad(50+i,0,0,0,0,1,1,true,true);
+        bad.Plane(Bitmap{},false);
+        bad.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+        bad.PolygonBeforeProjection(p,2,1);
+        Poly corrupt=p;
+        if(i==0)corrupt.center[1]=2048;
+        if(i==1)corrupt.model2vr_source.focus_x=1;
+        if(i==2)corrupt.texheader[0]=65536;
+        if(i==3)corrupt.v[0].x=1e13f;
+        bad.PolygonBeforeProjection(corrupt,i==4?1:3,1);
+        bad.Plane(Bitmap{true},true);bad.Finish();
+        if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=last)return 11;
+    }
+    SceneFrame recovered(55,0,0,0,0,1,1,true,true);
+    recovered.Plane(Bitmap{},false);
+    recovered.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    recovered.PolygonBeforeProjection(p,2,1);recovered.Plane(Bitmap{true},true);recovered.Finish();
+    auto fresh=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(!fresh||fresh->frame!=55||fresh->polygons.size()!=1)return 12;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();
