@@ -69,7 +69,7 @@ class DaytonaXrRuntime {
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
-    bool menu_only_=false,exclusive_menu_=false;
+    bool menu_only_=false,exclusive_menu_=false,last_menu_submitted_=false;
     DaytonaFlatLayers flat_layers_=DaytonaFlatLayers::Both;
     DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
@@ -88,7 +88,7 @@ class DaytonaXrRuntime {
     std::unique_ptr<DaytonaLiveRenderer> live_;
     bool Owner()const{return std::this_thread::get_id()==owner_;}
     void RevokeScene(){if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
-    bool Fail(){error_=true;RevokeScene();return false;}
+    bool Fail(){error_=true;last_menu_submitted_=false;RevokeScene();return false;}
     bool CreateGraphics(){
         PFN_xrGetD3D11GraphicsRequirementsKHR requirements=nullptr;
         if(XR_FAILED(xrGetInstanceProcAddr(instance_,"xrGetD3D11GraphicsRequirementsKHR",
@@ -191,6 +191,7 @@ class DaytonaXrRuntime {
                          <<" -> "<<DaytonaXrSessionStateLabel(e.state)<<"; software evidence only\n";
             state_=e.state;
             controls_boundary_.Observe(state_);
+            if(state_!=XR_SESSION_STATE_FOCUSED)last_menu_submitted_=false;
             switch(SessionAction(state_,running_)){
             case DaytonaSessionAction::Begin:{
                 // A late READY after an explicit shutdown must never create
@@ -216,7 +217,7 @@ class DaytonaXrRuntime {
         }
         // Bounded polling stopped with unknown pending lifecycle/space
         // events. Revoke all current DLL snapshots and leases before retry.
-        RevokeScene();controls_boundary_.Invalidate();
+        RevokeScene();controls_boundary_.Invalidate();last_menu_submitted_=false;
         return true;
     }
 public:
@@ -317,6 +318,8 @@ public:
     void SetFlatLayers(DaytonaFlatLayers layers) noexcept {if(Owner())flat_layers_=layers;}
     void SetMenuSize(DaytonaMenuSize size) noexcept {if(Owner())menu_.SetSize(size);}
     bool MenuAvailable()const noexcept{return Owner()&&menu_.IsOpen();}
+    // Software end-frame evidence only; never a physical headset PASS.
+    bool MenuSubmitted()const noexcept{return Focused()&&last_menu_submitted_;}
     void SetForegroundOpacity(DaytonaForegroundOpacity opacity) noexcept {
         if(Owner()&&DaytonaValidOpacity(opacity)){foreground_opacity_=opacity;menu_.SetForegroundOpacity(opacity);}
     }
@@ -324,7 +327,7 @@ public:
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
         if(exit_requested_||exit_)return true;
-        exit_requested_=true;
+        exit_requested_=true;last_menu_submitted_=false;
         // Revoke scene ownership before the runtime exit call, not after
         // STOPPING. Tick drains the still-running session with zero layers.
         RevokeScene();
@@ -342,6 +345,7 @@ public:
             if(!RequestExit())return DaytonaRuntimeTick::Error;
         }
         if(exit_||events_pending_||!running_||exit_requested_){
+            last_menu_submitted_=false;
             controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
             last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
         }
@@ -367,6 +371,9 @@ public:
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
+        // The preceding controls consumed only the previous successful quad.
+        // Every new frame starts without admission, including hidden/empty frames.
+        last_menu_submitted_=false;
         // A settings save or foreground query can block. Honour a stop before
         // starting another game frame or allowing new producer work.
         if(stop_requested&&stop_requested->load()){
@@ -377,10 +384,10 @@ public:
         DaytonaMenuTracking menu_tracking{};
         const auto result=menu_only_?
             SubmitDaytonaXrMenuFrame(DaytonaXrCalls{},session_,local_,menu_,context_.Get(),
-                flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_):
+                flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_,&last_menu_submitted_):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_);
+                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_);
         if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
             last_menu_tracking_=menu_tracking.status;
             if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)
@@ -415,7 +422,7 @@ public:
         context_.Reset();device_.Reset();
         if(instance_)xrDestroyInstance(instance_);
         instance_=XR_NULL_HANDLE;system_=XR_NULL_SYSTEM_ID;
-        running_=false;state_=XR_SESSION_STATE_UNKNOWN;exit_=true;
+        running_=false;state_=XR_SESSION_STATE_UNKNOWN;exit_=true;last_menu_submitted_=false;
     }
 };
 }

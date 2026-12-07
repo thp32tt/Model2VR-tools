@@ -144,7 +144,8 @@ inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession sessio
 inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace local,
     DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
     const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr,
-    DaytonaFlatLayers layers=DaytonaFlatLayers::Both){
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,bool* menu_submitted=nullptr){
+    if(menu_submitted)*menu_submitted=false;
     if(observed)*observed={};
     if(!session||!local||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
@@ -177,6 +178,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
         else {end.layerCount=1;end.layers=&layer;}
     }
     if(xr.end_frame(session,&end)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    if(menu_submitted&&result==DaytonaXrResult::MenuOnly&&!cancelled())*menu_submitted=true;
     if(observed&&result!=DaytonaXrResult::SessionError&&!cancelled())*observed=tracking;
     return result;
 }
@@ -187,7 +189,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     XrSpace recenter_view=XR_NULL_HANDLE,XrPosef* recentered_anchor=nullptr,DaytonaRecenterSchedule* recenter_pending=nullptr,
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
     const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false,
-    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
+    bool* menu_submitted=nullptr){
+    if(menu_submitted)*menu_submitted=false;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
@@ -234,12 +238,14 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             if(observation)*observation=DaytonaSceneStatus::Expired;
         }
         if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-        if(menu_ready&&result!=DaytonaXrResult::SessionError){
+        const bool quad_included=menu_ready&&result!=DaytonaXrResult::SessionError;
+        if(quad_included){
             layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu_layer);
             if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::MenuOnly;
         }
         info.layers=info.layerCount?layers:nullptr;
         if(xr.end_frame(session,&info)!=XR_SUCCESS)result=DaytonaXrResult::SessionError;
+        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!cancelled())*menu_submitted=true;
         // A ready render is not a usable projection after a fatal XR
         // acquire/release/end error. Do not log Ready on that failed frame.
         if(result==DaytonaXrResult::SessionError&&observation&&

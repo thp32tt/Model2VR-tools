@@ -125,7 +125,9 @@ public:
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}
     DaytonaMenuSize MenuSize() const noexcept {return size_;}
     DaytonaForegroundOpacity ForegroundOpacity() const noexcept {return opacity_;}
-    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false,bool menu_available=true) noexcept {
+    // Menu edits require successful previous-frame software submission;
+    // opening/closing and independent recenter do not require a visible quad.
+    DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false,bool menu_available=true,bool menu_submitted=false) noexcept {
         if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
         // When the optional quad could not be created, preserve the
         // independent recenter shortcut but never edit an invisible menu.
@@ -146,7 +148,7 @@ public:
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
         if(alt){
-            if(!visible_)return DaytonaMenuAction::None;
+            if(!visible_||!menu_submitted)return DaytonaMenuAction::None;
             // Explicit, focus/release-gated reset of display preferences
             // only. Never alter the calibrated camera or wheel profile.
             if(shift){
@@ -159,9 +161,9 @@ public:
             else layers_=DaytonaNextFlatLayers(layers_);
             return DaytonaMenuAction::Changed;
         }
-        if(ctrl&&shift)return visible_?DaytonaMenuAction::RetrySave:DaytonaMenuAction::None;
+        if(ctrl&&shift)return visible_&&menu_submitted?DaytonaMenuAction::RetrySave:DaytonaMenuAction::None;
         if(ctrl)return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
-        if(shift){if(!visible_)return DaytonaMenuAction::None;flat_=!flat_;}
+        if(shift){if(!visible_||!menu_submitted)return DaytonaMenuAction::None;flat_=!flat_;}
         else visible_=!visible_;
         return DaytonaMenuAction::Changed;
     }

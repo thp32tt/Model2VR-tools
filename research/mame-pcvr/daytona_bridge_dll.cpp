@@ -59,7 +59,8 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                     const auto action=menu.Poll(focused&&!exiting&&!stop_requested.load()&&
                         foreground_pid==GetCurrentProcessId(),
                         (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
-                        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0,runtime.MenuAvailable());
+                        (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0,
+                        runtime.MenuAvailable(),runtime.MenuSubmitted());
                     runtime.SetFlatLayers(menu.FlatLayers());
                     runtime.SetMenuSize(menu.MenuSize());
                     runtime.SetForegroundOpacity(menu.ForegroundOpacity());

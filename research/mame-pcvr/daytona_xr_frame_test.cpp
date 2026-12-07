@@ -289,10 +289,12 @@ int main(){
     // but never acquires game eye images or submits a projection.
     CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     DaytonaMenuTracking menu_tracking;
+    bool quad_submitted=false;
     using Track=DaytonaMenuTrackingStatus;
     count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
-    CHECK(menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==64);
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::MenuOnly);
+    CHECK(quad_submitted&&menu_tracking.status==Track::Tracked&&menu_tracking.gap_mm==64);
     CHECK(count==7&&submitted==1&&calls[0]==1&&calls[1]==2&&calls[2]==3&&
         calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
     count=0;
@@ -361,9 +363,10 @@ int main(){
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
     locate_view_count=2;
-    cancel_frame.store(false);cancel_on_call=3;count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
-    CHECK(cancel_frame.load()&&count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
+    cancel_frame.store(false);cancel_on_call=3;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::Empty);
+    CHECK(!quad_submitted&&cancel_frame.load()&&count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
     // Cancel during the menu wait: release the acquired image, no upload
     // cache may survive. Identical old content must acquire again.
     cancel_frame.store(false);cancel_on_call=12;count=0;
@@ -375,9 +378,10 @@ int main(){
     cancel_frame.store(false);cancel_on_call=13;count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(cancel_frame.load()&&count==7&&submitted==0&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);
-    cancel_on_call=0;cancel_frame.store(false);count=0;
-    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,false,nullptr,&menu_tracking)==DaytonaXrResult::Empty);
-    CHECK(count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
+    cancel_on_call=0;cancel_frame.store(false);count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,false,nullptr,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::Empty);
+    CHECK(!quad_submitted&&count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
     begin_result=XR_FRAME_DISCARDED;count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,nullptr,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(count==3&&submitted==0&&calls[2]==10&&menu_tracking.status==Track::Unobserved);
@@ -386,10 +390,11 @@ int main(){
     count=0;CHECK(fresh(8));
     // F11 upload follows the same timeout contract; retry without reacquire.
     timeout_chain=menu_chain;timeouts_remaining=1;
-    DaytonaSceneStatus observation{};
+    DaytonaSceneStatus observation{};quad_submitted=false;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation)==DaytonaXrResult::Submitted);
-    CHECK(observation==DaytonaSceneStatus::Ready);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(quad_submitted&&observation==DaytonaSceneStatus::Ready);
     CHECK(count==14&&submitted==2&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==13&&calls[13]==10);
     timeout_chain=XR_NULL_HANDLE;
     // One-layer runtime: F11 replaces projection, with no game eye acquire.
@@ -401,10 +406,11 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
-    count=0;box.InvalidateTimeline();CHECK(fresh(8));
+    count=0;box.InvalidateTimeline();CHECK(fresh(8));quad_submitted=true;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,false,&observation,nullptr,true)==DaytonaXrResult::Submitted);
-    CHECK(observation==DaytonaSceneStatus::Ready&&count==10&&submitted==1);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,false,&observation,nullptr,true,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(!quad_submitted&&observation==DaytonaSceneStatus::Ready&&count==10&&submitted==1);
     menu_desc.Usage=D3D11_USAGE_STAGING;menu_desc.BindFlags=0;menu_desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     ComPtr<ID3D11Texture2D> menu_readback;
     CHECK(SUCCEEDED(d->CreateTexture2D(&menu_desc,nullptr,menu_readback.GetAddressOf())));
@@ -455,10 +461,11 @@ int main(){
     CHECK(count==4&&submitted==1&&calls[3]==10);
     menu.Close();
     CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
-    timeout_chain=menu_chain;timeouts_remaining=DaytonaImageWaitAttempts;count=0;
+    timeout_chain=menu_chain;timeouts_remaining=DaytonaImageWaitAttempts;count=0;quad_submitted=true;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
-        XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::SessionError);
-    CHECK(count==8&&submitted==0&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==12&&calls[7]==10);
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,nullptr,nullptr,false,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::SessionError);
+    CHECK(!quad_submitted&&count==8&&submitted==0&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==12&&calls[7]==10);
     timeout_chain=XR_NULL_HANDLE;menu.Close();
     // The sRGB-only fallback must work in the actual frame and menu caller,
     // with concrete or typeless runtime images. Mismatched concrete format
