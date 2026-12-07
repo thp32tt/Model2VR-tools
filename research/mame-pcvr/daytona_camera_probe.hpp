@@ -84,8 +84,7 @@ public:
         // before narrowing or sealing. One unrepresentable group must
         // discard only this parse, never poison the earlier capture.
         // Inverted/degenerate but representable windows remain evidence.
-        for(unsigned i=0;i<4;++i)if(view[i]<-2048||view[i]>2047){Invalidate();return;}
-        for(unsigned i=0;i<2;++i)if(center[i]<-2048||center[i]>2047){Invalidate();return;}
+        if(!DaytonaWindowDataValid(view,center)){Invalidate();return;}
         Group g;g.window=window;g.kind=source.kind;g.fx=source.focus_x;g.fy=source.focus_y;
         for(unsigned i=0;i<4;++i)g.viewport[i]=view[i];
         for(unsigned i=0;i<2;++i)g.center[i]=center[i];

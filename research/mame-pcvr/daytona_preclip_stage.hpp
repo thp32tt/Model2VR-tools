@@ -29,7 +29,11 @@ public:
         const View& viewport,const Center& center,const GeometrySource& source) noexcept {
         if(!Active())return;
         if(polygons_.size()>=32768||corners<3||corners>4||
-           bucket<0||bucket>65535||window<0||window>255){Invalidate();return;}
+           bucket<0||bucket>65535||window<0||window>255||
+           !DaytonaWindowDataValid(viewport,center)||!DaytonaGeometrySourceValid(source)||
+           static_cast<unsigned>(object.luma)>255){Invalidate();return;}
+        for(unsigned i=0;i<4;++i)
+            if(static_cast<unsigned>(object.texheader[i])>65535){Invalidate();return;}
         try{
             LivePolygon p;
             p.bucket=bucket;p.window=window;p.corners=corners;p.source=source;
@@ -38,8 +42,10 @@ public:
             for(unsigned i=0;i<2;++i)p.center[i]=center[i];
             for(unsigned i=0;i<corners;++i){
                 const auto& v=object.v[i];
-                if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])||
-                   !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){Invalidate();return;}
+                // Reject before replacing the clipped scene, not later
+                // during the EXE/DLL transfer. Preserve original fallback.
+                for(float value:{v.x,v.y,v.p[0],v.p[1],v.p[2]})
+                    if(!std::isfinite(value)||std::abs(value)>1e12f){Invalidate();return;}
                 p.vertices[i]={v.x,v.y,v.p[0],v.p[1],v.p[2]};
             }
             polygons_.push_back(p);

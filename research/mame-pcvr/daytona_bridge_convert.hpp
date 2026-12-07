@@ -20,7 +20,8 @@ inline bool BridgeFrameShape(const DaytonaBridgeFrame& f){
 }
 inline bool BridgePolygonValid(const DaytonaBridgePolygon& p){
     if(p.bucket<0||p.bucket>65535||p.window<0||p.window>255||
-       p.luma>255||p.corners<3||p.corners>8||p.kind>2)return false;
+       p.luma>255||p.corners<3||p.corners>8||p.kind>2||
+       !DaytonaWindowDataValid(p.viewport,p.center))return false;
     for(auto t:p.texture)if(t>65535)return false;
     for(auto x:p.focus)if(!std::isfinite(x))return false;
     for(auto x:p.matrix)if(!std::isfinite(x))return false;

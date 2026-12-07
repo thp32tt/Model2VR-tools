@@ -31,6 +31,20 @@ int main(){
     stage.Begin(1);capture(2,1,10);o.v[0].p[0]=std::numeric_limits<float>::infinity();
     capture(2,1,20);stage.Seal(true);CHECK(!stage.Transfer(1,output));
     o.v[0].p[0]=1;
+    // A malformed late preclip polygon revokes the entire stage, while
+    // the next parse can recover without changing the desktop list.
+    stage.Begin(1);capture(2,1,10);viewport[0]=-2049;capture(2,1,20);
+    stage.Seal(true);CHECK(!stage.Transfer(1,output)&&output.empty());
+    viewport[0]=-2048;center[0]=2047;
+    stage.Begin(1);capture(2,1,10);stage.Seal(true);CHECK(stage.Transfer(1,output));
+    output.clear();viewport[0]=0;center[0]=248;
+    stage.Begin(1);capture(2,1,10);auto malformed=src;malformed.focus_x=0;
+    stage.Capture(o,3,2,1,viewport,center,malformed);stage.Seal(true);
+    CHECK(!stage.Transfer(1,output)&&output.empty());
+    stage.Begin(1);capture(2,1,10);o.texheader[0]=65536;capture(2,1,20);
+    stage.Seal(true);CHECK(!stage.Transfer(1,output));o.texheader[0]=1;
+    stage.Begin(1);capture(2,1,10);capture(2,1,1e13f);stage.Seal(true);
+    CHECK(!stage.Transfer(1,output));
     auto& box=DaytonaScenes();auto epoch=box.Subscribe();CHECK(epoch);
     stage.Begin(epoch);capture(2,1,-10000);stage.Seal(true);
     SceneFrame frame(30,0,0,0,0,1,1,true,true);
@@ -44,5 +58,23 @@ int main(){
     auto live=box.Acquire(epoch,std::chrono::seconds(5));
     CHECK(live&&live->frame==30&&live->polygons.size()==1&&live->polygons[0].vertices[0].x==-10000);
     CHECK(live->polygons[0].vertices[1].u==8&&live->polygons[0].source.focus_x==200);
+    // Exercise actual SceneFrame's clipped fallback after a late invalid
+    // stage. The earlier valid preclip publication must not be reused.
+    struct Clipped : Object {
+        unsigned num_vertices=3;
+        int viewport[4]{0,0,496,384},center[2]{248,192};
+        GeometrySource model2vr_source{};
+    } clipped;
+    clipped.model2vr_source=src;
+    stage.Begin(epoch);capture(2,1,123);center[1]=2048;capture(2,1,456);
+    stage.Seal(true);center[1]=192;
+    SceneFrame fallback(31,0,0,0,0,1,1,true,true);
+    CHECK(!fallback.UsePreclip(stage));
+    fallback.PolygonBeforeProjection(clipped,2,1);
+    fallback.Plane(Bitmap{},false);
+    fallback.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+    fallback.Plane(Bitmap{true},true);fallback.Finish();
+    live=box.Acquire(epoch,std::chrono::seconds(5));
+    CHECK(live&&live->frame==31&&live->polygons.size()==1&&live->polygons[0].vertices[0].x==-200);
     box.Unsubscribe(epoch);return 0;
 }

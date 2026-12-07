@@ -24,6 +24,22 @@ struct GeometrySource {
         GeometrySource s;s.kind=GeometryKind::Direct;return s;
     }
 };
+// Native Window Data is signed 12-bit. Keep representable degenerate
+// windows for diagnostics; camera selection is a separate policy.
+template<class View,class Center>
+inline bool DaytonaWindowDataValid(const View& view,const Center& center) noexcept {
+    for(unsigned i=0;i<4;++i)if(view[i]<-2048||view[i]>2047)return false;
+    for(unsigned i=0;i<2;++i)if(center[i]<-2048||center[i]>2047)return false;
+    return true;
+}
+inline bool DaytonaGeometrySourceValid(const GeometrySource& s) noexcept {
+    if(static_cast<unsigned>(s.kind)>static_cast<unsigned>(GeometryKind::Direct)||
+       !std::isfinite(s.focus_x)||!std::isfinite(s.focus_y))return false;
+    const bool object=s.kind==GeometryKind::Object;
+    if(object?(!s.focus_x||!s.focus_y):(s.focus_x!=0||s.focus_y!=0))return false;
+    for(float v:s.matrix)if(!std::isfinite(v)||(!object&&v!=0))return false;
+    return true;
+}
 class GeometryScope {
 public:
     GeometryScope(GeometrySource& active,GeometrySource next,bool idle) noexcept

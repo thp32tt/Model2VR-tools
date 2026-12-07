@@ -143,6 +143,19 @@ int main(){
     s.material[100]=10;s.polygons[0].vertices[2].v=0;
     if(imported->material[100]!=42||imported->polygons[0].vertices[2].v!=12)return 2;
     if(ExportBridgeFrame(s,BadVersion))return 3;
+    s.polygons[0].viewport[0]=-2049;
+    if(ExportBridgeFrame(s,Accept))return 53;
+    s.polygons[0].viewport[0]=-2048;s.polygons[0].center[1]=2047;
+    bool rejected_import=false;
+    if(!ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){
+        auto frame=*f;auto polygon=*f->polygons;
+        polygon.center[1]=2048;frame.polygons=&polygon;
+        rejected_import=!ImportBridgeFrame(&frame);
+        return rejected_import?1:0;
+    })||!rejected_import)return 54;
+    s.polygons[0].center[1]=2048;
+    if(ExportBridgeFrame(s,Accept))return 55;
+    s.polygons[0]=p;
     s.polygons[0].corners=9;if(ExportBridgeFrame(s,Accept))return 4;
     s.polygons[0]=p;s.foreground[3]=128;if(ExportBridgeFrame(s,Accept))return 5;
     s.foreground[3]=0;s.polygons.push_back(p);s.polygons[1].bucket=4;
