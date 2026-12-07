@@ -123,6 +123,14 @@ def patch_video(original):
         "\tm_renderer->destmap().fill(0x00000000, cliprect);")
     s=replace_once(s,"!m_render_done && m_raster->poly_list_index != 0,",
         "!m_render_done && (m_raster->poly_list_index != 0 || m_raster->model2vr_preclip.HasSealed()),")
+    # Only complete visible screen updates may publish a live VR scene.
+    # Partial updates still retain original desktop and optional trace behavior.
+    s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
+        'std::string_view(machine().system().name) == "daytona" && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()));\n\tmodel2vr_trace.Plane(bitmap, false);')
+    # Test-mode and already-rendered branches bypass UsePreclip entirely.
+    # Consume the unowned stage at the real screen-update boundary as well.
+    s=replace_once(s,"\tmodel2vr_trace.Finish();",
+        "\tm_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_trace.Finish();")
     return replace_once(s,"\tmodel2vr_trace.Finish();",
         '\tmodel2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n#ifdef _WIN32\n'
         '\tif (std::string_view(machine().system().name) == "daytona")\n'

@@ -13,7 +13,22 @@ struct Bitmap {
     int width()const{return 2;}int height()const{return 2;}
     std::uint32_t pix(int,int)const{return fg?0:0xff112233;}
 };
+struct Rect {
+    int l,t,r,b;
+    int left()const{return l;}int top()const{return t;}
+    int right()const{return r;}int bottom()const{return b;}
+};
 int main(){
+    const Rect visible{0,0,495,383};
+    CHECK(DaytonaFullVisibleClip(visible,visible));
+    CHECK(!DaytonaFullVisibleClip(Rect{0,0,495,191},visible));
+    CHECK(!DaytonaFullVisibleClip(Rect{0,192,495,383},visible));
+    CHECK(!DaytonaFullVisibleClip(Rect{1,0,496,383},visible));
+    CHECK(!DaytonaFullVisibleClip(Rect{0,0,496,383},visible));
+    const Rect invalid{0,0,512,383},inverted{0,0,-1,383},negative{-1,0,495,383};
+    CHECK(!DaytonaFullVisibleClip(invalid,invalid));
+    CHECK(!DaytonaFullVisibleClip(inverted,inverted));
+    CHECK(!DaytonaFullVisibleClip(negative,negative));
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};
@@ -95,5 +110,24 @@ int main(){
     next.Plane(Bitmap{true},true);next.Finish();
     live=box.Acquire(epoch,std::chrono::seconds(5));
     CHECK(live&&live->frame==35&&live->polygons[0].vertices[0].x==555);
+    // The real producer's clip gate refuses incomplete tile planes without
+    // replacing the last complete XR frame. A later full update can recover.
+    SceneFrame partial(36,0,0,0,0,1,0,true,DaytonaFullVisibleClip(Rect{0,0,1,0},Rect{0,0,1,1}));
+    stage.Begin(epoch);capture(2,1,666);stage.Seal(true);
+    CHECK(!partial.UsePreclip(stage)&&!stage.HasSealed());
+    partial.Plane(Bitmap{},false);
+    partial.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+    partial.PolygonBeforeProjection(clipped,2,1);partial.Plane(Bitmap{true},true);partial.Finish();
+    CHECK(box.Acquire(epoch,std::chrono::seconds(5))==live);
+    stage.Begin(epoch);capture(2,1,777);stage.Seal(true);
+    SceneFrame full(36,0,0,0,0,1,1,true,DaytonaFullVisibleClip(Rect{0,0,1,1},Rect{0,0,1,1}));
+    CHECK(full.UsePreclip(stage));
+    stage.Begin(epoch);capture(2,1,888);stage.Seal(true);
+    CHECK(!full.UsePreclip(stage)&&!stage.HasSealed());
+    full.Plane(Bitmap{},false);
+    full.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+    full.Plane(Bitmap{true},true);full.Finish();
+    live=box.Acquire(epoch,std::chrono::seconds(5));
+    CHECK(live&&live->frame==36&&live->polygons[0].vertices[0].x==777);
     box.Unsubscribe(epoch);return 0;
 }

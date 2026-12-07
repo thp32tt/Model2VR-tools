@@ -16,6 +16,15 @@
 #include <sstream>
 #include <string>
 namespace model2vr_mame {
+// MAME's screen_update may receive a partial clip. The XR renderer
+// consumes a complete tile layer, not a cropped dirty rectangle.
+template<class Rect> bool DaytonaFullVisibleClip(const Rect& clip,const Rect& visible) noexcept {
+    return visible.left()>=0&&visible.top()>=0&&
+        visible.right()>=visible.left()&&visible.bottom()>=visible.top()&&
+        visible.right()<512&&visible.bottom()<512&&
+        clip.left()==visible.left()&&clip.top()==visible.top()&&
+        clip.right()==visible.right()&&clip.bottom()==visible.bottom();
+}
 class SceneFrame {
 public:
     SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false) noexcept
@@ -47,7 +56,7 @@ public:
         // A diagnostic-only/disabled frame must not leave it sealed for a
         // later screen-update to pair with a different resource snapshot.
         if(!live_){stage.Invalidate();return false;}
-        if(live_preclip_)return false;
+        if(live_preclip_){stage.Invalidate();return false;}
         live_preclip_=stage.Transfer(live_epoch_,live_->polygons);
         return live_preclip_;
     }
