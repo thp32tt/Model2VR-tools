@@ -24,14 +24,15 @@ inline int DaytonaCameraOption(const char* value,int fallback,int min,int max) n
     return n>=min?n:-1;
 }
 // Independent, metadata-only observations of completed native geometry parses.
-// No ROM bytes, textures, vertices, camera classification or metric inference.
+// Aggregate native x/y/z bounds only; no ROM bytes, textures, individual
+// vertices, camera classification or metric inference.
 class DaytonaCameraProbe {
     struct Group {
         int window=0;
         std::array<int,4> viewport{};
         std::array<int,2> center{};
         GeometryKind kind=GeometryKind::Unknown;
-        float fx=0,fy=0,zmin=0,zmax=0;
+        float fx=0,fy=0,zmin=0,zmax=0,xmin=0,xmax=0,ymin=0,ymax=0;
         unsigned polys=0,corners=0;
         bool Matches(const Group& g)const noexcept {
             return window==g.window&&viewport==g.viewport&&center==g.center&&
@@ -77,10 +78,16 @@ public:
         for(unsigned i=0;i<4;++i)g.viewport[i]=view[i];
         for(unsigned i=0;i<2;++i)g.center[i]=center[i];
         for(unsigned i=0;i<corners;++i){
-            const float z=object.v[i].p[0];
-            if(!std::isfinite(z)){Invalidate();return;}
-            if(i==0)g.zmin=g.zmax=z;
-            else{g.zmin=std::min(g.zmin,z);g.zmax=std::max(g.zmax,z);}
+            // Identical coordinate fields to the preclip producer. x/y
+            // remain focus-scaled; p[0] is original source depth, not UV.
+            const float x=object.v[i].x,y=object.v[i].y,z=object.v[i].p[0];
+            if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(z)){Invalidate();return;}
+            if(i==0){g.xmin=g.xmax=x;g.ymin=g.ymax=y;g.zmin=g.zmax=z;}
+            else{
+                g.xmin=std::min(g.xmin,x);g.xmax=std::max(g.xmax,x);
+                g.ymin=std::min(g.ymin,y);g.ymax=std::max(g.ymax,y);
+                g.zmin=std::min(g.zmin,z);g.zmax=std::max(g.zmax,z);
+            }
         }
         unsigned i=0;
         while(i<size_&&!groups_[i].Matches(g))++i;
@@ -90,6 +97,8 @@ public:
         }
         auto& found=groups_[i];
         found.zmin=std::min(found.zmin,g.zmin);found.zmax=std::max(found.zmax,g.zmax);
+        found.xmin=std::min(found.xmin,g.xmin);found.xmax=std::max(found.xmax,g.xmax);
+        found.ymin=std::min(found.ymin,g.ymin);found.ymax=std::max(found.ymax,g.ymax);
         ++found.polys;found.corners+=corners;++polys_;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
@@ -99,7 +108,7 @@ public:
         try{
             std::ostringstream s;s.imbue(std::locale::classic());
             s<<std::setprecision(std::numeric_limits<float>::max_digits10);
-            if(!records_)s<<"M2CAMERA1\tdaytona\n";
+            if(!records_)s<<"M2CAMERA2\tdaytona\n";
             s<<"BEGIN\t"<<parse_<<'\t'<<sec<<'\t'<<atto<<'\t'<<size_<<'\t'<<polys_<<'\n';
             for(unsigned i=0;i<size_;++i){
                 const auto& g=groups_[i];
@@ -107,7 +116,8 @@ public:
                 for(int v:g.viewport)s<<'\t'<<v;
                 for(int v:g.center)s<<'\t'<<v;
                 s<<'\t'<<unsigned(g.kind)<<'\t'<<g.fx<<'\t'<<g.fy<<'\t'
-                 <<g.polys<<'\t'<<g.corners<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\n';
+                 <<g.polys<<'\t'<<g.corners<<'\t'<<g.zmin<<'\t'<<g.zmax
+                 <<'\t'<<g.xmin<<'\t'<<g.xmax<<'\t'<<g.ymin<<'\t'<<g.ymax<<'\n';
             }
             s<<"END\t"<<parse_<<'\n';
             Invalidate();

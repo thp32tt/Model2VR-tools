@@ -45,6 +45,21 @@ with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run([str(exe), *map(str, args)], capture_output=True)
         assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
         return p.stdout
+    assert b"LEGACY_DEPTH_ONLY\tNA\tNA\tNA\tNA\t-1\t8" in cli("--bounds", trace)
+    v2 = raw.replace("M2CAMERA1", "M2CAMERA2").replace("\t-1\t8\n", "\t-1\t8\t-480\t240\t-500\t750\n").replace("\t-1\t5\n", "\t-1\t5\t-4\t3\t-6\t7\n")
+    trace.write_bytes(v2.encode())
+    assert b"OBSERVED\t-2\t1\t-2\t3\t-1\t8" in cli("--bounds", trace)
+    assert b"REJECTED\tNA\tNA\tNA\tNA\tNA\tNA" in cli("--bounds", trace)
+    trace.write_bytes(v2.replace("\t240\t250\t2\t7", "\t-240\t250\t2\t7").encode())
+    assert b"OBSERVED\t-1\t2\t-2\t3\t-1\t8" in cli("--bounds", trace)
+    for bad in (v2.replace("\t-480\t240", "\t480\t240"), v2.replace("\t-480\t240", "\tnan\t240"),
+                v2.replace("\t-500\t750", ""), v2[:-1], v2.replace("M2CAMERA2", "M2CAMERA1"),
+                v2 + "x" * 1025 + "\n"):
+        trace.write_bytes(bad.encode())
+        assert not cli("--bounds", trace, expected=1)
+    trace.write_bytes(v2.replace("\n", "\r\n").encode())
+    assert b"OBSERVED" in cli("--bounds", trace)
+    trace.write_bytes(raw.encode())
     listing = cli("--inspect", trace)
     assert b"1\t1\tCANDIDATE" in listing and b"1\t2\tREJECTED" in listing
     args = ["--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, output]

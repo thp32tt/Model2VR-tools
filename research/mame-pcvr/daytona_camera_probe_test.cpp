@@ -7,7 +7,7 @@ int main(){
     auto* f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe probe(f);
     struct Vertex{float x,y; std::array<float,4> p;};
-    struct Object{Vertex v[4];} obj{{{0,0,{2,100,200,999}},{0,0,{5,100,200,999}},{0,0,{-1,100,200,999}},{0,0,{8,100,200,999}}}};
+    struct Object{Vertex v[4];} obj{{{-4,7,{2,100,200,999}},{3,-6,{5,100,200,999}},{1,2,{-1,100,200,999}},{9,-10,{8,100,200,999}}}};
     const std::array<int,4> view{0,0,495,383};
     const std::array<int,2> center{248,192};
     GeometrySource src;src.kind=GeometryKind::Object;src.focus_x=240;src.focus_y=250;
@@ -21,9 +21,9 @@ int main(){
     probe.Capture(obj,3,0,view,center,src);
     CHECK(!probe.Seal(false,2,0)&&probe.LastSealedParse()==1);
     std::rewind(f);char line[256]{};
-    for(const char* expected:{"M2CAMERA1\tdaytona\n","BEGIN\t1\t1\t2\t2\t3\n",
-        "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t2\t7\t-1\t8\n",
-        "G\t1\t0\t0\t495\t383\t248\t192\t2\t0\t0\t1\t3\t-1\t5\n","END\t1\n"})
+    for(const char* expected:{"M2CAMERA2\tdaytona\n","BEGIN\t1\t1\t2\t2\t3\n",
+        "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t2\t7\t-1\t8\t-4\t9\t-10\t7\n",
+        "G\t1\t0\t0\t495\t383\t248\t192\t2\t0\t0\t1\t3\t-1\t5\t-4\t3\t-6\t7\n","END\t1\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,expected));
     CHECK(!std::fgets(line,sizeof(line),f));
     for(int i=0;i<59;++i)probe.Begin();
@@ -50,7 +50,7 @@ int main(){
     delayed.Begin(10);CHECK(delayed.Active());
     delayed.Capture(obj,3,0,view,center,src);CHECK(delayed.Seal(true,10,1));
     std::rewind(f);
-    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA1\tdaytona\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA2\tdaytona\n"));
     CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t4\t10\t0\t1\t1\n"));
     std::fclose(f);
     f=std::tmpfile();CHECK(f);
@@ -69,5 +69,14 @@ int main(){
     boundary.Capture(obj,3,0,view,center,src);
     CHECK(boundary.Seal(true,10,2)&&boundary.LastSealedParse()==5);
     boundary.Begin(10);CHECK(!boundary.Active());
+    std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe malformed(f,0,1);
+    malformed.Begin();obj.v[0].x=std::numeric_limits<float>::infinity();
+    malformed.Capture(obj,3,0,view,center,src);
+    CHECK(!malformed.Active()&&!malformed.Seal(true,1,0)&&!malformed.LastSealedParse());
+    obj.v[0].x=-4;
+    malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
+    CHECK(malformed.Seal(true,1,1)&&malformed.LastSealedParse()==2);
     std::fclose(f);return 0;
 }
