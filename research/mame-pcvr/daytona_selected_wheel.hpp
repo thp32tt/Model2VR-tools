@@ -404,14 +404,15 @@ private:
     std::uint8_t available_=0;
     std::uint32_t buttons_=0;
     unsigned button_count_=0,count_=0,live_count_=0;
-    Clock::time_point origin_{},observed_{},written_{};
-    bool seen_=false,live_=false,stopped_=false,finished_=false;
+    Clock::time_point origin_{},observed_{},written_{},sample_started_{};
+    Clock::time_point lifecycle_floor_=Clock::time_point::min();
+    bool seen_=false,live_=false,stopped_=false,finished_=false,suspended_=false;
     DaytonaWheelProbeTerminal failure_=DaytonaWheelProbeTerminal::NoLiveSamples;
     bool Fail(DaytonaWheelProbeTerminal reason) noexcept {stopped_=true;failure_=reason;return false;}
-    bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
+    // Caller holds mutex_; lifecycle boundaries and poll admission share it.
+    bool RecordLocked(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                 std::uint32_t buttons,unsigned button_count,Clock::time_point now,
                 bool from_poll=false,Clock::time_point started={}){
-        std::lock_guard<std::mutex> lock(mutex_);
         if(finished_||stopped_||count_>=8192)return false;
         // The provider may reacquire inside the same poll. Do not restore
         // calibration evidence from a poll that began before a loss or
@@ -419,9 +420,18 @@ private:
         if(from_poll&&seen_&&(started<observed_||(!live_&&started==observed_)))return false;
         if(seen_&&now<observed_)return Fail(DaytonaWheelProbeTerminal::ClockRewind);
         if(!seen_)origin_=now;
-        const bool gap=seen_&&live_&&live&&(now-observed_>std::chrono::milliseconds(250)||
-            available!=available_||button_count!=button_count_);
+        const auto sample_start=from_poll?started:now;
+        // Match the selected gameplay sample's age origin, not the prior
+        // completion time. If a timely poll crosses the old sample deadline,
+        // record only loss; a strictly later poll must re-establish evidence.
+        if(from_poll&&seen_&&live_&&live&&
+           sample_start-sample_started_<=std::chrono::milliseconds(250)&&
+           now-sample_started_>std::chrono::milliseconds(250))
+            return RecordLocked(false,{},0,0,0,now);
+        const bool gap=seen_&&live_&&live&&(sample_start-sample_started_>std::chrono::milliseconds(250)||
+            now-observed_>std::chrono::milliseconds(250)||available!=available_||button_count!=button_count_);
         seen_=true;observed_=now;
+        if(live)sample_started_=sample_start;
         if(gap){
             // A stopped provider or changed capability set may not emit Lost.
             // Never combine calibration samples across that boundary.
@@ -450,8 +460,33 @@ private:
         ++count_;if(live)++live_count_;written_=now;live_=live;axes_=axes;available_=available;
         buttons_=buttons;button_count_=button_count;return true;
     }
+    bool Record(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
+                std::uint32_t buttons,unsigned button_count,Clock::time_point now,
+                bool from_poll=false,Clock::time_point started={}){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(suspended_||(from_poll?started:now)<=lifecycle_floor_)return false;
+        return RecordLocked(live,axes,available,buttons,button_count,now,from_poll,started);
+    }
+    void BoundaryLocked(Clock::time_point now){
+        lifecycle_floor_=std::max(lifecycle_floor_,now);
+        // Do not fabricate a pre-device observation on initial machine reset.
+        // Existing live data must be separated before the next fresh sample.
+        if(seen_&&live_)RecordLocked(false,{},0,0,0,std::max(now,observed_));
+    }
 public:
     DaytonaWheelProbe(std::FILE* file,std::string id):file_(file),id_(std::move(id)){}
+    void SetSuspended(bool suspended,Clock::time_point now=Clock::time_point::min()){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!file_||finished_||stopped_||suspended_==suspended)return;
+        if(now==Clock::time_point::min())now=Clock::now();
+        suspended_=suspended;BoundaryLocked(now);
+    }
+    void ResetBoundary(Clock::time_point now=Clock::time_point::min()){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!file_||finished_||stopped_)return;
+        if(now==Clock::time_point::min())now=Clock::now();
+        BoundaryLocked(now);
+    }
     // Actual emulation exit seals the producer under the same lock as polls.
     // Counts describe successfully flushed TSV rows, not hardware acceptance.
     // File ownership stays with the caller; no late poll can append after this.

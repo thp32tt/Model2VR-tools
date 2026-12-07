@@ -605,6 +605,41 @@ int main(){
     CHECK(!failed_probe.LostFromPoll("ID",ms(4),ms(9)));
     CHECK(failed_probe.Finish(report)&&report.status==Terminal::Sealed&&report.rows==3&&report.live_rows==2);
     std::fclose(f);
+    // Actual emulation callbacks split raw wheel evidence, not just gameplay.
+    // A same-tick or in-flight poll cannot restore pre-resume/reset samples.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe lifecycle_probe(f,"ID");
+    lifecycle_probe.ResetBoundary(ms(0));
+    CHECK(!lifecycle_probe.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1)));
+    CHECK(lifecycle_probe.PublishFromPoll("ID",axes,13,0,7,ms(1),ms(2)));
+    lifecycle_probe.SetSuspended(true,ms(3));
+    CHECK(!lifecycle_probe.PublishFromPoll("ID",axes,13,64,7,ms(4),ms(5)));
+    lifecycle_probe.ResetBoundary(ms(6));
+    lifecycle_probe.SetSuspended(false,ms(7));
+    CHECK(!lifecycle_probe.PublishFromPoll("ID",axes,13,64,7,ms(6),ms(8)));
+    CHECK(!lifecycle_probe.PublishFromPoll("ID",axes,13,64,7,ms(7),ms(8)));
+    CHECK(lifecycle_probe.PublishFromPoll("ID",axes,13,64,7,ms(8),ms(9)));
+    lifecycle_probe.ResetBoundary(ms(10));
+    CHECK(!lifecycle_probe.PublishFromPoll("ID",axes,13,0,7,ms(9),ms(11)));
+    CHECK(lifecycle_probe.PublishFromPoll("ID",axes,13,0,7,ms(11),ms(12)));
+    CHECK(lifecycle_probe.Finish(report)&&report.rows==5&&report.live_rows==3);
+    std::fclose(f);
+    // A long previous successful poll hides elapsed sample age if only
+    // completions are compared. Crossed deadline must emit loss, not S.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe age_probe(f,"ID");
+    CHECK(age_probe.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(200)));
+    CHECK(age_probe.PublishFromPoll("ID",axes,13,64,7,ms(249),ms(251)));
+    CHECK(!age_probe.PublishFromPoll("ID",axes,13,64,7,ms(251),ms(252)));
+    CHECK(age_probe.PublishFromPoll("ID",axes,13,64,7,ms(252),ms(253)));
+    CHECK(age_probe.Finish(report)&&report.rows==3&&report.live_rows==2);
+    std::rewind(f);
+    for(const char* row:{"M2WHEELPROBE1\tID\n",
+        "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "2\t51\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "3\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
+        CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");

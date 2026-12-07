@@ -138,7 +138,10 @@ public:
         if(kind=='V'&&(channel<=last_camera_parse_||camera_markers_>=600)){
             state_=DaytonaTimelineState::InvalidEvent;return false;
         }
-        if(boundary)cabinet_.fill(1024);
+        // Every lifecycle transition starts a new observation segment.
+        // Re-emit unchanged ADC/gear values after resume; do not borrow
+        // a pre-pause value for native calibration or drive correlation.
+        if(kind=='L')cabinet_.fill(1024);
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         if(kind=='A'&&cabinet_[channel]==code)return true;

@@ -74,16 +74,17 @@ int main(){
     DaytonaDriveTimeline lifecycle(f,30);
     if(!lifecycle.Record('L',2,0,0,0,0)||!lifecycle.Record('A',0,128,2,30,0)||
        !lifecycle.Record('L',0,0,0,30,1)||!lifecycle.Record('L',1,0,0,30,1)||
+       !lifecycle.Record('A',0,128,2,30,2)||!lifecycle.Record('A',0,128,2,30,3)||
        !lifecycle.Record('L',3,0,0,20,0)||!lifecycle.Record('A',0,128,2,20,0)||
        !lifecycle.Record('L',4,0,0,20,1)||lifecycle.Record('C',0,0,0,20,2))return 32;
     std::rewind(f);
     const char* life_rows[]={"M2DRIVETIMELINE4\tdaytona\n","1\t30\t0\tA\t0\t128\t2\n",
         "2\t30\t1\tL\t0\t0\t0\n","3\t30\t1\tL\t1\t0\t0\n",
-        "4\t20\t0\tL\t3\t0\t0\n","5\t20\t0\tA\t0\t128\t2\n",
-        "6\t20\t1\tL\t4\t0\t0\n"};
+        "4\t30\t2\tA\t0\t128\t2\n","5\t20\t0\tL\t3\t0\t0\n",
+        "6\t20\t0\tA\t0\t128\t2\n","7\t20\t1\tL\t4\t0\t0\n"};
     for(const auto* row:life_rows)if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 33;
     if(std::fgets(line,sizeof(line),f))return 34;
-    if(lifecycle.State()!=DaytonaTimelineState::ExitRecorded||lifecycle.Count()!=6||
+    if(lifecycle.State()!=DaytonaTimelineState::ExitRecorded||lifecycle.Count()!=7||
        invalid.State()!=DaytonaTimelineState::InvalidEvent||
        all.State()!=DaytonaTimelineState::ClockRewind||armed.State()!=DaytonaTimelineState::ClockRewind)return 35;
     std::fclose(f);
