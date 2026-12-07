@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "daytona_native_calibration.hpp"
+#include "daytona_native_capture_calibration.hpp"
 #include <sstream>
 #include <cstdlib>
 using namespace model2vr_mame;
@@ -8,6 +8,38 @@ static DaytonaNativeCalibration parse(const char* s){
     std::istringstream in(s);return DaytonaNativeCalibration::Parse(in);
 }
 int main(){
+    // Real recorder produces the same raw ADC chronology used by the
+    // packaged calibrator. All selected endpoints are operator-labelled.
+    const std::string trace="M2DRIVETIMELINE4\tdaytona\n"
+        "1\t1\t0\tA\t0\t200\t0\n"
+        "2\t1\t1\tA\t0\t120\t0\n"
+        "3\t1\t2\tA\t0\t40\t0\n"
+        "4\t1\t3\tA\t1\t220\t0\n"
+        "5\t1\t4\tA\t1\t40\t0\n"
+        "6\t1\t5\tA\t2\t35\t0\n"
+        "7\t1\t6\tA\t2\t210\t0\n"
+        "8\t1\t7\tL\t4\t0\t0\n";
+    const DaytonaNativeCaptureRows ids{1,2,3,4,5,6,7};
+    DaytonaNativeEndpoints endpoints{};
+    std::istringstream raw(trace);
+    require(DaytonaReadNativeCapture(raw,ids,endpoints));
+    require(endpoints==DaytonaNativeEndpoints{200,120,40,220,40,35,210});
+    const auto generated=DaytonaBuildNativeProfile(endpoints,std::array<double,3>{.1,.1,.2});
+    require(!generated.empty()&&parse(generated.c_str()).mode==DaytonaNativeCalibration::Mode::Calibrated);
+    auto mapped=parse(generated.c_str()).Apply(200,220,35);
+    require(mapped.steering==32&&mapped.gas==32&&mapped.brake==32);
+    const auto reject=[&](std::string input,DaytonaNativeCaptureRows selection=DaytonaNativeCaptureRows{1,2,3,4,5,6,7}){
+        std::istringstream stream(input);DaytonaNativeEndpoints unchanged{1,2,3,4,5,6,7};
+        require(!DaytonaReadNativeCapture(stream,selection,unchanged)&&unchanged==DaytonaNativeEndpoints{1,2,3,4,5,6,7});
+    };
+    reject(trace,{1,2,3,4,4,6,7});
+    reject(trace,{1,2,4,3,5,6,7});
+    reject(trace.substr(0,trace.size()-1));
+    reject(trace+"9\t1\t8\tA\t0\t128\t0\n");
+    auto calibrated=trace;calibrated.replace(calibrated.find("220\t0"),5,"220\t1");reject(calibrated);
+    auto crossed=trace;crossed.replace(crossed.find("4\t1\t3\tA\t1\t220\t0"),17,"4\t1\t3\tL\t0\t0\t0");reject(crossed);
+    auto old=trace;old[15]='2';reject(old);
+    require(DaytonaBuildNativeProfile({40,40,200,220,40,35,210}).empty());
     auto a=DaytonaNativeCalibration{}.Apply(50,90,200);
     require(a.steering==50&&a.gas==90&&a.brake==200);
     auto p=parse("40 120 200 1 220 40 35 210");

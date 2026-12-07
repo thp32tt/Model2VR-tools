@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_selected_wheel.hpp"
-#include "daytona_native_calibration.hpp"
+#include "daytona_native_capture_calibration.hpp"
 #include <charconv>
 #include <iomanip>
 #include <limits>
@@ -169,25 +169,35 @@ template<class Char> int Run(int argc,Char** argv){
         // The operator supplies measured native MAME ADC endpoints; no
         // raw-device or torque inference. Validate with the actual game parser
         // before creating a new file, using the existing exclusive writer.
-        if((argc==10||argc==14)&&std::filesystem::path(argv[1])=="--create-native"){
-            std::array<unsigned,7> adc{};
-            for(unsigned i=0;i<adc.size();++i){
-                adc[i]=Number<unsigned>(std::filesystem::path(argv[3+i]).string());
-                Require(adc[i]>=32&&adc[i]<=224,"native ADC endpoint outside 32..224");
+        const bool native_values=(argc==10||argc==14)&&std::filesystem::path(argv[1])=="--create-native";
+        const bool native_capture=(argc==11||argc==15)&&std::filesystem::path(argv[1])=="--create-native-from-timeline";
+        if(native_values||native_capture){
+            DaytonaNativeEndpoints adc{};
+            const int first=native_capture?4:3;
+            if(native_capture){
+                const auto path=std::filesystem::path(argv[2]);
+                Require(std::filesystem::is_regular_file(path),"timeline must be a regular file");
+                std::ifstream in(path,std::ios::binary|std::ios::ate);
+                Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline");
+                in.seekg(0);
+                DaytonaNativeCaptureRows rows{};
+                for(unsigned i=0;i<rows.size();++i)rows[i]=Number<std::uint64_t>(std::filesystem::path(argv[first+i]).string());
+                Require(DaytonaReadNativeCapture(in,rows,adc),
+                    "native endpoint rows must be valid raw ADC observations in one active lifecycle segment");
+            }else{
+                for(unsigned i=0;i<adc.size();++i)
+                    adc[i]=Number<unsigned>(std::filesystem::path(argv[first+i]).string());
             }
-            std::ostringstream out;out.imbue(std::locale::classic());
-            out<<std::min(adc[0],adc[2])<<' '<<adc[1]<<' '<<std::max(adc[0],adc[2])<<' '
-               <<(adc[0]>adc[2]?1:0)<<' '<<adc[3]<<' '<<adc[4]<<' '<<adc[5]<<' '<<adc[6]<<'\n';
-            if(argc==14){
-                Require(std::filesystem::path(argv[10])=="--deadzone","expected --deadzone");
-                out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10);
-                for(int i=11;i<14;++i)out<<Deadzone(std::filesystem::path(argv[i]).string())<<(i==13?'\n':' ');
+            std::optional<std::array<double,3>> deadzones;
+            const int option=first+static_cast<int>(adc.size());
+            if(argc>option){
+                Require(std::filesystem::path(argv[option])=="--deadzone","expected --deadzone");
+                deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[option+1]).string()),
+                    Deadzone(std::filesystem::path(argv[option+2]).string()),Deadzone(std::filesystem::path(argv[option+3]).string())};
             }
-            const auto data=out.str();
-            std::istringstream check(data);check.imbue(std::locale::classic());
-            Require(DaytonaNativeCalibration::Parse(check).mode==DaytonaNativeCalibration::Mode::Calibrated,
-                "measured endpoints do not form a valid native profile");
-            WriteNew(std::filesystem::path(argv[2]),data);
+            const auto data=DaytonaBuildNativeProfile(adc,deadzones);
+            Require(!data.empty(),"measured endpoints do not form a valid native profile");
+            WriteNew(std::filesystem::path(argv[native_capture?3:2]),data);
             std::cout<<"Native ADC profile written; operator endpoints require physical verification. No torque enabled.\n";
             return 0;
         }
@@ -205,7 +215,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
+        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);
