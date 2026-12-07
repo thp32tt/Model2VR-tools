@@ -8,6 +8,33 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm steering_center_rearm pedals_release_rearm");
+        CHECK(p.mode==SelectedWheelMode::Explicit&&p.paddle_release_rearm);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\npaddle_release_rearm").mode==SelectedWheelMode::Invalid);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm paddle_release_rearm").mode==SelectedWheelMode::Invalid);
+        SelectedWheelState selected(p);
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{0,60000,-60000};
+        auto poll=[&](int n,std::uint32_t bits){return selected.PublishFromPoll("ID",raw,7,bits,2,ms(n),ms(n+1));};
+        CHECK(!poll(1,1)&&!selected.Read(ms(2)).fresh);
+        CHECK(!poll(3,2)&&!poll(5,3)&&!poll(6,0));
+        raw[0]=30000;CHECK(!poll(7,0));raw[0]=0;raw[1]=-60000;CHECK(!poll(9,0));
+        raw[1]=60000;CHECK(poll(11,0));
+        std::uint8_t previous=0x60,gear=0;std::uint64_t generation=0;
+        auto consume=[&](int n){gear=StepSelectedDaytonaGear(selected.ReadGear(true,ms(n)),0,gear,previous,generation);};
+        consume(12);CHECK(gear==0);
+        CHECK(poll(13,2));consume(14);CHECK(gear==1);
+        CHECK(poll(15,2));consume(16);CHECK(gear==1);
+        selected.Lost("ID",ms(17));CHECK(!poll(18,2));CHECK(poll(20,0));consume(21);CHECK(gear==0);
+        CHECK(poll(22,2));consume(23);CHECK(gear==1);
+        selected.SetSuspended(true,ms(24));CHECK(!poll(25,0));
+        selected.SetSuspended(false,ms(27));CHECK(!poll(28,1));CHECK(poll(30,0));
+        selected.ResetGear(ms(32));CHECK(!poll(33,3));CHECK(poll(35,0));
+        CHECK(!selected.Read(ms(300)).fresh);CHECK(!poll(301,1));CHECK(poll(303,0));
+        selected.Finish();CHECK(!poll(305,0));
+    }
+    {
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 1 60000 -60000 -60000 60000 4 0 1 2 3 -1 -1\nsteering_center_rearm pedals_release_rearm shifter_neutral_rearm deadzone 0.1 0 0");
         CHECK(p.mode==SelectedWheelMode::Explicit&&p.steering_center_rearm);
         CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\nsteering_center_rearm steering_center_rearm").mode==SelectedWheelMode::Invalid);

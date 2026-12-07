@@ -118,6 +118,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not centered.exists()
     run(etrace, centered, *eargs, "--pedals-release-rearm", "--shifter-neutral-rearm")
     run("--validate", centered)
+    paddle = root / "paddle.txt"
+    ptrace = root / "paddles.tsv"
+    pargs = args[:8] + ["-1", "-1", "-1", "-1", "-1", "0", "1"]
+    ptrace.write_text(header + "".join(samples))
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--steering-center-rearm", "--pedals-release-rearm")
+    run("--validate", paddle)
+    assert "Paddle release rearm enabled in game" in run("--preview", ptrace, paddle)
+    paddle.unlink()
+    run(ptrace, paddle, *args, "--paddle-release-rearm", ok=False)
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--paddle-release-rearm", ok=False)
+    assert not paddle.exists()
+    blocked = samples.copy()
+    blocked[1] = row(2,(0,60000,-60000),3)
+    ptrace.write_text(header + "".join(blocked))
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--steering-center-rearm", "--pedals-release-rearm", ok=False)
+    assert not paddle.exists()
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--pedals-release-rearm")
+    run("--validate", paddle)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)

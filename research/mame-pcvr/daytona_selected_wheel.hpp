@@ -55,6 +55,7 @@ struct SelectedWheelProfile {
     bool pedals_release_rearm=false;
     bool shifter_neutral_rearm=false;
     bool steering_center_rearm=false;
+    bool paddle_release_rearm=false;
     bool GearOverride()const noexcept {for(int b:buttons)if(b>=0)return true;return false;}
     static SelectedWheelProfile Parse(std::istream& in){
         SelectedWheelProfile p;p.mode=SelectedWheelMode::Invalid;
@@ -94,6 +95,8 @@ struct SelectedWheelProfile {
                 p.pedals_release_rearm=true;
             }else if(option=="steering_center_rearm"&&!p.steering_center_rearm){
                 p.steering_center_rearm=true;
+            }else if(option=="paddle_release_rearm"&&!p.paddle_release_rearm){
+                p.paddle_release_rearm=true;
             }else if(option=="shifter_neutral_rearm"&&!p.shifter_neutral_rearm){
                 p.shifter_neutral_rearm=true;
             }else if(option=="hpattern_release_neutral"&&!p.hpattern_release_neutral){
@@ -112,6 +115,7 @@ struct SelectedWheelProfile {
             if(p.buttons[5]>=0||p.buttons[6]>=0)return p;
             for(unsigned g=0;g<=4;++g)if(p.buttons[g]<0)return p;
         }
+        if(p.paddle_release_rearm&&p.buttons[5]<0&&p.buttons[6]<0)return p;
         DaytonaCabinetInput check;
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
         p.mode=SelectedWheelMode::Explicit;return p;
@@ -297,7 +301,8 @@ private:
         // No gear transition or throttle can enter while blocked.
         // Use the original direct switch bits, not the conflict-to-neutral
         // mapping: multiple asserted switches are never proof of neutral.
-        if(!sample_.fresh&&((profile_.steering_center_rearm&&next.cabinet.steering!=0x80)||
+        if(!sample_.fresh&&((profile_.paddle_release_rearm&&(next.gear_bits&0x60))||
+           (profile_.steering_center_rearm&&next.cabinet.steering!=0x80)||
            (profile_.pedals_release_rearm&&
            (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20))||
            (profile_.shifter_neutral_rearm&&
