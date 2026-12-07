@@ -21,7 +21,7 @@ int main(){
     probe.Capture(obj,3,0,view,center,src);
     CHECK(!probe.Seal(false,2,0)&&probe.LastSealedParse()==1);
     std::rewind(f);char line[256]{};
-    for(const char* expected:{"M2CAMERA2\tdaytona\n","BEGIN\t1\t1\t2\t2\t3\n",
+    for(const char* expected:{"M2CAMERA3\tdaytona\n","BEGIN\t1\t1\t2\t2\t3\t1\n",
         "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t2\t7\t-1\t8\t-4\t9\t-10\t7\n",
         "G\t1\t0\t0\t495\t383\t248\t192\t2\t0\t0\t1\t3\t-1\t5\t-4\t3\t-6\t7\n","END\t1\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,expected));
@@ -50,8 +50,8 @@ int main(){
     delayed.Begin(10);CHECK(delayed.Active());
     delayed.Capture(obj,3,0,view,center,src);CHECK(delayed.Seal(true,10,1));
     std::rewind(f);
-    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA2\tdaytona\n"));
-    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t4\t10\t0\t1\t1\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA3\tdaytona\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t4\t10\t0\t1\t1\t1\n"));
     std::fclose(f);
     f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe boundary(f,10,60);
@@ -67,8 +67,13 @@ int main(){
     CHECK(!boundary.Seal(true,10,1)&&boundary.LastSealedParse()==1);
     boundary.Begin(10);CHECK(boundary.Active());
     boundary.Capture(obj,3,0,view,center,src);
-    CHECK(boundary.Seal(true,10,2)&&boundary.LastSealedParse()==5);
+    CHECK(boundary.Seal(true,9+1,0)&&boundary.LastSealedParse()==5);
     boundary.Begin(10);CHECK(!boundary.Active());
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA3\tdaytona\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t1\t10\t0\t1\t1\t1\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t5\t10\t0\t1\t1\t3\n"));
     std::fclose(f);
     f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe malformed(f,0,1);
@@ -78,5 +83,9 @@ int main(){
     obj.v[0].x=-4;
     malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
     CHECK(malformed.Seal(true,1,1)&&malformed.LastSealedParse()==2);
+    malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
+    CHECK(!malformed.Seal(true,1,0)&&malformed.LastSealedParse()==2);
+    malformed.ResetSampling();malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
+    CHECK(malformed.Seal(true,0,0)&&malformed.LastSealedParse()==4);
     std::fclose(f);return 0;
 }

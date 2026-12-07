@@ -42,6 +42,7 @@ class DaytonaCameraProbe {
     std::array<Group,64> groups_{};
     unsigned size_=0,polys_=0,records_=0;
     std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
+    std::int64_t epoch_=1,last_sec_=-1,last_atto_=0;
     const int start_seconds_,sample_parses_;
     bool active_=false,stopped_=false;
     std::FILE* file_=nullptr;
@@ -57,7 +58,11 @@ public:
     void Invalidate() noexcept {active_=false;size_=0;polys_=0;}
     // Lifecycle discontinuities discard partial geometry and restart sampling
     // at the first eligible parse. Keep globally increasing IDs and limits.
-    void ResetSampling() noexcept {Invalidate();eligible_=0;}
+    void ResetSampling() noexcept {
+        Invalidate();eligible_=0;last_sec_=-1;last_atto_=0;
+        if(epoch_==std::numeric_limits<std::int64_t>::max())stopped_=true;
+        else ++epoch_;
+    }
     void Begin(std::int64_t sec=0) noexcept {
         Invalidate();
         if(!file_||stopped_||records_>=600||start_seconds_<0||sample_parses_<1||
@@ -102,14 +107,15 @@ public:
         ++found.polys;found.corners+=corners;++polys_;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
-        if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL){
+        if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL||
+           sec<last_sec_||(sec==last_sec_&&atto<last_atto_)){
             Invalidate();return false;
         }
         try{
             std::ostringstream s;s.imbue(std::locale::classic());
             s<<std::setprecision(std::numeric_limits<float>::max_digits10);
-            if(!records_)s<<"M2CAMERA2\tdaytona\n";
-            s<<"BEGIN\t"<<parse_<<'\t'<<sec<<'\t'<<atto<<'\t'<<size_<<'\t'<<polys_<<'\n';
+            if(!records_)s<<"M2CAMERA3\tdaytona\n";
+            s<<"BEGIN\t"<<parse_<<'\t'<<sec<<'\t'<<atto<<'\t'<<size_<<'\t'<<polys_<<'\t'<<epoch_<<'\n';
             for(unsigned i=0;i<size_;++i){
                 const auto& g=groups_[i];
                 s<<"G\t"<<g.window;
@@ -122,7 +128,7 @@ public:
             s<<"END\t"<<parse_<<'\n';
             Invalidate();
             if(!s||!Write(s.str())){stopped_=true;return false;}
-            ++records_;sealed_parse_=parse_;return true;
+            ++records_;sealed_parse_=parse_;last_sec_=sec;last_atto_=atto;return true;
         }catch(...){Invalidate();stopped_=true;return false;}
     }
 };

@@ -60,6 +60,21 @@ with tempfile.TemporaryDirectory() as tmp:
     trace.write_bytes(v2.replace("\n", "\r\n").encode())
     assert b"OBSERVED" in cli("--bounds", trace)
     trace.write_bytes(raw.encode())
+    assert b"UNKNOWN\tNA\tNA\t1" in cli("--epochs", trace)
+    v3 = v2.replace("M2CAMERA2", "M2CAMERA3").replace("BEGIN\t1\t1\t2\t2\t3\n", "BEGIN\t1\t1\t2\t2\t3\t1\n")
+    body = v3.split("\n", 1)[1]
+    later = body.replace("BEGIN\t1\t1\t2\t", "BEGIN\t2\t1\t3\t").replace("END\t1", "END\t2")
+    reset = body.replace("BEGIN\t1\t1\t2\t2\t3\t1", "BEGIN\t3\t0\t0\t2\t3\t3").replace("END\t1", "END\t3")
+    trace.write_bytes((v3 + later + reset).encode())
+    epochs = cli("--epochs", trace)
+    assert b"1\t1\t2\t2\t1\t2\t1\t3" in epochs and b"3\t3\t3\t1\t0\t0\t0\t0" in epochs
+    assert b"OBSERVED" in cli("--bounds", trace)
+    for bad in (v3.replace("2\t3\t1\n", "2\t3\t0\n"), v3.replace("2\t3\t1\n", "2\t3\n"),
+                v3 + later.replace("2\t1\t3\t", "2\t1\t1\t"), v3 + later + reset.replace("2\t3\t3\n", "2\t3\t1\n"),
+                v3 + reset + later.replace("BEGIN\t2", "BEGIN\t4").replace("END\t2", "END\t4")):
+        trace.write_bytes(bad.encode())
+        assert not cli("--epochs", trace, expected=1)
+    trace.write_bytes(raw.encode())
     listing = cli("--inspect", trace)
     assert b"1\t1\tCANDIDATE" in listing and b"1\t2\tREJECTED" in listing
     args = ["--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, output]

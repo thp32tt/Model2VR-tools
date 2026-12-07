@@ -21,7 +21,7 @@ struct Group {
     float zmin=0,zmax=0,xmin=0,xmax=0,ymin=0,ymax=0;
     bool xy_observed=false;
 };
-struct Record {std::int64_t id=0,sec=0,atto=0;std::vector<Group> groups;};
+struct Record {std::int64_t id=0,sec=0,atto=0,epoch=0;std::vector<Group> groups;};
 std::vector<Record> ReadTrace(const std::filesystem::path& path){
     Require(std::filesystem::is_regular_file(path),"not a regular camera trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
@@ -36,14 +36,23 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
         }
         Require(line.empty()&&in.eof()&&!in.bad(),"partial or invalid camera trace row");return false;
     };
-    Require(next()&&(line=="M2CAMERA1\tdaytona"||line=="M2CAMERA2\tdaytona"),"invalid camera trace header");
-    const bool xy_observed=line=="M2CAMERA2\tdaytona";
+    Require(next()&&(line=="M2CAMERA1\tdaytona"||line=="M2CAMERA2\tdaytona"||line=="M2CAMERA3\tdaytona"),"invalid camera trace header");
+    const bool epoch_observed=line=="M2CAMERA3\tdaytona";
+    const bool xy_observed=epoch_observed||line=="M2CAMERA2\tdaytona";
     std::vector<Record> records;
     while(next()){
         Record record;std::string tag;unsigned n=0,total=0;
-        Require(ReadFields(line,tag,record.id,record.sec,record.atto,n,total)&&tag=="BEGIN"&&record.id>0&&
+        const bool begin_ok=epoch_observed?ReadFields(line,tag,record.id,record.sec,record.atto,n,total,record.epoch):
+            ReadFields(line,tag,record.id,record.sec,record.atto,n,total);
+        Require(begin_ok&&(!epoch_observed||record.epoch>0)&&tag=="BEGIN"&&record.id>0&&
             (records.empty()||record.id>records.back().id)&&records.size()<600&&record.sec>=0&&record.atto>=0&&
             record.atto<1000000000000000000LL&&n>0&&n<=64&&total>0&&total<=32768,"invalid camera record begin");
+        if(epoch_observed&&!records.empty()){
+            const auto& prior=records.back();
+            Require(record.epoch>=prior.epoch&&(record.epoch!=prior.epoch||
+                record.sec>prior.sec||(record.sec==prior.sec&&record.atto>=prior.atto)),
+                "camera epoch or same-epoch timestamp moved backwards");
+        }
         unsigned sum=0;
         for(unsigned i=0;i<n;++i){
             Group g;auto& p=g.p;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
@@ -154,19 +163,38 @@ void Candidates(const std::vector<Record>& records){
     }
     std::cout<<"Metadata coverage only; camera axes and metric calibration UNTESTED\n";
 }
+// Explicit native callback epochs, not inferred resets from emulated time.
+// A skipped epoch need not have any captured geometry.
+void Epochs(const std::vector<Record>& records){
+    std::cout<<"epoch\tfirst_parse\tlast_parse\tobservations\tfirst_sec\tfirst_atto\tlast_sec\tlast_atto\n";
+    if(!records.front().epoch){
+        std::cout<<"UNKNOWN\tNA\tNA\t"<<records.size()<<"\tNA\tNA\tNA\tNA\n";
+        std::cout<<"Legacy trace: lifecycle epochs unobserved\n";return;
+    }
+    for(std::size_t i=0;i<records.size();){
+        std::size_t end=i+1;
+        while(end<records.size()&&records[end].epoch==records[i].epoch)++end;
+        const auto& a=records[i];const auto& b=records[end-1];
+        std::cout<<a.epoch<<'\t'<<a.id<<'\t'<<b.id<<'\t'<<(end-i)<<'\t'
+            <<a.sec<<'\t'<<a.atto<<'\t'<<b.sec<<'\t'<<b.atto<<'\n';
+        i=end;
+    }
+    std::cout<<"Observed callback epochs only; gaps may contain unsampled parses or lifecycle boundaries\n";
+}
 void MatchTrace(const std::vector<Record>& records,const DaytonaViewProfile& p){
     unsigned matched=0,mixed=0,absent=0;
-    std::cout<<"parse\tmetadata_match\tsec\tatto\n";
+    std::cout<<"parse\tmetadata_match\tsec\tatto\tepoch\n";
     for(const auto& r:records){
         const auto result=MatchRecord(r,p);
         const char* label="ABSENT";
         if(result==Match::Match){++matched;label="MATCH";}
         else if(result==Match::Mixed){++mixed;label="MIXED_OR_FOCUS_MISMATCH";}
         else ++absent;
-        std::cout<<r.id<<'\t'<<label<<'\t'<<r.sec<<'\t'<<r.atto<<'\n';
+        std::cout<<r.id<<'\t'<<label<<'\t'<<r.sec<<'\t'<<r.atto<<'\t'<<(r.epoch?std::to_string(r.epoch):"UNKNOWN")<<'\n';
     }
     std::cout<<"matched\t"<<matched<<"\nmixed\t"<<mixed<<"\nabsent\t"<<absent
-        <<"\nMetadata only; camera trace has no lifecycle epoch IDs. Actual live geometry, camera axes and metric calibration UNTESTED\n";
+        <<"\nMetadata only; "<<(records.front().epoch?"native callback epoch IDs observed. ":"legacy trace has no lifecycle epoch IDs. ")
+        <<"Actual live geometry, camera axes and metric calibration UNTESTED\n";
 }
 void WriteNew(const std::filesystem::path& path,const std::string& profile){
 #ifdef _WIN32
@@ -183,6 +211,8 @@ template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){
             Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
+        if(argc==3&&std::filesystem::path(argv[1])=="--epochs"){
+            Epochs(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--bounds"){
             Bounds(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--candidates"){
@@ -217,7 +247,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv | --epochs camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;
