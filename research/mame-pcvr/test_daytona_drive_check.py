@@ -36,7 +36,27 @@ with tempfile.TemporaryDirectory() as tmp:
     rows = scoped.replace(b"\r\n", b"\n").split(b"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n")[1].splitlines()
     assert rows[:2] == [b"6\t2\t0\t0\tA\t0\t128\t2", b"7\t2\t0\t1\tV\t4\t0\t0"]
     assert len(rows) == 3
-    assert b"camera_window\t8\t9\t9" in run(v4, args=("--camera-window", "8", "0"))
+    assert b"0\tOBSERVED\t6\t2\t0\t0\t128\t2" in scoped
+    zero_radius = run(v4, args=("--camera-window", "4", "0"))
+    assert b"camera_window\t4\t7\t7" in zero_radius
+    assert b"0\tOBSERVED\t6\t2\t0\t0\t128\t2" in zero_radius
+    assert b"1\tUNKNOWN\t-\t-\t-\t-\t-\t-" in zero_radius
+    after_reset = run(v4, args=("--camera-window", "8", "0"))
+    assert b"camera_window\t8\t9\t9" in after_reset
+    assert b"0\tUNKNOWN\t-\t-\t-\t-\t-\t-" in after_reset
+    assert b"0\tOBSERVED" not in after_reset
+    # Distinct same-tick observations before/after a V callback must not
+    # be confused; pause/resume clears even same-tick pre-pause values.
+    cabinet = ("M2DRIVETIMELINE4\tdaytona\n"
+               "1\t1\t0\tA\t0\t1\t1\n2\t1\t0\tL\t0\t0\t0\n"
+               "3\t1\t0\tL\t1\t0\t0\n4\t1\t0\tA\t2\t32\t2\n"
+               "5\t1\t0\tA\t2\t64\t3\n6\t1\t0\tV\t1\t0\t0\n"
+               "7\t1\t0\tA\t0\t2\t1\n8\t1\t0\tA\t2\t96\t2\n")
+    snapshot = run(cabinet, args=("--camera-window","1","2047"))
+    assert b"0\tUNKNOWN\t-\t-\t-\t-\t-\t-" in snapshot
+    assert b"2\tOBSERVED\t5\t1\t1\t0\t64\t3" in snapshot
+    assert b"2\tOBSERVED\t8" not in snapshot
+    assert b"0\tOBSERVED" not in snapshot
     life = ("M2DRIVETIMELINE4\tdaytona\n1\t1\t0\tC\t0\t42\t0\n"
             "2\t1\t0\tL\t0\t0\t0\n3\t1\t0\tL\t1\t0\t0\n"
             "4\t1\t0\tV\t3\t0\t0\n5\t1\t0\tO\t64\t7\t0\n"

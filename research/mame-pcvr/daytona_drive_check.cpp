@@ -70,6 +70,10 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::vector<Observation> window,camera,observed;
     if(camera_parse)Require(version>=4,"timeline has no observed camera markers");
     unsigned last_camera_parse=0;
+    // Snapshot only observations preceding the requested V marker.
+    // A missing channel remains unknown, not a guessed neutral value.
+    std::array<Observation,4> latest_cabinet{},marker_cabinet{};
+    std::array<bool,4> cabinet_seen{},marker_seen{};
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
         Require(!exit&&count<DaytonaDriveBusTrace::Limit,"row after exit or row limit exceeded");
@@ -93,7 +97,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             camera.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         }
         ++counts[{kind,channel}];
-        if(camera_parse)observed.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
+        if(camera_parse){
+            const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source};
+            // Invalidate at every actual L callback, not merely clock
+            // rewinds: same-tick pause/resume must not inherit ADC state.
+            if(kind=='L')cabinet_seen.fill(false);
+            if(kind=='A'){latest_cabinet[channel]=observation;cabinet_seen[channel]=true;}
+            if(kind=='V'&&channel==camera_parse){marker_cabinet=latest_cabinet;marker_seen=cabinet_seen;}
+            observed.push_back(observation);
+        }
         if(first&&id>=first&&id<=last)
             window.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         ++count;sec=s;atto=t;
@@ -128,8 +140,20 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
         std::cout<<"Camera marker links only within the same launch; missing markers do not imply missing geometry\n";
     }
-    if(camera_parse)
+    if(camera_parse){
         std::cout<<"camera_window\t"<<camera_parse<<'\t'<<first<<'\t'<<last<<"\nLifecycle-bounded raw observations; camera and drive epochs are distinct\n";
+        std::cout<<"Last observed cabinet ADC/gear values before camera marker (same lifecycle, independent of radius; not instantaneous physical state)\n"
+                 <<"cabinet_channel\tstatus\trow\tepoch\tsec\tatto\tvalue\tsource\n";
+        for(unsigned ch=0;ch<marker_seen.size();++ch){
+            std::cout<<ch<<'\t';
+            if(!marker_seen[ch])std::cout<<"UNKNOWN\t-\t-\t-\t-\t-\t-\n";
+            else{
+                const auto& o=marker_cabinet[ch];
+                std::cout<<"OBSERVED\t"<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto
+                         <<'\t'<<o.value<<'\t'<<o.source<<'\n';
+            }
+        }
+    }
     if(first){
         // Preserve the original sequence, emulated clock and lifecycle epoch.
         // Nearby values are observations, not a decoded motor command.
