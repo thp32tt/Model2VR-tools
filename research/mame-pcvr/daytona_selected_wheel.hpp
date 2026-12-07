@@ -478,9 +478,9 @@ public:
                  std::uint8_t available,std::uint32_t buttons,unsigned button_count,
                  Clock::time_point started,Clock::time_point finished){
         if(!Matches(id))return false;
-        if(!SelectedWheelState::PollTimely(started,finished)||
-           !DaytonaValidWheelPollPayload(axes,available,buttons,button_count))
-            return Record(false,{},0,0,0,std::max(started,finished),true,started);
+        const bool valid=SelectedWheelState::PollTimely(started,finished)&&
+            DaytonaValidWheelPollPayload(axes,available,buttons,button_count);
+        if(!valid)return Record(false,{},0,0,0,std::max(started,finished),true,started);
         return Record(true,axes,available,buttons,button_count,finished,true,started);
     }
     bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
