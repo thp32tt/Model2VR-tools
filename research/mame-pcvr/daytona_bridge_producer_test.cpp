@@ -58,6 +58,16 @@ int main(){
     if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()||box.active)return 32;
     gate.SetPaused(false);
     if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()!=43)return 33;
-    if(gate.AdmitSession(DAYTONA_BRIDGE_ERROR,43)||gate.RemoteEpoch()||gate.Armed())return 34;
+    const auto capture=gate.CaptureEpoch();
+    if(!capture||!gate.MatchesCapture(capture)||gate.MatchesCapture(0))return 35;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,44)||gate.MatchesCapture(capture))return 36;
+    const auto second=gate.CaptureEpoch();
+    if(!second||!gate.MatchesCapture(second))return 37;
+    gate.SetPaused(true);if(gate.CaptureEpoch()||gate.MatchesCapture(second))return 38;
+    gate.SetPaused(false);if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,44)||gate.MatchesCapture(second))return 39;
+    const auto third=gate.CaptureEpoch();gate.Suspend();
+    if(gate.MatchesCapture(third)||gate.CaptureEpoch())return 40;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,44)||gate.MatchesCapture(third))return 41;
+    if(gate.AdmitSession(DAYTONA_BRIDGE_ERROR,43)||gate.RemoteEpoch()||gate.Armed()||gate.CaptureEpoch())return 34;
     return 0;
 }

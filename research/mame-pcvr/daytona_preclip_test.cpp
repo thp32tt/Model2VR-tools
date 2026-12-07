@@ -30,6 +30,12 @@ int main(){
     CHECK(!DaytonaFullVisibleClip(inverted,inverted));
     CHECK(!DaytonaFullVisibleClip(negative,negative));
     DaytonaClipCadence cadence;DaytonaClipCounts report;
+    DaytonaClipCadence details;
+    for(unsigned i=0;i<512;++i){
+        CHECK(!details.Detail(visible,visible));
+        CHECK(details.Detail(i%2?invalid:Rect{0,0,495,191},visible));
+    }
+    CHECK(!details.Detail(invalid,visible));
     for(unsigned i=0;i<120;++i){
         const Rect clip=i%3==0?visible:i%3==1?Rect{0,0,495,191}:invalid;
         CHECK(cadence.Observe(i/2,clip,visible,i%3==0,report)==(i==119));

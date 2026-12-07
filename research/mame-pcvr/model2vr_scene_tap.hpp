@@ -35,8 +35,14 @@ struct DaytonaClipCounts {
 };
 class DaytonaClipCadence {
     DaytonaClipCounts current_{};
-    unsigned reports_=0;
+    unsigned reports_=0,details_=0;
 public:
+    // Keep enough raw dirty rectangles to establish actual coverage/order
+    // without reconstructing partial frames or flooding the capture log.
+    template<class Rect> bool Detail(const Rect& clip,const Rect& visible) noexcept {
+        if(details_>=512||DaytonaFullVisibleClip(clip,visible))return false;
+        ++details_;return true;
+    }
     template<class Rect> bool Observe(std::uint64_t frame,const Rect& clip,
         const Rect& visible,bool published,DaytonaClipCounts& report) noexcept {
         if(reports_>=1024)return false;
@@ -63,6 +69,10 @@ template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rec
     if(!enabled)return;
     static thread_local DaytonaClipCadence cadence;
     DaytonaClipCounts report;
+    if(cadence.Detail(clip,visible))
+        std::fprintf(stderr,"DaytonaVR clip detail: frame=%llu clip=%d,%d,%d,%d visible=%d,%d,%d,%d published=%u\n",
+            static_cast<unsigned long long>(frame),int(clip.left()),int(clip.top()),int(clip.right()),int(clip.bottom()),
+            int(visible.left()),int(visible.top()),int(visible.right()),int(visible.bottom()),unsigned(published));
     if(cadence.Observe(frame,clip,visible,published,report))
         std::fprintf(stderr,"DaytonaVR clip cadence: first=%llu last=%llu full=%u partial=%u invalid=%u published=%u\n",
             static_cast<unsigned long long>(report.first_frame),

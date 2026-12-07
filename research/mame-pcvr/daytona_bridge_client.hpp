@@ -105,7 +105,9 @@ public:
             Close();return false;
         }
     }
-    bool Forward(uint64_t frame,bool published_this_update){
+    // Refresh before collecting expensive geometry/planes, and again at
+    // delivery. No capture may cross an XR session or MAME pause boundary.
+    uint64_t BeginCapture(){
         if(!producer_.Armed()||!publish_||!status_||!scene_epoch_)return false;
         const int status=status_();
         const auto remote=status==DAYTONA_BRIDGE_RUNNING?scene_epoch_():0;
@@ -120,9 +122,11 @@ public:
         }
         if(old_epoch!=producer_.Epoch())
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
-        // Always observe session transitions, including on partial/no-scene
-        // updates, but never retry an earlier scene with the same frame ID.
-        if(!published_this_update)return false;
+        return producer_.CaptureEpoch();
+    }
+    bool Forward(uint64_t frame,bool published_this_update,uint64_t capture_epoch){
+        // Always observe transitions, even on partial/no-scene updates.
+        if(!BeginCapture()||!published_this_update||!producer_.MatchesCapture(capture_epoch))return false;
         auto& source=DaytonaScenes();
         const auto lease=source.AcquireLease(producer_.Epoch());
         return ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch(),[](){

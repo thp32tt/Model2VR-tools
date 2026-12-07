@@ -27,6 +27,9 @@ public:
     bool Armed()const noexcept{return armed_;}
     uint64_t Epoch()const noexcept{return epoch_;}
     uint64_t RemoteEpoch()const noexcept{return remote_epoch_;}
+    // Capture tickets are local mailbox epochs, never recycled on resume.
+    uint64_t CaptureEpoch()const noexcept{return armed_&&!paused_&&remote_epoch_?epoch_:0;}
+    bool MatchesCapture(uint64_t capture)const noexcept{return capture&&capture==CaptureEpoch();}
     // XR can stop and start entirely between emulator screen updates.
     // A new remote epoch must invalidate the source snapshot even if both
     // observed statuses are RUNNING; never relabel an old captured frame.

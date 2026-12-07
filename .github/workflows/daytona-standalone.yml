@@ -100,7 +100,8 @@ jobs:
           grep -F 'model2vr_preclip.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_trace.UsePreclip(raster->model2vr_preclip)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_preclip_invalidate' /tmp/daytona-mame/src/mame/sega/model2.cpp
-          grep -F 'DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'DaytonaBridge().BeginCapture()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'DaytonaBridgeScope daytona_vr' /tmp/daytona-mame/src/osd/windows/winmain.cpp
           test -f /tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp
           test -f /tmp/daytona-mame/src/mame/sega/daytona_native_path.hpp

@@ -100,6 +100,10 @@ def patch_video(original):
         "\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n}\n\n"
         "void model2_state::render_frame_start()\n{")
     s=replace_once(s,"\t/* reset the polygon list index */",
+        "#ifdef _WIN32\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\" && model2vr_mame::DaytonaPreclipEnabled())\n"
+        "\t\tmodel2vr_mame::DaytonaBridge().BeginCapture();\n"
+        "#endif\n"
         "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
         "\t\tmodel2vr_mame::DaytonaPreclipEnabled() ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin(machine().time().seconds());\n"
@@ -127,6 +131,12 @@ def patch_video(original):
     # Partial updates still retain original desktop and optional trace behavior.
     s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
         'std::string_view(machine().system().name) == "daytona" && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()));\n\tmodel2vr_trace.Plane(bitmap, false);')
+    # Admission must precede SceneFrame construction; recheck at export.
+    s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
+        "#ifdef _WIN32\n"
+        "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
+        "#endif\n"
+        "\tmodel2vr_mame::SceneFrame model2vr_trace(")
     # Test-mode and already-rendered branches bypass UsePreclip entirely.
     # Consume the unowned stage at the real screen-update boundary as well.
     s=replace_once(s,"\tmodel2vr_trace.Finish();",
@@ -136,7 +146,7 @@ def patch_video(original):
         '\tif (std::string_view(machine().system().name) == "daytona") {\n'
         '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published);\n'
         '#ifdef _WIN32\n'
-        '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published);\n'
+        '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch);\n'
         '#endif\n\t}').encode()
 def patch_header(original):
     s=instrument_header(original).decode()
