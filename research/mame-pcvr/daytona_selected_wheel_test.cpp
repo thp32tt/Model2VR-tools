@@ -81,11 +81,24 @@ int main(){
         raw[2]=-60000;CHECK(!poll(6,16)); // equal-tick loss fence
         CHECK(poll(7,16)&&selected.Read(ms(8)).gear_bits==1);
         CHECK(poll(9,1)&&selected.Read(ms(10)).gear_bits==2);
-        selected.ResetGear(ms(11));CHECK(!poll(12,0));CHECK(poll(14,16));
-        selected.SetSuspended(true,ms(16));CHECK(!poll(17,16));
-        selected.SetSuspended(false,ms(19));CHECK(!poll(20,17));CHECK(poll(22,16));
-        selected.Lost("ID",ms(24));CHECK(!poll(25,2));CHECK(poll(27,16));
-        selected.Finish();CHECK(!poll(29,16));
+        std::uint8_t previous=0x60,gear=0;std::uint64_t generation=0;
+        auto consume=[&](int n){gear=StepSelectedDaytonaGear(selected.ReadGear(true,ms(n)),0,gear,previous,generation);};
+        consume(10);CHECK(gear==1);
+        // A live five-switch gap or conflicting position must not retain
+        // the prior engaged gear. This does not assert physical neutral.
+        raw[1]=-60000;
+        CHECK(poll(11,0)&&selected.Read(ms(12)).cabinet.gas==224);
+        consume(12);CHECK(gear==0);
+        CHECK(poll(13,2));consume(14);CHECK(gear==2);
+        CHECK(poll(15,6));consume(16);CHECK(gear==0);
+        CHECK(poll(17,8));consume(18);CHECK(gear==4);
+        // Loss/reset still demands an actual exclusive neutral switch.
+        raw[1]=60000;
+        selected.ResetGear(ms(19));CHECK(!poll(20,0));CHECK(poll(22,16));
+        selected.SetSuspended(true,ms(24));CHECK(!poll(25,16));
+        selected.SetSuspended(false,ms(27));CHECK(!poll(28,17));CHECK(poll(30,16));
+        selected.Lost("ID",ms(32));CHECK(!poll(33,2));CHECK(poll(35,16));
+        selected.Finish();CHECK(!poll(37,16));
     }
     {
         const auto profile=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 0 1 2 3 -1 -1\nshifter_neutral_rearm hpattern_release_neutral pedals_release_rearm");

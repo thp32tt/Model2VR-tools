@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_drive_bus.hpp"
 #include <charconv>
+#include <algorithm>
 #include <iostream>
 #include <map>
 #include <stdexcept>
@@ -34,7 +35,9 @@ struct Observation{
     char kind;
     unsigned channel,value,source;
 };
-void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64_t last=0){
+void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64_t last=0,
+             unsigned camera_parse=0,unsigned radius=0){
+    if(camera_parse)Require(radius<=2047,"camera window radius must be 0..2047 rows");
     if(first||last)
         Require(first>0&&last>=first&&last<=DaytonaDriveBusTrace::Limit&&last-first<4096,
                 "window must contain 1..4096 rows within the timeline limit");
@@ -42,12 +45,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::ifstream in(path,std::ios::binary|std::ios::ate);
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline trace");
     in.seekg(0);
-    std::string line;
+    std::string line;std::size_t total_bytes=0;
     auto next=[&](){
-        if(!std::getline(in,line))return false;
-        Require(!in.eof()&&line.size()<=128&&line.find('\0')==std::string::npos,"partial or invalid timeline row");
-        if(!line.empty()&&line.back()=='\r')line.pop_back();
-        return true;
+        line.clear();char ch=0;
+        while(in.get(ch)){
+            Require(++total_bytes<=8*1024*1024&&ch!='\0',"oversized or invalid timeline trace");
+            if(ch=='\n'){if(!line.empty()&&line.back()=='\r')line.pop_back();return true;}
+            Require(line.size()<128,"oversized timeline row");line.push_back(ch);
+        }
+        Require(line.empty()&&in.eof()&&!in.bad(),"partial or invalid timeline row");return false;
     };
     Require(next(),"missing timeline header");
     unsigned version=0;
@@ -61,7 +67,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     bool exit=false;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
-    std::vector<Observation> window,camera;
+    std::vector<Observation> window,camera,observed;
+    if(camera_parse)Require(version>=4,"timeline has no observed camera markers");
     unsigned last_camera_parse=0;
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
@@ -86,6 +93,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             camera.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         }
         ++counts[{kind,channel}];
+        if(camera_parse)observed.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         if(first&&id>=first&&id<=last)
             window.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
         ++count;sec=s;atto=t;
@@ -93,6 +101,19 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     }
     Require(in.eof()&&!in.bad()&&count>0,"empty or unreadable timeline");
     Require(!first||(last<=count&&window.size()==last-first+1),"window exceeds recorded rows");
+    if(camera_parse){
+        const auto marker=std::find_if(camera.begin(),camera.end(),[&](const Observation& o){return o.channel==camera_parse;});
+        Require(marker!=camera.end(),"camera parse marker was not observed");
+        const auto center=static_cast<std::size_t>(marker->id-1);
+        auto begin=center>radius?center-radius:0;
+        auto end=std::min(observed.size(),center+radius+1);
+        // Never cross any lifecycle marker, even pause/resume at identical
+        // emulated time. Keep the existing clock epoch distinct.
+        for(auto i=center;i>begin;--i)if(observed[i-1].kind=='L'){begin=i;break;}
+        for(auto i=center+1;i<end;++i)if(observed[i].kind=='L'){end=i;break;}
+        window.assign(observed.begin()+begin,observed.begin()+end);
+        first=window.front().id;last=window.back().id;
+    }
     // Only emit results after complete structural validation. A valid prefix
     // without terminal exit is still useful but never proof of completeness.
     std::cout<<"version\t"<<version<<"\nrows\t"<<count<<"\nsegments\t"<<segments.size()
@@ -107,6 +128,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
         std::cout<<"Camera marker links only within the same launch; missing markers do not imply missing geometry\n";
     }
+    if(camera_parse)
+        std::cout<<"camera_window\t"<<camera_parse<<'\t'<<first<<'\t'<<last<<"\nLifecycle-bounded raw observations; camera and drive epochs are distinct\n";
     if(first){
         // Preserve the original sequence, emulated clock and lifecycle epoch.
         // Nearby values are observations, not a decoded motor command.
@@ -119,10 +142,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
 }
 template<class Char> int Run(int argc,Char** argv){
     if(argc!=2&&argc!=5){
-        std::cerr<<"Usage: DaytonaDriveCheck <drive-timeline.tsv> [--window FIRST LAST]\n";return 2;}
+        std::cerr<<"Usage: DaytonaDriveCheck <drive-timeline.tsv> [--window FIRST LAST | --camera-window PARSE RADIUS]\n";return 2;}
     try{
         if(argc==2)Inspect(std::filesystem::path(argv[1]));
-        else{
+        else if(std::filesystem::path(argv[2])=="--camera-window"){
+            const auto parse=Number<unsigned>(std::filesystem::path(argv[3]).string());
+            const auto radius=Number<unsigned>(std::filesystem::path(argv[4]).string());
+            Require(parse>0,"camera parse must be positive");
+            Inspect(std::filesystem::path(argv[1]),0,0,parse,radius);
+        }else{
             Require(std::filesystem::path(argv[2])=="--window","unknown option");
             const auto first=Number<std::uint64_t>(std::filesystem::path(argv[3]).string());
             const auto last=Number<std::uint64_t>(std::filesystem::path(argv[4]).string());

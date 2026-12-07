@@ -290,7 +290,7 @@ private:
         // create a false rising edge when the switches become unambiguous.
         const auto direct=std::uint8_t(next.gear_bits&0x1f);
         if((direct&&(direct&(direct-1)))||
-           (profile_.hpattern_release_neutral&&!direct))
+           ((profile_.hpattern_release_neutral||profile_.shifter_neutral_rearm)&&!direct))
             next.gear_bits=std::uint8_t((next.gear_bits&0x60)|1);
         if(!MapDaytonaWheel({double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
@@ -302,7 +302,9 @@ private:
         // the chosen deadzone/rounding), not a guessed wheel angle.
         // No gear transition or throttle can enter while blocked.
         // Use the original direct switch bits, not the conflict-to-neutral
-        // mapping: multiple asserted switches are never proof of neutral.
+        // mapping: multiple asserted switches or a gap on a five-switch
+        // selector are never proof of neutral. Once admitted, a physical
+        // selector gap commands safe neutral rather than retaining a gear.
         if(!sample_.fresh&&((profile_.paddle_release_rearm&&(next.gear_bits&0x60))||
            (profile_.steering_center_rearm&&next.cabinet.steering!=0x80)||
            (profile_.pedals_release_rearm&&

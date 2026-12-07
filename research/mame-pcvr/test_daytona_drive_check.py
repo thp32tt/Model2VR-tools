@@ -31,6 +31,22 @@ with tempfile.TemporaryDirectory() as tmp:
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")
+    scoped = run(v4, args=("--camera-window", "4", "50"))
+    assert b"camera_window\t4\t6\t7" in scoped
+    rows = scoped.replace(b"\r\n", b"\n").split(b"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n")[1].splitlines()
+    assert rows[:2] == [b"6\t2\t0\t0\tA\t0\t128\t2", b"7\t2\t0\t1\tV\t4\t0\t0"]
+    assert len(rows) == 3
+    assert b"camera_window\t8\t9\t9" in run(v4, args=("--camera-window", "8", "0"))
+    life = ("M2DRIVETIMELINE4\tdaytona\n1\t1\t0\tC\t0\t42\t0\n"
+            "2\t1\t0\tL\t0\t0\t0\n3\t1\t0\tL\t1\t0\t0\n"
+            "4\t1\t0\tV\t3\t0\t0\n5\t1\t0\tO\t64\t7\t0\n"
+            "6\t1\t0\tL\t0\t0\t0\n7\t1\t0\tC\t0\t2\t0\n")
+    assert b"camera_window\t3\t4\t5" in run(life, args=("--camera-window", "3", "2047"))
+    for args in (("--camera-window","0","1"),("--camera-window","7","1"),
+                 ("--camera-window","4","2048"),("--camera-window","4","-1")):
+        run(v4, 1, args)
+    run(v3, 1, ("--camera-window","4","1"))
+    run(v4 + "11\t0\t3\tC\t0\t1\t0\n", 1, ("--camera-window","4","1"))
     for bad in (v4.replace("TIMELINE4","TIMELINE3"),v4.replace("V\t8","V\t4"),
                 v4.replace("V\t4\t0\t0","V\t4\t1\t0"),v4.replace("V\t4","V\t0")):
         run(bad,1)

@@ -88,6 +88,9 @@ with tempfile.TemporaryDirectory() as tmp:
     etrace.write_text(header + "".join(esamples))
     run(etrace, explicit, *eargs, "--shifter-neutral-rearm", "--pedals-release-rearm")
     run("--validate", explicit)
+    gap_preview = run("--preview", etrace, explicit)
+    assert "1\t50\t0\tMAPPED\t32\t32\t32\t1" in gap_preview
+    assert "4\t200\t0\tMAPPED\t128\t224\t32\t2" in gap_preview
     explicit.unlink()
     # The neutral switch is observed only in conflict; no exclusive neutral.
     esamples[1] = row(2,(0,60000,-60000),17,5)

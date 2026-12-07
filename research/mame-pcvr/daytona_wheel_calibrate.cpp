@@ -116,7 +116,10 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
         const auto now=SelectedWheelState::Clock::time_point{};
         const bool mapped=r.live&&selected.PublishFromPoll(t.id,axes,static_cast<std::uint8_t>(r.available),
             r.buttons,r.count,now,now);
-        const auto s=selected.Read(now);
+        auto s=selected.Read(now);
+        // A five-switch gap maps to neutral in live interlock mode, but
+        // cannot establish rearm. Preview only the per-row gear mapping.
+        if(mapped&&p.shifter_neutral_rearm&&!s.gear_bits)s.gear_bits=1;
         std::cout<<i+1<<'\t'<<r.ms<<'\t'<<r.segment<<'\t'<<(mapped?"MAPPED":r.live?"REJECTED":"LOSS")
                  <<'\t'<<unsigned(s.cabinet.steering)<<'\t'<<unsigned(s.cabinet.gas)
                  <<'\t'<<unsigned(s.cabinet.brake)<<'\t'<<unsigned(s.gear_bits)<<'\n';
