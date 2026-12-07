@@ -523,6 +523,11 @@ private:
                 std::uint32_t buttons,unsigned button_count,Clock::time_point now,
                 bool from_poll=false,Clock::time_point started={}){
         std::lock_guard<std::mutex> lock(mutex_);
+        // Native reset/reacquire uses Lost without an explicit timestamp.
+        // Sample the boundary under the probe lock, just like gameplay.
+        // A callback waiting behind a newer observation must not poison the
+        // entire calibration trace as an artificial clock rewind.
+        if(now==Clock::time_point::min()&&!from_poll)now=Clock::now();
         if(suspended_||(from_poll?started:now)<=lifecycle_floor_)return false;
         return RecordLocked(live,axes,available,buttons,button_count,now,from_poll,started);
     }
@@ -582,7 +587,7 @@ public:
     bool LostFromPoll(std::string_view id,Clock::time_point started,Clock::time_point finished){
         return Matches(id)&&Record(false,{},0,0,0,std::max(started,finished),true,started);
     }
-    bool Lost(std::string_view id,Clock::time_point now=Clock::now()){
+    bool Lost(std::string_view id,Clock::time_point now=Clock::time_point::min()){
         return Matches(id)&&Record(false,{},0,0,0,now);
     }
 };

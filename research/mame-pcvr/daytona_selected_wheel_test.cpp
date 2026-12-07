@@ -863,6 +863,16 @@ int main(){
         "3\t53\tS\t13\t7\t64\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // Same no-argument loss entrypoint as actual DirectInput reset and
+    // reacquisition. In-flight callbacks predating this loss remain fenced.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe native_loss(f,"ID");
+    const auto before=DaytonaWheelProbe::Clock::now()-std::chrono::milliseconds(1);
+    CHECK(native_loss.PublishFromPoll("ID",axes,13,0,7,before,before));
+    CHECK(native_loss.Lost("ID"));
+    CHECK(!native_loss.PublishFromPoll("ID",axes,13,64,7,before,DaytonaWheelProbe::Clock::now()));
+    CHECK(native_loss.Finish(report)&&report.status==Terminal::Sealed&&report.rows==2&&report.live_rows==1);
+    std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");

@@ -49,7 +49,10 @@ public:
     void Materials(const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
         const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
         const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
-        if(Active()&&!CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1))Invalidate();
+        // A second material snapshot cannot be paired with geometry/planes
+        // captured against the first. Treat it exactly like a duplicate plane.
+        if(Active()&&(!material_.empty()||
+            !CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1)))Invalidate();
     }
     template<class Bitmap>
     void Plane(const Bitmap& bitmap,bool foreground) noexcept {
@@ -136,10 +139,17 @@ public:
             if(!*rows_)InvalidatePolygon();else ++count_;
         }catch(...){InvalidatePolygon();}
     }
-    void Finish() noexcept {
+    using Clock=std::chrono::steady_clock;
+    void Finish(Clock::time_point completed=Clock::time_point::min()) noexcept {
         if(!Active()||(!count_&&(!live_||live_->polygons.empty())))return;
         if(background_.empty()!=foreground_.empty()||
            (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty())))return;
+        // A trace-enabled frame is complete BEFORE optional synchronous TSV
+        // serialization and disk I/O. That work must not renew its original
+        // 100 ms live lease. Trace-only and ordinary live paths are unchanged.
+        const auto source_expires=live_&&rows_&&count_?
+            (completed==Clock::time_point::min()?Clock::now():completed)+std::chrono::milliseconds(100):
+            Clock::time_point::max();
         if(rows_&&count_)try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.
@@ -171,7 +181,7 @@ public:
             live_->material=std::move(material_);
             live_->background=std::move(background_);
             live_->foreground=std::move(foreground_);
-            DaytonaScenes().Publish(live_epoch_,std::move(live_));
+            DaytonaScenes().Publish(live_epoch_,std::move(live_),source_expires);
         }catch(...){live_.reset();}
     }
 private:

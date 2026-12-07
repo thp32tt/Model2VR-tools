@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "model2vr_scene_tap.hpp"
 #include <limits>
+#include <filesystem>
+#include <iterator>
 struct Vertex {float x,y; std::array<float,4> p;};
 struct Poly {
     unsigned num_vertices=3,luma=128;
@@ -124,6 +126,49 @@ int main(){
     no_plane.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
     no_plane.Plane(Bitmap{},false);no_plane.Plane(Bitmap{true},true);no_plane.Finish();
     if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=pre)return 16;
+    // Duplicate material capture must not silently relabel an owned scene.
+    SceneFrame duplicate(58,0,0,0,0,1,1,true,true);
+    duplicate.Plane(Bitmap{},false);
+    duplicate.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    duplicate.PolygonBeforeProjection(p,2,1);
+    duplicate.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    duplicate.Plane(Bitmap{true},true);duplicate.Finish();
+    if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=pre)return 17;
+    // Exercise the actual trace-active preclip/diagnostic path. An already
+    // expired completion cannot be made current by synchronous TSV output.
+    const auto trace_path=std::filesystem::temp_directory_path()/
+        ("daytona_scene_fixture_"+std::to_string(SceneFrame::Clock::now().time_since_epoch().count())+".tsv");
+    const auto trace_name=trace_path.string();
+#ifdef _WIN32
+    if(_putenv_s("MODEL2VR_MAME_SCENE_TRACE",trace_name.c_str()))return 18;
+#else
+    if(setenv("MODEL2VR_MAME_SCENE_TRACE",trace_name.c_str(),1))return 18;
+#endif
+    SceneFrame stale(59,0,0,0,0,1,1,true,true);
+    stale.Plane(Bitmap{},false);
+    stale.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    stale.PolygonBeforeProjection(p,2,1);stale.Plane(Bitmap{true},true);
+    stale.Finish(SceneFrame::Clock::now()-std::chrono::seconds(1));
+    std::ifstream diagnostic(trace_path,std::ios::binary);
+    std::string trace((std::istreambuf_iterator<char>(diagnostic)),{});
+    diagnostic.close();std::filesystem::remove(trace_path);
+    if(trace.find("M2SCENE2\tBEGIN\t59\t")==std::string::npos||
+       trace.find("M2SCENE2\tEND\t1\t")==std::string::npos||
+       mailbox.Acquire(epoch,std::chrono::seconds(5))!=pre)return 19;
+    stage.Begin(epoch);stage.Capture(p,3,2,1,p.viewport,p.center,p.model2vr_source);stage.Seal(true);
+    SceneFrame trace_preclip(60,0,0,0,0,1,1,true,true);
+    trace_preclip.Plane(Bitmap{},false);
+    trace_preclip.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    if(!trace_preclip.UsePreclip(stage))return 20;
+    trace_preclip.PolygonBeforeProjection(broken,3,1);
+    trace_preclip.Plane(Bitmap{true},true);trace_preclip.Finish();
+    auto trace_recovered=mailbox.Acquire(epoch,std::chrono::seconds(5));
+#ifdef _WIN32
+    _putenv_s("MODEL2VR_MAME_SCENE_TRACE","");
+#else
+    unsetenv("MODEL2VR_MAME_SCENE_TRACE");
+#endif
+    if(!trace_recovered||trace_recovered->frame!=60||std::filesystem::exists(trace_path))return 21;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();
