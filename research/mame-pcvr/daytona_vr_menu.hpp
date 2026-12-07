@@ -21,7 +21,7 @@ inline constexpr std::string_view DaytonaSceneStatusLabel(DaytonaSceneStatus s) 
     default:return "SCENE: NOT EVALUATED";
     }
 }
-// Persistence describes the local flat-HUD preference only, never
+// Persistence describes local display preferences only, never
 // calibration or hardware acceptance. A failed save is visibly distinct.
 enum class DaytonaMenuSettingsStatus {SessionOnly,Ready,Saved,SaveFailed,Invalid};
 inline constexpr std::string_view DaytonaMenuSettingsLabel(DaytonaMenuSettingsStatus s) noexcept {
@@ -74,7 +74,7 @@ inline constexpr std::string_view DaytonaFlatLayersLabel(DaytonaFlatLayers layer
     return layers==DaytonaFlatLayers::Foreground?"ALT+F11: FG":
         layers==DaytonaFlatLayers::Background?"ALT+F11: BG":"ALT+F11: BG+FG";
 }
-// Session-local compositor size, not game camera scale or physical IPD.
+// Compositor size, not game camera scale or physical IPD.
 enum class DaytonaMenuSize { Standard, Large, Compact };
 inline constexpr DaytonaMenuSize DaytonaNextMenuSize(DaytonaMenuSize size) noexcept {
     return size==DaytonaMenuSize::Standard?DaytonaMenuSize::Large:
@@ -98,8 +98,9 @@ class DaytonaVrMenuState {
     bool initial_display_pending_;
 public:
     explicit DaytonaVrMenuState(bool initial_flat=false,bool preflight=false,
-        DaytonaFlatLayers initial_layers=DaytonaFlatLayers::Both) noexcept:
-        flat_(initial_flat),layers_(initial_layers),preflight_(preflight),initial_display_pending_(preflight){}
+        DaytonaFlatLayers initial_layers=DaytonaFlatLayers::Both,
+        DaytonaMenuSize initial_size=DaytonaMenuSize::Standard) noexcept:
+        flat_(initial_flat),layers_(initial_layers),size_(initial_size),preflight_(preflight),initial_display_pending_(preflight){}
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}

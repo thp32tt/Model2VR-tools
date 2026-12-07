@@ -68,11 +68,13 @@ int main(){
     CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Both);
     split.Poll(false,true,false,false,true);
     CHECK(!split.Visible()&&split.Poll(true,true,false,false,true)==Action::None);
-    // The independent compositor size is session-only and obeys the same
+    // The independent compositor size obeys the same
     // release/focus fence, without changing the original HUD preference.
     using Size=DaytonaMenuSize;
     DaytonaVrMenuState sizing(true,true,DaytonaFlatLayers::Foreground);
     CHECK(sizing.MenuSize()==Size::Standard);
+    DaytonaVrMenuState restored_size(true,false,DaytonaFlatLayers::Background,Size::Compact);
+    CHECK(restored_size.MenuSize()==Size::Compact&&restored_size.FlatTiles()&&restored_size.FlatLayers()==DaytonaFlatLayers::Background);
     CHECK(sizing.Poll(true,false,false,false)==Action::Changed&&sizing.Visible());
     for(auto size:{Size::Large,Size::Compact,Size::Standard}){
         sizing.Poll(true,false,false,false);

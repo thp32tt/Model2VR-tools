@@ -25,6 +25,20 @@ int main(){
     CHECK(ParseDaytonaSettings("M2VRSETTINGS2\nflat_tiles=1\nlayers=unknown\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS2\nflat_tiles=1\nlayers=foreground\nffb=1\n").kind==DaytonaSettingsKind::Invalid);
     CHECK(ParseDaytonaSettings("M2VRSETTINGS2\r\nflat_tiles=1\nlayers=foreground\r\n").kind==DaytonaSettingsKind::Invalid);
+    using Size=DaytonaMenuSize;
+    for(bool flat:{false,true})for(bool crlf:{false,true})
+        for(auto layers:{Layers::Both,Layers::Foreground,Layers::Background})
+            for(auto size:{Size::Standard,Size::Large,Size::Compact}){
+                const auto encoded=EncodeDaytonaSettings3(flat,layers,size,crlf);
+                const auto parsed=ParseDaytonaSettings(encoded);
+                CHECK(parsed.kind==DaytonaSettingsKind::Valid&&parsed.flat==flat&&parsed.crlf==crlf&&parsed.layers==layers&&parsed.size==size&&!parsed.v2&&parsed.v3);
+                CHECK(ParseDaytonaSettings(encoded+"ffb=1\n").kind==DaytonaSettingsKind::Invalid);
+            }
+    CHECK(ParseDaytonaSettings(EncodeDaytonaSettings(true,Layers::Both,true)).size==Size::Standard);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS3\nflat_tiles=1\nlayers=both\nmenu_size=invalid\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS3\nflat_tiles=1\nlayers=both\nmenu_size=large\r\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(ParseDaytonaSettings("M2VRSETTINGS3\nflat_tiles=1\nlayers=both\n").kind==DaytonaSettingsKind::Invalid);
+    CHECK(!(ParseDaytonaSettings(EncodeDaytonaSettings3(true,Layers::Both,Size::Standard))==ParseDaytonaSettings(EncodeDaytonaSettings(true,Layers::Both,true))));
 #ifdef _WIN32
     namespace fs=std::filesystem;
     const auto root=fs::temp_directory_path()/(L"daytona-vr-settings-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
@@ -66,6 +80,19 @@ int main(){
     {std::ofstream out(split_path,std::ios::binary|std::ios::trunc);out<<EncodeDaytonaSettings(false,Layers::Both,true,true);}
     CHECK(!split_again.Save(true,Layers::Foreground)&&!split_again.Enabled());
     CHECK(fs::remove(split_path));
+    const auto size_path=root/L"size.txt";
+    DaytonaVrSettingsStore size_store(size_path);
+    CHECK(size_store.Enabled()&&size_store.MenuSize()==Size::Standard);
+    CHECK(size_store.Save(true,Layers::Foreground,Size::Large));
+    DaytonaVrSettingsStore size_reload(size_path);
+    CHECK(size_reload.Enabled()&&size_reload.FlatTiles()&&size_reload.FlatLayers()==Layers::Foreground&&size_reload.MenuSize()==Size::Large);
+    CHECK(size_reload.Save(true,Layers::Foreground,Size::Compact));
+    CHECK(size_reload.Save(false,Layers::Both,Size::Standard));
+    {std::ifstream in(size_path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw==EncodeDaytonaSettings3(false,Layers::Both,Size::Standard));}
+    {std::ofstream out(size_path,std::ios::binary|std::ios::trunc);out<<EncodeDaytonaSettings3(false,Layers::Both,Size::Standard,true);}
+    CHECK(!size_reload.Save(true,Layers::Both,Size::Large)&&!size_reload.Enabled());
+    CHECK(fs::remove(size_path));
     unsigned files=0;for(const auto& entry:fs::directory_iterator(root)){(void)entry;++files;}CHECK(files==1);
 #endif
     return 0;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <string_view>
+#include <string>
 #include "daytona_vr_menu.hpp"
 namespace model2vr_mame {
 enum class DaytonaSettingsKind {Missing,Valid,Invalid};
@@ -9,8 +10,10 @@ struct DaytonaSettingsRead {
     bool flat=false,crlf=false;
     DaytonaFlatLayers layers=DaytonaFlatLayers::Both;
     bool v2=false;
+    DaytonaMenuSize size=DaytonaMenuSize::Standard;
+    bool v3=false;
     bool operator==(const DaytonaSettingsRead& other) const noexcept {
-        return kind==other.kind&&flat==other.flat&&crlf==other.crlf&&layers==other.layers&&v2==other.v2;
+        return kind==other.kind&&flat==other.flat&&crlf==other.crlf&&layers==other.layers&&v2==other.v2&&size==other.size&&v3==other.v3;
     }
 };
 // Preserve the original V1 encoding when no layer preference is present.
@@ -35,13 +38,39 @@ inline std::string_view EncodeDaytonaSettings(bool flat,DaytonaFlatLayers layers
     }
     return {};
 }
+// V3 adds only a bounded compositor size; it does not admit camera or force data.
+inline constexpr std::string_view DaytonaSettingsSizeLine(DaytonaMenuSize size,bool crlf) noexcept {
+    switch(size){
+    case DaytonaMenuSize::Standard:return crlf?"menu_size=standard\r\n":"menu_size=standard\n";
+    case DaytonaMenuSize::Large:return crlf?"menu_size=large\r\n":"menu_size=large\n";
+    case DaytonaMenuSize::Compact:return crlf?"menu_size=compact\r\n":"menu_size=compact\n";
+    }
+    return {};
+}
+inline std::string EncodeDaytonaSettings3(bool flat,DaytonaFlatLayers layers,DaytonaMenuSize size,bool crlf=false){
+    const auto base=EncodeDaytonaSettings(flat,layers,true,crlf);
+    const auto suffix=DaytonaSettingsSizeLine(size,crlf);
+    if(base.empty()||suffix.empty())return {};
+    std::string out=crlf?"M2VRSETTINGS3\r\n":"M2VRSETTINGS3\n";
+    out+=base.substr(base.find('\n')+1);out+=suffix;return out;
+}
 inline DaytonaSettingsRead ParseDaytonaSettings(std::string_view s) noexcept {
     for(bool flat:{false,true})for(bool crlf:{false,true}){
         if(s==EncodeDaytonaSettings(flat,DaytonaFlatLayers::Both,false,crlf))
             return {DaytonaSettingsKind::Valid,flat,crlf};
-        for(auto layers:{DaytonaFlatLayers::Both,DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background})
-            if(s==EncodeDaytonaSettings(flat,layers,true,crlf))
-                return {DaytonaSettingsKind::Valid,flat,crlf,layers,true};
+        for(auto layers:{DaytonaFlatLayers::Both,DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background}){
+            const auto v2=EncodeDaytonaSettings(flat,layers,true,crlf);
+            if(s==v2)return {DaytonaSettingsKind::Valid,flat,crlf,layers,true};
+            const std::string_view header=crlf?"M2VRSETTINGS3\r\n":"M2VRSETTINGS3\n";
+            const auto body=v2.substr(v2.find('\n')+1);
+            if(s.substr(0,header.size())!=header)continue;
+            const auto rest=s.substr(header.size());
+            if(rest.substr(0,body.size())!=body)continue;
+            const auto tail=rest.substr(body.size());
+            for(auto size:{DaytonaMenuSize::Standard,DaytonaMenuSize::Large,DaytonaMenuSize::Compact})
+                if(tail==DaytonaSettingsSizeLine(size,crlf))
+                    return {DaytonaSettingsKind::Valid,flat,crlf,layers,false,size,true};
+        }
     }
     return {};
 }
@@ -95,14 +124,16 @@ public:
     bool Enabled()const noexcept{return Explicit()&&state_.kind!=DaytonaSettingsKind::Invalid;}
     bool FlatTiles()const noexcept{return state_.kind==DaytonaSettingsKind::Valid&&state_.flat;}
     DaytonaFlatLayers FlatLayers()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.layers:DaytonaFlatLayers::Both;}
-    bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both) noexcept {
+    DaytonaMenuSize MenuSize()const noexcept{return state_.kind==DaytonaSettingsKind::Valid?state_.size:DaytonaMenuSize::Standard;}
+    bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaMenuSize size=DaytonaMenuSize::Standard) noexcept {
         try{
             if(!Enabled())return false;
             const auto now=Read(path_);
             if(!(now==state_)){state_={};return false;}
-            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers)return true;
-            const bool v2=now.v2||layers!=DaytonaFlatLayers::Both;
-            const auto data=EncodeDaytonaSettings(flat,layers,v2);
+            if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers&&now.size==size)return true;
+            const bool v3=now.v3||size!=DaytonaMenuSize::Standard;
+            const bool v2=!v3&&(now.v2||layers!=DaytonaFlatLayers::Both);
+            const auto data=v3?EncodeDaytonaSettings3(flat,layers,size):std::string(EncodeDaytonaSettings(flat,layers,v2));
             if(data.empty())return false;
             std::filesystem::path temp;
             HANDLE file=INVALID_HANDLE_VALUE;
@@ -115,8 +146,8 @@ public:
             }
             if(file==INVALID_HANDLE_VALUE)return false;
             DWORD written=0;
-            const auto size=static_cast<DWORD>(data.size());
-            const bool flushed=WriteFile(file,data.data(),size,&written,nullptr)&&written==size&&FlushFileBuffers(file);
+            const auto bytes=static_cast<DWORD>(data.size());
+            const bool flushed=WriteFile(file,data.data(),bytes,&written,nullptr)&&written==bytes&&FlushFileBuffers(file);
             const bool closed=CloseHandle(file)!=0;
             const DWORD flags=MOVEFILE_WRITE_THROUGH|(now.kind==DaytonaSettingsKind::Valid?MOVEFILE_REPLACE_EXISTING:0);
             if(!flushed||!closed){DeleteFileW(temp.c_str());return false;}
@@ -129,7 +160,7 @@ public:
             if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
                 DeleteFileW(temp.c_str());return false;
             }
-            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2};return true;
+            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2,size,v3};return true;
         }catch(...){return false;}
     }
 };
