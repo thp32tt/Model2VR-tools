@@ -136,6 +136,17 @@ int main(){
     const auto bg_only=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Background);
     const auto both_layers=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready);
     CHECK(fg_only!=bg_only&&fg_only!=both_layers&&bg_only!=both_layers);
+    CHECK(DaytonaValidMenuSize(Size::Compact)&&!DaytonaValidMenuSize(static_cast<Size>(99)));
+    CHECK(DaytonaMenuSizeLabel(Size::Large)=="CTRL+ALT+F11: LARGE");
+    const auto large_pixels=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,Size::Large);
+    const auto small_pixels=BuildDaytonaMenuPixels(true,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,Size::Compact);
+    CHECK(large_pixels!=small_pixels&&large_pixels!=both_layers&&small_pixels!=both_layers);
+    for(std::size_t i=0;i<large_pixels.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
+        if(y<82||y>=96||x<394)CHECK(large_pixels[i]==small_pixels[i]&&large_pixels[i]==both_layers[i]);
+    }
     for(std::size_t i=0;i<fg_only.size();++i){
         const auto y=i/(DaytonaMenuWidth*4);
         if(y<148||y>=162)CHECK(fg_only[i]==bg_only[i]&&fg_only[i]==both_layers[i]);

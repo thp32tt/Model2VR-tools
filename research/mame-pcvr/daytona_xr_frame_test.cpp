@@ -300,14 +300,20 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
-    // The actual submitted quad size changes on the cached image, with
-    // no acquire/copy and no changes to the swapchain extent or projection.
+    // The actual quad size and its current-value label update atomically
+    // on one image transaction; an unchanged setting reuses the cache.
     for(auto size:{DaytonaMenuSize::Large,DaytonaMenuSize::Compact,DaytonaMenuSize::Standard}){
         menu.SetSize(size);expected_menu_width=DaytonaMenuWidthMetres(size);
         count=0;
         CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+        CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+        count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
         CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10);
     }
+    menu.SetSize(static_cast<DaytonaMenuSize>(99));count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&submitted==1);
     // Mode alone must refresh the compositor quad, including camera-free
     // preflight. Repeating the same mode keeps the exact cache.
     for(auto layers:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){

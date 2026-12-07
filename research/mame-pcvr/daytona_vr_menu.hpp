@@ -76,6 +76,13 @@ inline constexpr std::string_view DaytonaFlatLayersLabel(DaytonaFlatLayers layer
 }
 // Compositor size, not game camera scale or physical IPD.
 enum class DaytonaMenuSize { Standard, Large, Compact };
+inline constexpr bool DaytonaValidMenuSize(DaytonaMenuSize size) noexcept {
+    return size==DaytonaMenuSize::Standard||size==DaytonaMenuSize::Large||size==DaytonaMenuSize::Compact;
+}
+inline constexpr std::string_view DaytonaMenuSizeLabel(DaytonaMenuSize size) noexcept {
+    return size==DaytonaMenuSize::Large?"CTRL+ALT+F11: LARGE":
+        size==DaytonaMenuSize::Compact?"CTRL+ALT+F11: SMALL":"CTRL+ALT+F11: STD";
+}
 inline constexpr DaytonaMenuSize DaytonaNextMenuSize(DaytonaMenuSize size) noexcept {
     return size==DaytonaMenuSize::Standard?DaytonaMenuSize::Large:
         size==DaytonaMenuSize::Large?DaytonaMenuSize::Compact:DaytonaMenuSize::Standard;
@@ -199,7 +206,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     DaytonaMenuSettingsStatus settings=DaytonaMenuSettingsStatus::SessionOnly,
     DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
     DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
-    DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
+    DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
+    DaytonaMenuSize size=DaytonaMenuSize::Standard){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -222,7 +230,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text(DaytonaOpacityLabel(opacity),24,48,2,{144,224,237});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
-    text("CTRL+ALT+F11 SIZE",394,82,2,{144,224,237});
+    text(DaytonaMenuSizeLabel(size),394,82,2,{144,224,237});
     const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;
     const auto tracking_label=DaytonaMenuTrackingLabel(tracking);
     text(preflight?std::string_view(tracking_label):DaytonaMenuRecenterLabel(recenter),24,111,3,
