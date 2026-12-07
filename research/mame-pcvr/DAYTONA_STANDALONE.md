@@ -199,3 +199,5 @@ The current compositor size (STD/LARGE/SMALL) now appears in the actual F11 quad
 ## ITER56 — explicit neutral switch rearm
 
 The existing opt-in `shifter_neutral_rearm` now also accepts a measured five-switch H-pattern (neutral plus gears 1–4, no paddles). Actual selected DirectInput admission requires the neutral switch alone, not all switches released or a conflict mapped to neutral. Joint pedal release remains required when enabled. The packaged calibrator requires exclusive observations of all five physical positions in a single live segment. No change to default profiles, four-switch release-neutral or torque output; physical hardware UNTESTED.
+
+The calibrated game F11 quad now shows current runtime view-origin separation (XR GAP, mm) alongside the scene status, or XR: UNTRACKED on invalid tracking/recenter. Uses the already validated two eyes of the actual game frame, no additional locate, no change to projection/IPD/physical calibration, same released-image cache transaction. Camera-free preflight keeps its existing status row. Portable bitmap and WARP/mock cache tests added; physical HMD UNTESTED.

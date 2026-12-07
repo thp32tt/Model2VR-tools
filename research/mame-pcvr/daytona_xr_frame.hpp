@@ -108,6 +108,17 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     return result==XR_SUCCESS&&(begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
+// Both game and menu-only frames report the separation of already
+// validated runtime view origins. A rigid recenter does not change it.
+inline DaytonaMenuTracking DaytonaObservedEyeGap(const std::array<DaytonaEye,2>& eyes){
+    double squared=0;
+    for(unsigned i=0;i<3;++i){
+        const auto delta=eyes[1].position_m[i]-eyes[0].position_m[i];squared+=delta*delta;
+    }
+    const auto mm=std::sqrt(squared)*1000.0;
+    if(!std::isfinite(mm)||mm>9999.0)return {DaytonaMenuTrackingStatus::Unavailable,0};
+    return {DaytonaMenuTrackingStatus::Tracked,static_cast<unsigned>(std::lround(mm))};
+}
 // The menu-only runtime can observe native tracked view poses without a
 // calibrated game camera. Reuse the production eye validation, but never
 // build a game projection or infer a physical IPD from the view origins.
@@ -129,14 +140,7 @@ inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession sessio
     const XrPosef identity{{0,0,0,1},{0,0,0}};
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(identity,views[e],eyes[e]))return true;
-    double squared=0;
-    for(unsigned i=0;i<3;++i){
-        const auto delta=eyes[1].position_m[i]-eyes[0].position_m[i];squared+=delta*delta;
-    }
-    const auto mm=std::sqrt(squared)*1000.0;
-    // Bound only the displayed integer; no assumed human IPD or camera scale.
-    if(!std::isfinite(mm)||mm>9999.0)return true;
-    observation={DaytonaMenuTrackingStatus::Tracked,static_cast<unsigned>(std::lround(mm))};
+    observation=DaytonaObservedEyeGap(eyes);
     return true;
 }
 // Explicit settings-only frame. The LOCAL locate is read-only; no game
@@ -257,6 +261,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);
     // A VIEW-space settings quad is independent of LOCAL game tracking.
     // Do not submit stale world poses or commit a pending recenter on loss.
+    DaytonaMenuTracking tracking{DaytonaMenuTrackingStatus::Unavailable,0};
     auto prepare_menu=[&](DaytonaSceneStatus status){
         if(observation)*observation=status;
         // Rendering or a previous release may have removed the device.
@@ -265,7 +270,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(!show_menu||!menu||cancelled())return true;
         const auto recenter_status=!recenter_pending?DaytonaMenuRecenterStatus::Unavailable:
             recenter_pending->Pending()?DaytonaMenuRecenterStatus::Pending:DaytonaMenuRecenterStatus::Anchored;
-        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status,{},xr.graphics_healthy,stop_requested,layers);
+        const auto result=menu->Prepare(context,flat_tiles,xr.acquire,xr.wait_image,xr.release,menu_layer,status,recenter_status,tracking,xr.graphics_healthy,stop_requested,layers);
         menu_ready=result==DaytonaMenuFrameResult::Ready;
         return result!=DaytonaMenuFrameResult::SessionError;
     };
@@ -303,6 +308,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     }
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return tracking_unavailable();
+    if(show_menu)tracking=DaytonaObservedEyeGap(eyes);
     if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     // On a one-layer runtime prefer a visible F11 quad to game projection.

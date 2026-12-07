@@ -239,7 +239,19 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4);
         if(y<111||y>=132)CHECK(tracking_lost[i]==tracking_64[i]&&tracking_64[i]==tracking_70[i]&&tracking_64[i]==session[i]);
     }
-    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
-        DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,64})==ready);
+    CHECK(DaytonaGameTrackingLabel({Tracking::Tracked,64})=="XR GAP: 64 MM");
+    CHECK(DaytonaGameTrackingLabel({Tracking::Tracked,10000})=="XR: UNTRACKED");
+    CHECK(DaytonaGameTrackingLabel({Tracking::Unobserved,0}).empty());
+    const auto game_64=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,64});
+    const auto game_70=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{Tracking::Tracked,70});
+    const auto game_lost=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{Tracking::Unavailable,0});
+    CHECK(game_64!=ready&&game_70!=game_64&&game_lost!=game_70);
+    for(std::size_t i=0;i<ready.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
+        if(y<226||y>=240||x<424)CHECK(game_64[i]==ready[i]&&game_70[i]==ready[i]&&game_lost[i]==ready[i]);
+    }
     return 0;
 }

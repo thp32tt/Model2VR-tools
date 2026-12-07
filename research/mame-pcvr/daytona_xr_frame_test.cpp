@@ -412,6 +412,20 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
+    // A changed live eye-origin separation refreshes the actual game menu
+    // without extra xrLocateViews or game eye acquisition in exclusive mode.
+    eye_half_gap=.035f;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&submitted==1&&calls[2]==3&&calls[3]==11&&calls[6]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&submitted==1);
+    eye_half_gap=.032f;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(count==7&&submitted==1);
     count=0;box.InvalidateTimeline();CHECK(fresh(8));quad_submitted=true;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,false,&observation,nullptr,true,DaytonaFlatLayers::Both,

@@ -58,6 +58,14 @@ inline std::string DaytonaMenuTrackingLabel(DaytonaMenuTracking tracking){
     if(tracking.status==DaytonaMenuTrackingStatus::Unavailable)return "XR: WAITING FOR TRACKING";
     return "CTRL+F11  NEEDS CAMERA";
 }
+// Compact read-only game-menu evidence, separate from recenter status.
+inline std::string DaytonaGameTrackingLabel(DaytonaMenuTracking tracking){
+    if(tracking.status==DaytonaMenuTrackingStatus::Tracked&&tracking.gap_mm<=9999)
+        return "XR GAP: "+std::to_string(tracking.gap_mm)+" MM";
+    if(tracking.status==DaytonaMenuTrackingStatus::Unavailable||tracking.status==DaytonaMenuTrackingStatus::Tracked)
+        return "XR: UNTRACKED";
+    return {};
+}
 // The original tile planes remain separate. These explicit flat preview
 // selections are not a spatial HUD/cockpit classification.
 enum class DaytonaFlatLayers { Both, Foreground, Background };
@@ -245,6 +253,9 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     text("FFB: NOT ENABLED",24,191,3,{245,185,110});
     text("CTRL+ALT+SHIFT+F11 RESET",350,195,2,{144,224,237});
     text(DaytonaSceneStatusLabel(status),24,226,2,{185,195,208});
+    if(!preflight)
+        text(DaytonaGameTrackingLabel(tracking),424,226,2,
+            tracking.status==DaytonaMenuTrackingStatus::Tracked&&tracking.gap_mm<=9999?RGB{144,224,237}:RGB{245,185,110});
     return pixels;
 }
 }
