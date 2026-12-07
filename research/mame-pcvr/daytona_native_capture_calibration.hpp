@@ -41,10 +41,18 @@ inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCapture
     }
     std::string line;
     auto next=[&](){
-        if(!std::getline(in,line))return false;
-        if(in.eof()||line.size()>128||line.find('\0')!=std::string::npos)return false;
-        if(!line.empty()&&line.back()=='\r')line.pop_back();
-        return true;
+        // Bound allocation before reading an untrusted row. getline followed
+        // by a length check would allocate the entire oversized row first.
+        line.clear();
+        for(char ch;in.get(ch);){
+            if(ch=='\n'){
+                if(!line.empty()&&line.back()=='\r')line.pop_back();
+                return true;
+            }
+            if(ch=='\0'||line.size()>=128)return false;
+            line.push_back(ch);
+        }
+        return false; // missing final newline or I/O failure
     };
     if(!next())return false;
     const bool v4=line=="M2DRIVETIMELINE4\tdaytona";

@@ -119,6 +119,31 @@ int main(){
         CHECK(raw_probe.Finish(seal)&&seal.rows==5&&seal.live_rows==3);
         std::fclose(raw);
     }
+    // Exercise the actual provider admission and original gearbox consumer:
+    // multiple physical direct switches are neutral, even with a held paddle.
+    // Native unselected GEARS priority remains untouched.
+    {
+        SelectedWheelState conflict(p);
+        std::uint8_t prev=0x60,current=0;std::uint64_t gen=0;
+        const auto at=[&](int offset){return t+std::chrono::milliseconds(offset);};
+        const auto poll=[&](std::uint32_t bits,int offset){
+            return conflict.PublishFromPoll(p.id,axes,13,bits,7,at(offset),at(offset+1));
+        };
+        const auto read=[&](int offset){
+            current=StepSelectedDaytonaGear(conflict.ReadGear(true,at(offset)),0,current,prev,gen);
+            return current;
+        };
+        CHECK(poll(8,0)&&read(1)==3);
+        CHECK(poll(0x4c,2)&&conflict.Read(at(3)).gear_bits==0x41&&read(3)==0);
+        CHECK(poll(0x40,4)&&read(5)==0);
+        CHECK(poll(0,6)&&read(7)==0);
+        CHECK(poll(0x40,8)&&read(9)==1);
+        CHECK(poll(0x11,10)&&read(11)==0);
+        CHECK(poll(0x10,12)&&read(13)==4);
+        CHECK(conflict.Read(at(13)).fresh&&conflict.Read(at(13)).cabinet.gas==224);
+        std::uint8_t native_prev=0;
+        CHECK(DaytonaGearStep(0x0c,0,native_prev)==2);
+    }
     // A real pause boundary discards pending shifts and analog state; a
     // provider that still polls while paused cannot re-arm the sample.
     SelectedWheelState paused(p);

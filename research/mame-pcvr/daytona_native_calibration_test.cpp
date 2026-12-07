@@ -35,6 +35,13 @@ int main(){
     reject(trace,{1,2,3,4,4,6,7});
     reject(trace,{1,2,4,3,5,6,7});
     reject(trace.substr(0,trace.size()-1));
+    reject(std::string(129,'X')+"\n"+trace);
+    reject(trace+std::string(129,'X')+"\n");
+    auto nul=trace;nul.insert(nul.find("200"),1,'\0');reject(nul);
+    std::string crlf;
+    for(char ch:trace){if(ch=='\n')crlf+='\r';crlf+=ch;}
+    std::istringstream windows(crlf);
+    require(DaytonaReadNativeCapture(windows,ids,endpoints));
     reject(trace+"9\t1\t8\tA\t0\t128\t0\n");
     auto calibrated=trace;calibrated.replace(calibrated.find("220\t0"),5,"220\t1");reject(calibrated);
     const auto first_three=trace.substr(0,trace.find("4\t1\t3\tA"));

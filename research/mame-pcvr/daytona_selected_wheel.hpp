@@ -255,12 +255,14 @@ private:
             if(static_cast<unsigned>(b)>=button_count){Clear();return false;}
             if(buttons&(std::uint32_t(1)<<b))next.gear_bits|=std::uint8_t(1u<<i);
         }
-        if(profile_.hpattern_release_neutral){
-            // Exactly one physical gear is authoritative. Release or
-            // overlapping switches select neutral, never an arbitrary gear.
-            const auto gears=next.gear_bits;
-            if(!gears||(gears&(gears-1)))next.gear_bits=1;
-        }
+        // Explicit selected switches are physical observations, not an
+        // ordered preference list. Conflicting direct positions select neutral.
+        // Preserve paddle levels so a paddle held across the conflict cannot
+        // create a false rising edge when the switches become unambiguous.
+        const auto direct=std::uint8_t(next.gear_bits&0x1f);
+        if((direct&&(direct&(direct-1)))||
+           (profile_.hpattern_release_neutral&&!direct))
+            next.gear_bits=std::uint8_t((next.gear_bits&0x60)|1);
         if(!MapDaytonaWheel({double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
             Clear();return false;
