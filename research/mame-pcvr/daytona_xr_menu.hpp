@@ -65,6 +65,7 @@ class DaytonaXrMenu {
     DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
+    DaytonaMenuSize size_=DaytonaMenuSize::Standard;
     DaytonaFlatLayers uploaded_layers_=DaytonaFlatLayers::Both;
     Microsoft::WRL::ComPtr<ID3D11Device> graphics_device_;
     DaytonaSceneStatus scene_status_=DaytonaSceneStatus::NotEvaluated;
@@ -78,11 +79,14 @@ class DaytonaXrMenu {
         layer.subImage.swapchain=chain_;
         layer.subImage.imageRect.extent={static_cast<int32_t>(DaytonaMenuWidth),static_cast<int32_t>(DaytonaMenuHeight)};
         layer.pose.orientation.w=1;layer.pose.position.z=-1.4f;
-        layer.pose.position.y=0.15f;layer.size={1.15f,1.15f*DaytonaMenuHeight/DaytonaMenuWidth};
+        const auto width=DaytonaMenuWidthMetres(size_);
+        layer.pose.position.y=0.15f;layer.size={width,width*DaytonaMenuHeight/DaytonaMenuWidth};
     }
 public:
     DaytonaXrMenu()=default;
     void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
+    // Size changes only composition metadata; the previously released pixels remain valid.
+    void SetSize(DaytonaMenuSize size) noexcept {size_=size;}
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},
@@ -176,6 +180,7 @@ public:
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
         chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;graphics_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
+        size_=DaytonaMenuSize::Standard;
     }
 };
 }

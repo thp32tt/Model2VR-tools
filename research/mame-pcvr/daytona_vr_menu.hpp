@@ -74,6 +74,15 @@ inline constexpr std::string_view DaytonaFlatLayersLabel(DaytonaFlatLayers layer
     return layers==DaytonaFlatLayers::Foreground?"ALT+F11: FG":
         layers==DaytonaFlatLayers::Background?"ALT+F11: BG":"ALT+F11: BG+FG";
 }
+// Session-local compositor size, not game camera scale or physical IPD.
+enum class DaytonaMenuSize { Standard, Large, Compact };
+inline constexpr DaytonaMenuSize DaytonaNextMenuSize(DaytonaMenuSize size) noexcept {
+    return size==DaytonaMenuSize::Standard?DaytonaMenuSize::Large:
+        size==DaytonaMenuSize::Large?DaytonaMenuSize::Compact:DaytonaMenuSize::Standard;
+}
+inline constexpr float DaytonaMenuWidthMetres(DaytonaMenuSize size) noexcept {
+    return size==DaytonaMenuSize::Large?1.45f:size==DaytonaMenuSize::Compact?0.85f:1.15f;
+}
 enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
 inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
     DaytonaMenuSettingsStatus status) noexcept {
@@ -84,6 +93,7 @@ inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed
 class DaytonaVrMenuState {
     bool armed_=false,visible_=false,flat_=false;
     DaytonaFlatLayers layers_=DaytonaFlatLayers::Both;
+    DaytonaMenuSize size_=DaytonaMenuSize::Standard;
     const bool preflight_;
     bool initial_display_pending_;
 public:
@@ -93,6 +103,7 @@ public:
     bool Visible() const noexcept {return visible_;}
     bool FlatTiles() const noexcept {return flat_;}
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}
+    DaytonaMenuSize MenuSize() const noexcept {return size_;}
     DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false) noexcept {
         if(!eligible){armed_=false;visible_=false;return DaytonaMenuAction::None;}
         // Explicit VRMenu shows the first eligible quad. A held startup key
@@ -105,8 +116,10 @@ public:
         if(!armed_)return DaytonaMenuAction::None;
         armed_=false;
         if(alt){
-            if(ctrl||shift||!visible_)return DaytonaMenuAction::None;
-            layers_=DaytonaNextFlatLayers(layers_);return DaytonaMenuAction::Changed;
+            if(shift||!visible_)return DaytonaMenuAction::None;
+            if(ctrl)size_=DaytonaNextMenuSize(size_);
+            else layers_=DaytonaNextFlatLayers(layers_);
+            return DaytonaMenuAction::Changed;
         }
         if(ctrl&&shift)return visible_?DaytonaMenuAction::RetrySave:DaytonaMenuAction::None;
         if(ctrl)return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
@@ -167,6 +180,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     };
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
+    text("CTRL+ALT+F11 SIZE",394,82,2,{144,224,237});
     const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;
     const auto tracking_label=DaytonaMenuTrackingLabel(tracking);
     text(preflight?std::string_view(tracking_label):DaytonaMenuRecenterLabel(recenter),24,111,3,

@@ -32,6 +32,7 @@ static DaytonaSceneMailbox* invalidate_on_menu=nullptr;
 static DaytonaSceneMailbox* invalidate_on_left=nullptr;
 static std::uint64_t revoke_epoch=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
+static float expected_menu_width=1.15f;
 static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpaceLocation* l){
     ++anchor_locates;
     if(cancel_on_call==14)cancel_frame.store(true);
@@ -99,7 +100,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
         }else if(i->layers[j]->type==XR_TYPE_COMPOSITION_LAYER_QUAD){
             auto* p=reinterpret_cast<const XrCompositionLayerQuad*>(i->layers[j]);
             if(p->space!=space||p->subImage.swapchain!=menu_chain||p->eyeVisibility!=XR_EYE_VISIBILITY_BOTH||
-               p->subImage.imageRect.extent.width!=DaytonaMenuWidth||p->pose.position.z>=0)return XR_ERROR_VALIDATION_FAILURE;
+               p->subImage.imageRect.extent.width!=DaytonaMenuWidth||p->pose.position.z>=0||
+               p->size.width!=expected_menu_width||p->size.height!=expected_menu_width*DaytonaMenuHeight/DaytonaMenuWidth)return XR_ERROR_VALIDATION_FAILURE;
         }else return XR_ERROR_VALIDATION_FAILURE;
     }return XR_SUCCESS;
 }
@@ -295,6 +297,14 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // The actual submitted quad size changes on the cached image, with
+    // no acquire/copy and no changes to the swapchain extent or projection.
+    for(auto size:{DaytonaMenuSize::Large,DaytonaMenuSize::Compact,DaytonaMenuSize::Standard}){
+        menu.SetSize(size);expected_menu_width=DaytonaMenuWidthMetres(size);
+        count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+        CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10);
+    }
     // Mode alone must refresh the compositor quad, including camera-free
     // preflight. Repeating the same mode keeps the exact cache.
     for(auto layers:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){

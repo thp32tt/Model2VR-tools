@@ -166,6 +166,31 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
+        // The operator supplies measured native MAME ADC endpoints; no
+        // raw-device or torque inference. Validate with the actual game parser
+        // before creating a new file, using the existing exclusive writer.
+        if((argc==10||argc==14)&&std::filesystem::path(argv[1])=="--create-native"){
+            std::array<unsigned,7> adc{};
+            for(unsigned i=0;i<adc.size();++i){
+                adc[i]=Number<unsigned>(std::filesystem::path(argv[3+i]).string());
+                Require(adc[i]>=32&&adc[i]<=224,"native ADC endpoint outside 32..224");
+            }
+            std::ostringstream out;out.imbue(std::locale::classic());
+            out<<std::min(adc[0],adc[2])<<' '<<adc[1]<<' '<<std::max(adc[0],adc[2])<<' '
+               <<(adc[0]>adc[2]?1:0)<<' '<<adc[3]<<' '<<adc[4]<<' '<<adc[5]<<' '<<adc[6]<<'\n';
+            if(argc==14){
+                Require(std::filesystem::path(argv[10])=="--deadzone","expected --deadzone");
+                out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10);
+                for(int i=11;i<14;++i)out<<Deadzone(std::filesystem::path(argv[i]).string())<<(i==13?'\n':' ');
+            }
+            const auto data=out.str();
+            std::istringstream check(data);check.imbue(std::locale::classic());
+            Require(DaytonaNativeCalibration::Parse(check).mode==DaytonaNativeCalibration::Mode::Calibrated,
+                "measured endpoints do not form a valid native profile");
+            WriteNew(std::filesystem::path(argv[2]),data);
+            std::cout<<"Native ADC profile written; operator endpoints require physical verification. No torque enabled.\n";
+            return 0;
+        }
         if(argc==6&&std::filesystem::path(argv[1])=="--preview-native"){
             const auto profile=DaytonaNativeCalibration::Read(std::filesystem::path(argv[2]));
             Require(profile.mode==DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");
@@ -180,7 +205,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
+        Require(argc>=18&&argc<=23,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral]");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);

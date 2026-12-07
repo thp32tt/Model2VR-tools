@@ -68,6 +68,24 @@ int main(){
     CHECK(split.Poll(true,true,false,false,true)==Action::Changed&&split.FlatLayers()==DaytonaFlatLayers::Both);
     split.Poll(false,true,false,false,true);
     CHECK(!split.Visible()&&split.Poll(true,true,false,false,true)==Action::None);
+    // The independent compositor size is session-only and obeys the same
+    // release/focus fence, without changing the original HUD preference.
+    using Size=DaytonaMenuSize;
+    DaytonaVrMenuState sizing(true,true,DaytonaFlatLayers::Foreground);
+    CHECK(sizing.MenuSize()==Size::Standard);
+    CHECK(sizing.Poll(true,false,false,false)==Action::Changed&&sizing.Visible());
+    for(auto size:{Size::Large,Size::Compact,Size::Standard}){
+        sizing.Poll(true,false,false,false);
+        CHECK(sizing.Poll(true,true,true,false,true)==Action::Changed&&sizing.MenuSize()==size);
+        CHECK(sizing.Poll(true,true,false,false,true)==Action::None);
+        CHECK(sizing.FlatTiles()&&sizing.FlatLayers()==DaytonaFlatLayers::Foreground);
+    }
+    sizing.Poll(true,false,false,false);
+    CHECK(sizing.Poll(true,true,true,true,true)==Action::None&&sizing.MenuSize()==Size::Standard);
+    sizing.Poll(false,true,true,false,true);
+    CHECK(!sizing.Visible()&&sizing.Poll(true,true,true,false,true)==Action::None);
+    CHECK(DaytonaMenuWidthMetres(Size::Compact)<DaytonaMenuWidthMetres(Size::Standard));
+    CHECK(DaytonaMenuWidthMetres(Size::Large)>DaytonaMenuWidthMetres(Size::Standard));
     CHECK(DaytonaDrawFlatLayer(DaytonaFlatLayers::Both,0)&&DaytonaDrawFlatLayer(DaytonaFlatLayers::Both,1));
     CHECK(!DaytonaDrawFlatLayer(DaytonaFlatLayers::Foreground,0)&&DaytonaDrawFlatLayer(DaytonaFlatLayers::Foreground,1));
     CHECK(DaytonaDrawFlatLayer(DaytonaFlatLayers::Background,0)&&!DaytonaDrawFlatLayer(DaytonaFlatLayers::Background,1));

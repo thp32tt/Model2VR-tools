@@ -314,6 +314,7 @@ public:
         if(Owner())menu_.SetSettingsStatus(status);
     }
     void SetFlatLayers(DaytonaFlatLayers layers) noexcept {if(Owner())flat_layers_=layers;}
+    void SetMenuSize(DaytonaMenuSize size) noexcept {if(Owner())menu_.SetSize(size);}
     bool RequestRecenter(){if(menu_only_||!Owner()||error_||exit_requested_||exit_||!session_)return false;recenter_.Request();return true;}
     bool RequestExit(){
         if(!Owner()||!session_||error_)return false;
