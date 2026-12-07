@@ -124,7 +124,7 @@ def patch_video(original):
     s=replace_once(s,"!m_render_done && m_raster->poly_list_index != 0,",
         "!m_render_done && (m_raster->poly_list_index != 0 || m_raster->model2vr_preclip.HasSealed()),")
     return replace_once(s,"\tmodel2vr_trace.Finish();",
-        '\tmodel2vr_trace.Finish();\n#ifdef _WIN32\n'
+        '\tmodel2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n#ifdef _WIN32\n'
         '\tif (std::string_view(machine().system().name) == "daytona")\n'
         '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number());\n#endif').encode()
 def patch_header(original):

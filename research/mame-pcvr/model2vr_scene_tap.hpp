@@ -131,14 +131,22 @@ public:
     }
     using Clock=std::chrono::steady_clock;
     void Finish(Clock::time_point completed=Clock::time_point::min()) noexcept {
-        if(!Active()||(!count_&&(!live_||live_->polygons.empty())))return;
-        if(background_.empty()!=foreground_.empty()||
-           (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty())))return;
-        // A trace-enabled frame is complete BEFORE optional synchronous TSV
-        // serialization and disk I/O. That work must not renew its original
-        // 100 ms live lease. Trace-only and ordinary live paths are unchanged.
-        const auto source_expires=live_&&rows_&&count_?
-            (completed==Clock::time_point::min()?Clock::now():completed)+std::chrono::milliseconds(100):
+        if(!Active())return;
+        // Finish is terminal even for incomplete frames: later calls cannot
+        // fill missing buffers or revive a rejected frame.
+        if((!count_&&(!live_||live_->polygons.empty()))||
+           background_.empty()!=foreground_.empty()||
+           (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty()))){
+            Invalidate();return;
+        }
+        // The real screen-update caller supplies its completion timestamp.
+        // Diagnostic rejection/capping must not discard that deadline.
+        // Keep implicit trace-only/fixture callers compatible, but never
+        // let a supplied future timestamp extend the source lease.
+        const auto now=Clock::now();
+        const bool explicit_completion=completed!=Clock::time_point::min();
+        const auto source_expires=live_&&(explicit_completion||(rows_&&count_))?
+            (explicit_completion?std::min(completed,now):now)+std::chrono::milliseconds(100):
             Clock::time_point::max();
         if(rows_&&count_)try{
             // M records follow all polygon rows; the final END publishes
