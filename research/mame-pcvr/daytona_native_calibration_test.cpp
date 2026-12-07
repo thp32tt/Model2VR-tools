@@ -37,7 +37,21 @@ int main(){
     reject(trace.substr(0,trace.size()-1));
     reject(trace+"9\t1\t8\tA\t0\t128\t0\n");
     auto calibrated=trace;calibrated.replace(calibrated.find("220\t0"),5,"220\t1");reject(calibrated);
-    auto crossed=trace;crossed.replace(crossed.find("4\t1\t3\tA\t1\t220\t0"),17,"4\t1\t3\tL\t0\t0\t0");reject(crossed);
+    const auto first_three=trace.substr(0,trace.find("4\t1\t3\tA"));
+    const auto rest="6\t1\t5\tA\t1\t220\t0\n"
+        "7\t1\t6\tA\t1\t40\t0\n"
+        "8\t1\t7\tA\t2\t35\t0\n"
+        "9\t1\t8\tA\t2\t210\t0\n";
+    const DaytonaNativeCaptureRows split{1,2,3,6,7,8,9};
+    reject(first_three+"4\t1\t3\tL\t0\t0\t0\n5\t1\t4\tL\t1\t0\t0\n"+rest,split);
+    reject(first_three+"4\t0\t0\tL\t2\t0\t0\n5\t1\t4\tC\t0\t1\t0\n"+rest,split);
+    reject(first_three+"4\t1\t3\tA\t1\t32\t3\n5\t1\t4\tC\t0\t1\t0\n"+rest,split);
+    // A valid legacy V3 trace and a valid bounded prefix remain admissible.
+    auto legacy=trace;legacy[15]='3';
+    std::istringstream v3(legacy);
+    require(DaytonaReadNativeCapture(v3,ids,endpoints));
+    std::istringstream prefix(trace.substr(0,trace.find("8\t1\t7\tL")));
+    require(DaytonaReadNativeCapture(prefix,ids,endpoints));
     auto old=trace;old[15]='2';reject(old);
     require(DaytonaBuildNativeProfile({40,40,200,220,40,35,210}).empty());
     auto a=DaytonaNativeCalibration{}.Apply(50,90,200);

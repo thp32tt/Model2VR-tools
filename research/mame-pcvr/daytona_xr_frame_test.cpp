@@ -161,7 +161,7 @@ int main(){
     }
     const DaytonaViewProfile profile{1,{0,0,496,384},{248,192},{200,200},{1,2,-3},1,.01,100};
     const XrPosef anchor{{0,0,0,1},{0,1.5f,0}};
-    auto fresh=[&](unsigned number,std::uint64_t target_epoch=0,bool colored_tiles=false){
+    auto fresh=[&](unsigned number,std::uint64_t target_epoch=0,bool colored_tiles=false,bool transparent_corner=false){
         auto s=std::make_unique<LiveScene>();s->frame=number;s->clip={0,0,1,1};
         s->material.resize(MaterialBytes);s->background.resize(16);s->foreground.resize(16);
         for(unsigned i=0;i<16;i+=4){
@@ -171,6 +171,7 @@ int main(){
                 s->foreground[i]=210;s->foreground[i+1]=12;s->foreground[i+2]=34;s->foreground[i+3]=255;
             }
         }
+        if(transparent_corner)s->foreground[3]=0;
         // Solid RGB via the original palette / translation / gamma chain.
         s->material[0x2000]=0x41;s->material[0x2001]=0x0c;
         s->material[ColorOffset+2*(256+32)]=17;
@@ -313,6 +314,14 @@ int main(){
         CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
         count=0;
         CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,layers)==DaytonaXrResult::MenuOnly);
+        CHECK(count==4&&submitted==1);
+    }
+    for(auto opacity:{DaytonaForegroundOpacity::Half,DaytonaForegroundOpacity::Quarter,DaytonaForegroundOpacity::Full}){
+        menu.SetForegroundOpacity(opacity);count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+        CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+        count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
         CHECK(count==4&&submitted==1);
     }
     // A stale cache cannot be submitted through a replacement graphics device.
@@ -676,6 +685,21 @@ int main(){
                 matches=matches&&std::abs(float(bytes[channel])-(bg[channel]*(1.f-factor)+fg[channel]*factor))<=1.f;
             c->Unmap(split_readback.Get(),0);CHECK(matches);
         }
+    }
+    // Transparent original foreground texels remain discarded; reducing
+    // foreground opacity must not darken the background in either eye.
+    CHECK(fresh(split_frame++,resumed_epoch,true,true));count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,true,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,DaytonaFlatLayers::Both,Opacity::Quarter)==DaytonaXrResult::Submitted);
+    CHECK(count==10&&submitted==1);
+    const std::array<std::uint8_t,4> bg_pixel{17,34,51,255};
+    for(unsigned e=0;e<2;++e){
+        c->CopyResource(split_readback.Get(),tex[e].Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        CHECK(SUCCEEDED(c->Map(split_readback.Get(),0,D3D11_MAP_READ,0,&read)));
+        const auto* bytes=static_cast<const std::uint8_t*>(read.pData);
+        const bool matches=std::equal(bg_pixel.begin(),bg_pixel.end(),bytes);
+        c->Unmap(split_readback.Get(),0);CHECK(matches);
     }
     box.Unsubscribe(resumed_epoch);
     return 0;
