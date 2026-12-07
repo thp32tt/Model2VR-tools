@@ -77,6 +77,16 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
     }
     Require(in.eof()&&!in.bad()&&!records.empty(),"no complete camera records");return records;
 }
+// Validate the complete capture first, then scope analysis to one observed
+// native lifecycle epoch. A legacy trace or absent epoch cannot be selected.
+std::vector<Record> SelectEpoch(std::vector<Record> records,const std::string& option,const std::string& value){
+    std::int64_t epoch=0;
+    Require(option=="--epoch"&&ReadFields(value,epoch)&&epoch>0,"invalid camera epoch selection");
+    Require(records.front().epoch>0,"legacy trace has no observed camera epochs");
+    records.erase(std::remove_if(records.begin(),records.end(),[&](const Record& r){return r.epoch!=epoch;}),records.end());
+    Require(!records.empty(),"selected camera epoch was not observed");
+    return records;
+}
 enum class Match { Absent, Mixed, Match };
 Match MatchRecord(const Record& r,const DaytonaViewProfile& p){
     bool found=false;
@@ -213,14 +223,20 @@ template<class Char> int Run(int argc,Char** argv){
             Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--epochs"){
             Epochs(ReadTrace(std::filesystem::path(argv[2])));return 0;}
-        if(argc==3&&std::filesystem::path(argv[1])=="--bounds"){
-            Bounds(ReadTrace(std::filesystem::path(argv[2])));return 0;}
-        if(argc==3&&std::filesystem::path(argv[1])=="--candidates"){
-            Candidates(ReadTrace(std::filesystem::path(argv[2])));return 0;}
-        if(argc==4&&std::filesystem::path(argv[1])=="--match"){
+        if((argc==3||argc==5)&&(std::filesystem::path(argv[1])=="--bounds"||
+                              std::filesystem::path(argv[1])=="--candidates")){
+            auto records=ReadTrace(std::filesystem::path(argv[2]));
+            if(argc==5)records=SelectEpoch(std::move(records),std::filesystem::path(argv[3]).string(),std::filesystem::path(argv[4]).string());
+            if(std::filesystem::path(argv[1])=="--bounds")Bounds(records);
+            else Candidates(records);
+            return 0;
+        }
+        if((argc==4||argc==6)&&std::filesystem::path(argv[1])=="--match"){
             DaytonaBridgeCalibration c{};
             Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[2]),c),"invalid camera profile");
-            MatchTrace(ReadTrace(std::filesystem::path(argv[3])),ConvertDaytonaBridgeCalibration(c));return 0;
+            auto records=ReadTrace(std::filesystem::path(argv[3]));
+            if(argc==6)records=SelectEpoch(std::move(records),std::filesystem::path(argv[4]).string(),std::filesystem::path(argv[5]).string());
+            MatchTrace(records,ConvertDaytonaBridgeCalibration(c));return 0;
         }
         if((argc==12||argc==16)&&std::filesystem::path(argv[1])=="--build"){
             const auto records=ReadTrace(std::filesystem::path(argv[2]));
@@ -247,7 +263,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv | --epochs camera.tsv | --candidates camera.tsv | --match profile camera.tsv | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

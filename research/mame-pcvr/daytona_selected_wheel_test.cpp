@@ -26,11 +26,18 @@ int main(){
         consume(12);CHECK(gear==0);
         CHECK(poll(13,2));consume(14);CHECK(gear==1);
         CHECK(poll(15,2));consume(16);CHECK(gear==1);
-        selected.Lost("ID",ms(17));CHECK(!poll(18,2));CHECK(poll(20,0));consume(21);CHECK(gear==0);
-        CHECK(poll(22,2));consume(23);CHECK(gear==1);
-        selected.SetSuspended(true,ms(24));CHECK(!poll(25,0));
-        selected.SetSuspended(false,ms(27));CHECK(!poll(28,1));CHECK(poll(30,0));
-        selected.ResetGear(ms(32));CHECK(!poll(33,3));CHECK(poll(35,0));
+        // Consume a simultaneous paddle chord, alternating held switches
+        // without an all-release observation. No phantom shift; ADC stays live.
+        raw[0]=30000;
+        CHECK(poll(17,3)&&selected.Read(ms(18)).cabinet.steering>128);
+        CHECK(poll(19,1));CHECK(poll(21,2));consume(22);CHECK(gear==1);
+        CHECK(poll(23,0));CHECK(poll(25,2));consume(26);CHECK(gear==2);
+        raw[0]=0;
+        selected.Lost("ID",ms(27));CHECK(!poll(28,2));CHECK(poll(30,0));consume(31);CHECK(gear==0);
+        CHECK(poll(32,2));consume(33);CHECK(gear==1);
+        selected.SetSuspended(true,ms(34));CHECK(!poll(35,0));
+        selected.SetSuspended(false,ms(37));CHECK(!poll(38,1));CHECK(poll(40,0));
+        selected.ResetGear(ms(42));CHECK(!poll(43,3));CHECK(poll(45,0));
         CHECK(!selected.Read(ms(300)).fresh);CHECK(!poll(301,1));CHECK(poll(303,0));
         selected.Finish();CHECK(!poll(305,0));
     }

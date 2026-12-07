@@ -69,6 +69,21 @@ with tempfile.TemporaryDirectory() as tmp:
     epochs = cli("--epochs", trace)
     assert b"1\t1\t2\t2\t1\t2\t1\t3" in epochs and b"3\t3\t3\t1\t0\t0\t0\t0" in epochs
     assert b"OBSERVED" in cli("--bounds", trace)
+    scoped = cli("--bounds", trace, "--epoch", 3)
+    assert b"3\t1\tOBSERVED" in scoped and b"1\t1\tOBSERVED" not in scoped
+    coverage = cli("--candidates", trace, "--epoch", 1)
+    assert b"240 250\t2\t0\t0\t2" in coverage
+    coverage = cli("--candidates", trace, "--epoch", 3)
+    assert b"240 250\t1\t0\t0\t1" in coverage
+    path.write_text("0 0 0 495 383 248 192 240 250 1 2 -3 1 .01 100")
+    scoped_match = cli("--match", path, trace, "--epoch", 3)
+    assert b"3\tMATCH\t0\t0\t3" in scoped_match and b"matched\t1" in scoped_match
+    for option, value in (("--epoch", 2), ("--epoch", 0), ("--epoch", -1), ("--epoch", "1x"), ("--wrong", 1)):
+        assert not cli("--candidates", trace, option, value, expected=1)
+    trace.write_bytes((v3 + later + reset[:-1]).encode())
+    assert not cli("--bounds", trace, "--epoch", 1, expected=1)
+    trace.write_bytes(v2.encode())
+    assert not cli("--candidates", trace, "--epoch", 1, expected=1)
     for bad in (v3.replace("2\t3\t1\n", "2\t3\t0\n"), v3.replace("2\t3\t1\n", "2\t3\n"),
                 v3 + later.replace("2\t1\t3\t", "2\t1\t1\t"), v3 + later + reset.replace("2\t3\t3\n", "2\t3\t1\n"),
                 v3 + reset + later.replace("BEGIN\t2", "BEGIN\t4").replace("END\t2", "END\t4")):

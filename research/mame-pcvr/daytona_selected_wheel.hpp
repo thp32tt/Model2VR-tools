@@ -184,6 +184,7 @@ private:
     std::uint8_t last_available_=0;
     unsigned last_button_count_=0;
     bool suspended_=false,finished_=false;
+    bool paddle_conflict_=false;
     Clock::time_point admission_floor_=Clock::time_point::min();
     Clock::time_point revocation_floor_=Clock::time_point::min();
     bool revoked_=false;
@@ -192,6 +193,7 @@ private:
     Clock::time_point gear_first_{};
     void Clear()noexcept {
         if(sample_.fresh)++generation_;
+        paddle_conflict_=false;
         sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;gear_first_={};
     }
     // Revocation timestamps survive Clear(): a poll started before a loss,
@@ -308,6 +310,16 @@ private:
            (profile_.shifter_neutral_rearm&&
             direct!=(profile_.hpattern_release_neutral?0u:1u)))){
             Clear();return false;
+        }
+        // A simultaneous physical paddle assertion is ambiguous. With the
+        // opt-in release interlock, suppress paddle levels until a subsequent
+        // poll observes both released. Analog and direct gear controls remain
+        // live; a partially released chord cannot manufacture a shift.
+        if(profile_.paddle_release_rearm){
+            const auto paddles=next.gear_bits&0x60;
+            if(paddles==0x60)paddle_conflict_=true;
+            else if(!paddles)paddle_conflict_=false;
+            if(paddle_conflict_)next.gear_bits&=0x1f;
         }
         if(next.gear_override&&(!sample_.fresh||next.gear_bits!=sample_.gear_bits)){
             // Overflow means the ordering is no longer trustworthy. Fail
