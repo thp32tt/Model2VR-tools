@@ -447,6 +447,21 @@ int main(){
     CHECK(stable.Publish("ID",dz_axes,7,0,0,t));
     dz_sample=stable.Read(t);
     CHECK(dz_sample.cabinet.steering==176&&dz_sample.cabinet.gas==128&&dz_sample.cabinet.brake==128);
+    // The actual selected provider uses the same optional saturation
+    // and fail-closed ADC mapping as native MAME port calibration.
+    const auto sat=Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0.125 0.125 pedal_saturation 0.125 0.125");
+    CHECK(sat.mode==SelectedWheelMode::Explicit&&sat.gas.saturation==.125);
+    SelectedWheelState saturated(sat);
+    std::array<std::int32_t,8> sat_axes{0,52500,7500};
+    CHECK(saturated.PublishFromPoll("ID",sat_axes,7,0,0,t,t));
+    CHECK(saturated.Read(t).cabinet.gas==224&&saturated.Read(t).cabinet.brake==224);
+    sat_axes={0,30000,30000};
+    CHECK(saturated.PublishFromPoll("ID",sat_axes,7,0,0,t,t));
+    CHECK(saturated.Read(t).cabinet.gas==128&&saturated.Read(t).cabinet.brake==128);
+    saturated.Lost("ID",t);
+    CHECK(saturated.Read(t).cabinet.gas==32&&saturated.Read(t).cabinet.brake==32);
+    CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\npedal_saturation 0.26 0").mode==SelectedWheelMode::Invalid);
+    CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\npedal_saturation 0 0 pedal_saturation 0 0").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone -0.01 0 0").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0.3").mode==SelectedWheelMode::Invalid);
     CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone 0 0 0 extra").mode==SelectedWheelMode::Invalid);

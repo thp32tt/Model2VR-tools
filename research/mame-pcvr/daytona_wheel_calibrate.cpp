@@ -99,7 +99,8 @@ double Deadzone(const std::string& text){
 }
 std::string Build(const Trace& t,const std::array<std::string,15>& args,
                   const std::optional<std::array<double,3>>& deadzones,bool release_neutral,
-                  const std::optional<std::array<unsigned,2>>& pedal_release_rows){
+                  const std::optional<std::array<unsigned,2>>& pedal_release_rows,
+                  const std::optional<std::array<double,2>>& saturation){
     std::array<unsigned,3> axis{};for(unsigned i=0;i<3;++i){axis[i]=Number<unsigned>(args[i]);Require(axis[i]<8,"axis index out of range");}
     Require(std::set<unsigned>(axis.begin(),axis.end()).size()==3,"axes must be distinct");
     const auto mask=(1u<<axis[0])|(1u<<axis[1])|(1u<<axis[2]);
@@ -156,6 +157,8 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     out<<'\n';
     if(deadzones)out<<"deadzone "<<std::setprecision(std::numeric_limits<double>::max_digits10)
                     <<(*deadzones)[0]<<' '<<(*deadzones)[1]<<' '<<(*deadzones)[2]<<'\n';
+    if(saturation)out<<"pedal_saturation "<<std::setprecision(std::numeric_limits<double>::max_digits10)
+        <<(*saturation)[0]<<' '<<(*saturation)[1]<<'\n';
     if(release_neutral)out<<"hpattern_release_neutral\n";
     const auto profile=out.str();
     std::istringstream check(profile);check.imbue(std::locale::classic());
@@ -182,11 +185,13 @@ template<class Char> int Run(int argc,Char** argv){
         // The operator supplies measured native MAME ADC endpoints; no
         // raw-device or torque inference. Validate with the actual game parser
         // before creating a new file, using the existing exclusive writer.
-        const bool native_values=(argc==10||argc==14)&&std::filesystem::path(argv[1])=="--create-native";
-        const bool native_capture=(argc==11||argc==15)&&std::filesystem::path(argv[1])=="--create-native-from-timeline";
+        const bool native_values=argc>=2&&std::filesystem::path(argv[1])=="--create-native";
+        const bool native_capture=argc>=2&&std::filesystem::path(argv[1])=="--create-native-from-timeline";
         if(native_values||native_capture){
             DaytonaNativeEndpoints adc{};
             const int first=native_capture?4:3;
+            Require(argc>=first+static_cast<int>(adc.size())&&argc<=first+static_cast<int>(adc.size())+7,
+                "invalid native calibration argument count");
             if(native_capture){
                 const auto path=std::filesystem::path(argv[2]);
                 Require(std::filesystem::is_regular_file(path),"timeline must be a regular file");
@@ -202,13 +207,22 @@ template<class Char> int Run(int argc,Char** argv){
                     adc[i]=Number<unsigned>(std::filesystem::path(argv[first+i]).string());
             }
             std::optional<std::array<double,3>> deadzones;
-            const int option=first+static_cast<int>(adc.size());
-            if(argc>option){
-                Require(std::filesystem::path(argv[option])=="--deadzone","expected --deadzone");
-                deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[option+1]).string()),
-                    Deadzone(std::filesystem::path(argv[option+2]).string()),Deadzone(std::filesystem::path(argv[option+3]).string())};
+            std::optional<std::array<double,2>> saturation;
+            for(int i=first+static_cast<int>(adc.size());i<argc;){
+                const auto option=std::filesystem::path(argv[i++]);
+                if(option=="--deadzone"&&!deadzones){
+                    Require(i+3<=argc,"missing deadzone values");
+                    deadzones=std::array<double,3>{Deadzone(std::filesystem::path(argv[i]).string()),
+                        Deadzone(std::filesystem::path(argv[i+1]).string()),Deadzone(std::filesystem::path(argv[i+2]).string())};
+                    i+=3;
+                }else if(option=="--pedal-saturation"&&!saturation){
+                    Require(i+2<=argc,"missing pedal saturation values");
+                    saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
+                        Deadzone(std::filesystem::path(argv[i+1]).string())};
+                    i+=2;
+                }else Require(false,"unknown or duplicate native calibration option");
             }
-            const auto data=DaytonaBuildNativeProfile(adc,deadzones);
+            const auto data=DaytonaBuildNativeProfile(adc,deadzones,saturation);
             Require(!data.empty(),"measured endpoints do not form a valid native profile");
             WriteNew(std::filesystem::path(argv[native_capture?3:2]),data);
             std::cout<<"Native ADC profile written; operator endpoints require physical verification. No torque enabled.\n";
@@ -228,9 +242,10 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=26,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row]");
+        Require(argc>=18&&argc<=29,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] (native creation also accepts --pedal-saturation gas brake)");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
+        std::optional<std::array<double,2>> saturation;
         for(int i=18;i<argc;){
             const auto option=std::filesystem::path(argv[i++]);
             if(option=="--deadzone"&&!deadzones){
@@ -245,11 +260,16 @@ template<class Char> int Run(int argc,Char** argv){
                     Number<unsigned>(std::filesystem::path(argv[i]).string()),
                     Number<unsigned>(std::filesystem::path(argv[i+1]).string())};
                 i+=2;
+            }else if(option=="--pedal-saturation"&&!saturation){
+                Require(i+2<=argc,"missing pedal saturation values");
+                saturation=std::array<double,2>{Deadzone(std::filesystem::path(argv[i]).string()),
+                    Deadzone(std::filesystem::path(argv[i+1]).string())};
+                i+=2;
             }else Require(false,"unknown or duplicate calibration option");
         }
         std::array<std::string,15> args;
         for(unsigned i=0;i<args.size();++i)args[i]=std::filesystem::path(argv[3+i]).string();
-        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral,pedal_release_rows));
+        WriteNew(std::filesystem::path(argv[2]),Build(ReadTrace(std::filesystem::path(argv[1])),args,deadzones,release_neutral,pedal_release_rows,saturation));
         std::cout<<"Measured selected-wheel profile written. Operator row/axis labels still require physical verification; no torque enabled.\n";return 0;
     }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

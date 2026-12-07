@@ -76,6 +76,22 @@ int main(){
     a=p.Apply(40,40,210);require(a.steering==224&&a.gas==224&&a.brake==224);
     a=p.Apply(200,220,35);require(a.steering==32&&a.gas==32&&a.brake==32);
     a=p.Apply(76,121,140);require(a.steering==176&&a.gas==128&&a.brake==128);
+    // Inverted gas and normal brake reach the measured full-press margin,
+    // while their independent release deadzones remain unchanged.
+    p=parse("40 120 200 1 220 40 32 224 deadzone 0 0.125 0.125 pedal_saturation 0.125 0.125");
+    require(p.mode==DaytonaNativeCalibration::Mode::Calibrated);
+    a=p.Apply(120,220,32);require(a.gas==32&&a.brake==32);
+    a=p.Apply(120,130,128);require(a.gas==128&&a.brake==128);
+    a=p.Apply(120,60,200);require(a.gas==224&&a.brake==224);
+    const auto saturated=DaytonaBuildNativeProfile({200,120,40,220,40,32,224},
+        std::array<double,3>{0,.125,.125},std::array<double,2>{.125,.125});
+    require(!saturated.empty()&&parse(saturated.c_str()).Apply(120,60,200).gas==224);
+    require(DaytonaBuildNativeProfile({200,120,40,220,40,32,224},{},std::array<double,2>{.26,0}).empty());
+    for(auto s:{"40 120 200 1 220 40 32 224 pedal_saturation 0.3 0",
+                "40 120 200 1 220 40 32 224 pedal_saturation 0.1 -0.1",
+                "40 120 200 1 220 40 32 224 pedal_saturation 0.1",
+                "40 120 200 1 220 40 32 224 pedal_saturation 0 0 pedal_saturation 0 0"})
+        require(parse(s).mode==DaytonaNativeCalibration::Mode::Invalid);
     for(auto s:{"","40 120 200 2 220 40 35 210","40 40 200 0 220 40 35 210",
                 "40 120 200 0 220 220 35 210","0 120 200 0 220 40 35 210",
                 "40 120 200 0 220 40 35 210 extra","nan 120 200 0 220 40 35 210",

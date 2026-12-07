@@ -9,7 +9,7 @@ namespace model2vr_mame {
 // Optional operator-specified deadzones are fractions of calibrated travel,
 // not raw DirectInput units or a presumed MOZA hardware setting.
 struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0; };
-struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0; };
+struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0,saturation=0; };
 inline bool DaytonaValidDeadzone(double fraction) noexcept {
     return std::isfinite(fraction)&&fraction>=0&&fraction<=0.25;
 }
@@ -35,13 +35,17 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
     x=std::copysign(DaytonaRemoveDeadzone(std::abs(x),steer.deadzone),x);
     auto pedal=[&](double r,const DaytonaPedalCalibration& c,std::uint8_t& dest){
         if(!std::isfinite(c.released)||!std::isfinite(c.pressed)||c.released==c.pressed||
-            !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone))return false;
+            !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone)||
+            !DaytonaValidDeadzone(c.saturation))return false;
         r=clamp(r,std::min(c.released,c.pressed),std::max(c.released,c.pressed));
         const auto travel=(r-c.released)/(c.pressed-c.released);
         // Preserve the exact previous arithmetic when the extension is off.
-        dest=static_cast<std::uint8_t>(std::lround(c.deadzone==0?
-            32+192*(r-c.released)/(c.pressed-c.released):
-            32+192*DaytonaRemoveDeadzone(travel,c.deadzone)));
+        // Optional full-press saturation is a fraction of measured travel,
+        // independent of the release deadzone and raw axis polarity.
+        const double mapped=c.saturation==0?DaytonaRemoveDeadzone(travel,c.deadzone):
+            clamp((travel-c.deadzone)/(1-c.deadzone-c.saturation),0,1);
+        dest=static_cast<std::uint8_t>(std::lround(c.deadzone==0&&c.saturation==0?
+            32+192*(r-c.released)/(c.pressed-c.released):32+192*mapped));
         return true;
     };
     DaytonaCabinetInput next;
