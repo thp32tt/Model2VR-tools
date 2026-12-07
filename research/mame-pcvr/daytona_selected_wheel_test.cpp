@@ -8,6 +8,50 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        const auto profile=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npedals_release_rearm");
+        CHECK(profile.mode==SelectedWheelMode::Explicit&&profile.pedals_release_rearm);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npedals_release_rearm pedals_release_rearm").mode==SelectedWheelMode::Invalid);
+        SelectedWheelState selected(profile);
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{0,-60000,-60000}; // gas held
+        auto poll=[&](int start,int finish,std::uint32_t buttons=0){
+            return selected.PublishFromPoll("ID",raw,7,buttons,2,ms(start),ms(finish));
+        };
+        CHECK(!poll(1,2,2)&&!selected.Read(ms(2)).fresh);
+        CHECK(selected.ReadGear(true,ms(2)).count==0);
+        raw={0,60000,60000}; // brake held, gas released is insufficient
+        CHECK(!poll(3,4,2)&&!selected.Read(ms(4)).fresh);
+        raw={0,60000,-60000};
+        CHECK(!poll(4,5,2)); // same completion tick was revoked
+        CHECK(poll(5,6,2)&&selected.Read(ms(6)).fresh);
+        std::uint8_t previous=0x60;std::uint64_t generation=0;
+        CHECK(StepSelectedDaytonaGear(selected.ReadGear(true,ms(6)),0,0,previous,generation)==0);
+        raw={0,-60000,-60000};
+        CHECK(poll(7,8,0)&&selected.Read(ms(8)).cabinet.gas==224);
+        CHECK(StepSelectedDaytonaGear(selected.ReadGear(true,ms(8)),0,0,previous,generation)==0);
+        CHECK(poll(9,10,2));
+        CHECK(StepSelectedDaytonaGear(selected.ReadGear(true,ms(10)),0,0,previous,generation)==1);
+        selected.SetSuspended(true,ms(11));
+        CHECK(!poll(12,13)&&!selected.Read(ms(13)).fresh);
+        selected.SetSuspended(false,ms(14));
+        CHECK(!poll(15,16)&&selected.Read(ms(16)).cabinet.gas==32);
+        raw={0,60000,-60000};
+        CHECK(poll(17,18));
+        raw={0,-60000,-60000};
+        CHECK(poll(19,20));
+        selected.ResetGear(ms(21));
+        CHECK(!poll(22,23)&&!selected.Read(ms(23)).fresh);
+        raw={0,60000,-60000};CHECK(poll(24,25));
+        raw={0,-60000,-60000};
+        CHECK(!poll(276,277)&&!selected.Read(ms(277)).fresh); // expired previous sample
+        raw={0,60000,-60000};CHECK(poll(278,279));
+        selected.Lost("ID",ms(280));raw={0,-60000,-60000};
+        CHECK(!poll(281,282)&&selected.ReadGear(true,ms(282)).count==0);
+        raw={0,60000,-60000};CHECK(poll(283,284));
+        selected.Finish();CHECK(!poll(285,286)&&!selected.Read(ms(286)).fresh);
+    }
+    {
         const auto profile=Parse("ID\n0 1 2 -60000 0 60000 1 0 60000 60000 0 -1 -1 -1 -1 -1 -1 -1\ndeadzone .125 0 0 steering_saturation .25 .125");
         CHECK(profile.mode==SelectedWheelMode::Explicit);
         SelectedWheelState selected(profile);

@@ -34,6 +34,29 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "2\t100\t0\tMAPPED\t128\t32\t32\t0" in preview
     assert "4\t200\t0\tMAPPED\t128\t224\t32\t2" in preview
     assert "5\t250\t0\tMAPPED\t128\t32\t224\t4" in preview
+    rearm = root / "rearm.txt"
+    run(trace, rearm, *args, "--pedals-release-rearm")
+    assert rearm.read_text().splitlines()[-1] == "pedals_release_rearm"
+    run("--validate", rearm)
+    preview_rearm = run("--preview", trace, rearm)
+    assert "not simulated by sparse preview" in preview_rearm
+    assert "4\t200\t0\tMAPPED\t128\t224\t32\t2" in preview_rearm
+    invalid_rearm = root / "invalid-rearm.txt"
+    run(trace, invalid_rearm, *args, "--pedals-release-rearm", "--pedals-release-rearm", ok=False)
+    assert not invalid_rearm.exists()
+    # Separate release observations exist, but neither has BOTH pedals
+    # released. The builder must reject opt-in rearm in that segment.
+    no_joint = root / "no-joint.tsv"
+    separate = [row(1,(30000,-60000,-60000)), row(2,(0,-60000,-60000)),
+                row(3,(-30000,-60000,-60000)), row(4,(0,-60000,-60000),1),
+                row(5,(0,60000,60000),2), row(6,(0,60000,60000)),
+                row(7,(0,-60000,-60000))]
+    no_joint.write_text(header + "".join(separate))
+    run(no_joint, invalid_rearm, *args, "--pedal-release-rows", 6, 7, "--pedals-release-rearm", ok=False)
+    assert not invalid_rearm.exists()
+    # Same separate endpoint rows are valid without the optional interlock.
+    run(no_joint, invalid_rearm, *args, "--pedal-release-rows", 6, 7)
+    run("--validate", invalid_rearm)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)
