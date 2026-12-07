@@ -79,35 +79,25 @@ public:
         // subsequent clipped traversal is only an optional diagnostic.
         if(!Active()||(live_preclip_&&!rows_))return;
         if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){InvalidatePolygon();return;}
-        for(unsigned j=0;j<p.num_vertices;++j){
-            const auto& v=p.v[j];
-            if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])||
-               !std::isfinite(v.p[1])||!std::isfinite(v.p[2])){InvalidatePolygon();return;}
+        // The diagnostic and clipped-live paths describe the same traversal.
+        // Validate before emitting any row, including trace-only captures.
+        // A bad diagnostic may not revoke independently sealed preclip data.
+        bool valid=bucket>=0&&bucket<=65535&&window>=0&&window<=255&&
+            static_cast<unsigned>(p.luma)<=255&&
+            DaytonaWindowDataValid(p.viewport,p.center)&&
+            DaytonaGeometrySourceValid(p.model2vr_source);
+        for(unsigned i=0;i<4;++i)
+            valid=valid&&static_cast<unsigned>(p.texheader[i])<=65535;
+        for(unsigned i=0;i<p.num_vertices;++i){
+            const auto& v=p.v[i];
+            for(float value:{v.x,v.y,v.p[0],v.p[1],v.p[2]})
+                valid=valid&&std::isfinite(value)&&std::abs(value)<=1e12f;
         }
+        if(count_)
+            valid=valid&&(window<last_window_||(window==last_window_&&bucket>=last_bucket_));
+        if(!valid){InvalidatePolygon();return;}
+        last_window_=window;last_bucket_=bucket;
         try{
-            if(live_&&!live_preclip_){
-                // Match the native bridge contract before publishing into
-                // the source mailbox. A malformed clipped fallback must
-                // not evict the previous complete scene merely to be
-                // rejected later by the DLL. Keep the desktop and optional
-                // diagnostic traversal independent.
-                bool valid=bucket>=0&&bucket<=65535&&window>=0&&window<=255&&
-                    static_cast<unsigned>(p.luma)<=255&&
-                    DaytonaWindowDataValid(p.viewport,p.center)&&
-                    DaytonaGeometrySourceValid(p.model2vr_source);
-                for(unsigned i=0;i<4;++i)
-                    valid=valid&&static_cast<unsigned>(p.texheader[i])<=65535;
-                for(unsigned i=0;i<p.num_vertices;++i){
-                    const auto& v=p.v[i];
-                    for(float value:{v.x,v.y,v.p[0],v.p[1],v.p[2]})
-                        valid=valid&&std::abs(value)<=1e12f;
-                }
-                if(!live_->polygons.empty()){
-                    const auto& prev=live_->polygons.back();
-                    valid=valid&&(window<prev.window||(window==prev.window&&bucket>=prev.bucket));
-                }
-                if(!valid)live_.reset();
-            }
             if(live_&&!live_preclip_){
                 LivePolygon poly;
                 poly.bucket=bucket;poly.window=window;poly.lod=p.texlod;poly.luma=p.luma;
@@ -193,6 +183,7 @@ private:
     std::unique_ptr<LiveScene> live_;
     inline static thread_local unsigned attempts_=0;
     unsigned count_=0;
+    int last_window_=0,last_bucket_=0;
     std::string path_;
     std::vector<std::uint8_t> material_,background_,foreground_;
     int left_,top_,right_,bottom_;

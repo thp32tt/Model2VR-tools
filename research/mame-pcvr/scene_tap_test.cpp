@@ -3,6 +3,7 @@
 #include <limits>
 #include <filesystem>
 #include <iterator>
+#include <thread>
 struct Vertex {float x,y; std::array<float,4> p;};
 struct Poly {
     unsigned num_vertices=3,luma=128;
@@ -21,6 +22,13 @@ struct Bitmap {
         return x<100&&y<100?0xffa1b2c3:0;
     }
 };
+static int SetTracePath(const char* path){
+#ifdef _WIN32
+    return _putenv_s("MODEL2VR_MAME_SCENE_TRACE",path);
+#else
+    return *path?setenv("MODEL2VR_MAME_SCENE_TRACE",path,1):unsetenv("MODEL2VR_MAME_SCENE_TRACE");
+#endif
+}
 int main(){
     using namespace model2vr_mame;
     Poly p;
@@ -40,7 +48,6 @@ int main(){
     auto& mailbox=DaytonaScenes();
     const auto epoch=mailbox.Subscribe();
     if(!epoch||mailbox.Subscribe()!=0||mailbox.Acquire(epoch))return 5;
-    model2vr_mame::SceneFrame valid(42,0,0,0,0,495,383,true,true);
     static std::uint16_t palette[PaletteBytes/2]{},colors[ColorBytes/2]{};
     static std::uint8_t luma[LumaBytes]{},gamma[GammaBytes]{};
     static std::uint32_t sheet0[SheetBytes/4]{},sheet1[SheetBytes/4]{};
@@ -48,15 +55,29 @@ int main(){
     for(unsigned i=0;i<256;++i)gamma[i]=static_cast<std::uint8_t>(i);
     colors[1*256+32]=17;colors[8192+2*256+32]=91;colors[16384+3*256+32]=203;
     luma[0]=64;sheet0[0]=0x12345678;sheet1[0]=0xabcdef01;
-    valid.Plane(Bitmap{},false);
-    valid.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
-    valid.PolygonBeforeProjection(p,2,1);
-    p.model2vr_source=GeometrySource::Direct();
-    valid.PolygonBeforeProjection(p,3,1);
-    p.model2vr_source={};
-    valid.PolygonBeforeProjection(p,0,0);
-    valid.Plane(Bitmap{true},true);
-    valid.Finish();
+    auto fill=[&](SceneFrame& f){
+        Poly q=p;
+        f.Plane(Bitmap{},false);
+        f.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+        f.PolygonBeforeProjection(q,2,1);
+        q.model2vr_source=GeometrySource::Direct();
+        f.PolygonBeforeProjection(q,3,1);
+        q.model2vr_source={};
+        f.PolygonBeforeProjection(q,0,0);
+        f.Plane(Bitmap{true},true);
+        f.Finish();
+    };
+    // CI requests the original offline frame 42 with an environment variable.
+    // Export it on a separate producer thread (its own four-attempt budget),
+    // independent of the live lease and wall-clock speed of diagnostic I/O.
+    const char* requested=std::getenv("MODEL2VR_MAME_SCENE_TRACE");
+    if(requested&&*requested){
+        std::thread export_trace([&]{SceneFrame offline(42,0,0,0,0,495,383);fill(offline);});
+        export_trace.join();
+    }
+    if(SetTracePath(""))return 18;
+    SceneFrame valid(42,0,0,0,0,495,383,true,true);
+    fill(valid);p.model2vr_source={};
     auto first=mailbox.Acquire(epoch,std::chrono::seconds(5));
     if(!first||first->frame!=42||first->polygons.size()!=3||
         first->material.size()!=MaterialBytes||first->polygons[0].source.focus_x!=200||
@@ -69,8 +90,7 @@ int main(){
     invalid.PolygonBeforeProjection(p,3,1);
     invalid.Finish();
     if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=first)return 7;
-    { SceneFrame unused1(100,0,0,0,0,1,1); SceneFrame unused2(101,0,0,0,0,1,1); }
-    // Beyond the offline four-frame cap; actual SceneFrame path remains live.
+    // Live publication is independent of the offline attempt budget.
     p.v[0].p[0]=10;
     for(unsigned n=44;n<50;++n){
         SceneFrame f(n,0,0,0,0,1,1,true,true);
@@ -139,11 +159,7 @@ int main(){
     const auto trace_path=std::filesystem::temp_directory_path()/
         ("daytona_scene_fixture_"+std::to_string(SceneFrame::Clock::now().time_since_epoch().count())+".tsv");
     const auto trace_name=trace_path.string();
-#ifdef _WIN32
-    if(_putenv_s("MODEL2VR_MAME_SCENE_TRACE",trace_name.c_str()))return 18;
-#else
-    if(setenv("MODEL2VR_MAME_SCENE_TRACE",trace_name.c_str(),1))return 18;
-#endif
+    if(SetTracePath(trace_name.c_str()))return 18;
     SceneFrame stale(59,0,0,0,0,1,1,true,true);
     stale.Plane(Bitmap{},false);
     stale.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
@@ -163,12 +179,32 @@ int main(){
     trace_preclip.PolygonBeforeProjection(broken,3,1);
     trace_preclip.Plane(Bitmap{true},true);trace_preclip.Finish();
     auto trace_recovered=mailbox.Acquire(epoch,std::chrono::seconds(5));
-#ifdef _WIN32
-    _putenv_s("MODEL2VR_MAME_SCENE_TRACE","");
-#else
-    unsetenv("MODEL2VR_MAME_SCENE_TRACE");
-#endif
     if(!trace_recovered||trace_recovered->frame!=60||std::filesystem::exists(trace_path))return 21;
+    // Third trace attempt: bad traversal order in trace-only mode cannot
+    // produce an apparently sealed but unparsable diagnostic.
+    SceneFrame invalid_trace(61,0,0,0,0,1,1);
+    invalid_trace.PolygonBeforeProjection(p,3,1);
+    invalid_trace.PolygonBeforeProjection(p,2,1);invalid_trace.Finish();
+    if(std::filesystem::exists(trace_path))return 22;
+    // Fourth attempt: malformed source metadata on the clipped traversal
+    // must not revoke already transferred preclip data or emit a trace.
+    stage.Begin(epoch);stage.Capture(p,3,2,1,p.viewport,p.center,p.model2vr_source);stage.Seal(true);
+    SceneFrame bad_metadata(62,0,0,0,0,1,1,true,true);
+    bad_metadata.Plane(Bitmap{},false);
+    bad_metadata.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    if(!bad_metadata.UsePreclip(stage))return 23;
+    Poly bad_source=p;bad_source.model2vr_source.focus_x=1;
+    bad_metadata.PolygonBeforeProjection(bad_source,2,1);
+    bad_metadata.Plane(Bitmap{true},true);bad_metadata.Finish();
+    auto after_metadata=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(!after_metadata||after_metadata->frame!=62||std::filesystem::exists(trace_path))return 24;
+    // Fifth attempted trace is capped, but real live publication still works.
+    SceneFrame capped(63,0,0,0,0,1,1,true,true);
+    capped.Plane(Bitmap{},false);
+    capped.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    capped.PolygonBeforeProjection(p,2,1);capped.Plane(Bitmap{true},true);capped.Finish();
+    auto after_cap=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    if(SetTracePath("")||!after_cap||after_cap->frame!=63||std::filesystem::exists(trace_path))return 25;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();
