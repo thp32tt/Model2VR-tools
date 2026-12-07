@@ -57,6 +57,27 @@ with tempfile.TemporaryDirectory() as tmp:
     # Same separate endpoint rows are valid without the optional interlock.
     run(no_joint, invalid_rearm, *args, "--pedal-release-rows", 6, 7)
     run("--validate", invalid_rearm)
+    shifter = root / "shifter.txt"
+    htrace = root / "four-gears.tsv"
+    hargs = args[:8] + ["-1", "0", "1", "2", "3", "-1", "-1"]
+    htrace.write_text(header + "".join(samples + [row(6,(0,60000,-60000),4), row(7,(0,60000,-60000),8)]))
+    run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm", "--pedals-release-rearm")
+    assert "shifter_neutral_rearm" in shifter.read_text()
+    run("--validate", shifter)
+    assert "Shifter neutral rearm enabled in game" in run("--preview", htrace, shifter)
+    shifter.unlink()
+    run(htrace, shifter, *hargs, "--shifter-neutral-rearm", ok=False)
+    run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm", "--shifter-neutral-rearm", ok=False)
+    assert not shifter.exists()
+    # Every gear and neutral is observed, but neutral always has a pedal held.
+    joint_missing = [row(1,(30000,60000,-60000),1), row(2,(0,60000,-60000),2),
+                     row(3,(-30000,60000,-60000),4), row(4,(0,-60000,-60000),0),
+                     row(5,(0,60000,60000),8)]
+    htrace.write_text(header + "".join(joint_missing))
+    run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm", "--pedals-release-rearm", ok=False)
+    assert not shifter.exists()
+    run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm")
+    run("--validate", shifter)
     wrong = root / "wrong.txt"
     wrong.write_text(out.read_text().replace("Measured Device ID", "Wrong Device ID"))
     run("--preview", trace, wrong, ok=False)

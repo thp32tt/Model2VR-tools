@@ -53,6 +53,7 @@ struct SelectedWheelProfile {
     bool hpattern_release_neutral=false;
     // Optional post-loss input interlock, not an actuator/force command.
     bool pedals_release_rearm=false;
+    bool shifter_neutral_rearm=false;
     bool GearOverride()const noexcept {for(int b:buttons)if(b>=0)return true;return false;}
     static SelectedWheelProfile Parse(std::istream& in){
         SelectedWheelProfile p;p.mode=SelectedWheelMode::Invalid;
@@ -90,6 +91,8 @@ struct SelectedWheelProfile {
                 steering_saturation_seen=true;
             }else if(option=="pedals_release_rearm"&&!p.pedals_release_rearm){
                 p.pedals_release_rearm=true;
+            }else if(option=="shifter_neutral_rearm"&&!p.shifter_neutral_rearm){
+                p.shifter_neutral_rearm=true;
             }else if(option=="hpattern_release_neutral"&&!p.hpattern_release_neutral){
                 // Four distinct gear switches only. Mixing a release-neutral
                 // selector with paddles or another neutral source is ambiguous.
@@ -99,6 +102,9 @@ struct SelectedWheelProfile {
             }else return p;
             in>>std::ws;
         }
+        // Only the measured four-switch release-neutral mode has an
+        // unambiguous physical neutral observation for this interlock.
+        if(p.shifter_neutral_rearm&&!p.hpattern_release_neutral)return p;
         DaytonaCabinetInput check;
         if(!MapDaytonaWheel({0,0,0,0,true},p.steering,p.gas,p.brake,check))return p;
         p.mode=SelectedWheelMode::Explicit;return p;
@@ -281,8 +287,11 @@ private:
         // a new observation of BOTH calibrated pedals at the original
         // released ADC value. No gear transition or throttle can enter
         // while blocked, and the actual poll completion fences rearm.
-        if(profile_.pedals_release_rearm&&!sample_.fresh&&
-           (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20)){
+        // Use the original direct switch bits, not the conflict-to-neutral
+        // mapping: multiple asserted switches are never proof of neutral.
+        if(!sample_.fresh&&((profile_.pedals_release_rearm&&
+           (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20))||
+           (profile_.shifter_neutral_rearm&&direct!=0))){
             Clear();return false;
         }
         if(next.gear_override&&(!sample_.fresh||next.gear_bits!=sample_.gear_bits)){

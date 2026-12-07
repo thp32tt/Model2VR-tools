@@ -8,6 +8,33 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        const auto profile=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 0 1 2 3 -1 -1\nshifter_neutral_rearm hpattern_release_neutral pedals_release_rearm");
+        CHECK(profile.mode==SelectedWheelMode::Explicit&&profile.shifter_neutral_rearm);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 0 1 2 3 -1 -1\nshifter_neutral_rearm").mode==SelectedWheelMode::Invalid);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 0 1 2 3 -1 -1\nhpattern_release_neutral shifter_neutral_rearm shifter_neutral_rearm").mode==SelectedWheelMode::Invalid);
+        SelectedWheelState selected(profile);
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{0,60000,-60000};
+        auto poll=[&](int n,std::uint32_t buttons){return selected.PublishFromPoll("ID",raw,7,buttons,4,ms(n),ms(n+1));};
+        CHECK(!poll(1,1)&&!selected.Read(ms(2)).fresh);
+        CHECK(!poll(3,3)&&!selected.Read(ms(4)).fresh); // conflicting gears are not physical neutral
+        raw[1]=-60000;CHECK(!poll(5,0));
+        raw[1]=60000;CHECK(!poll(6,0)); // same tick as revoked completion
+        CHECK(poll(7,0)&&selected.Read(ms(8)).gear_bits==1);
+        CHECK(poll(9,2));
+        std::uint8_t previous=0x60;std::uint64_t generation=0;
+        CHECK(StepSelectedDaytonaGear(selected.ReadGear(true,ms(10)),0,0,previous,generation)==2);
+        selected.Lost("ID",ms(11));CHECK(!poll(12,2));
+        CHECK(poll(14,0));CHECK(poll(16,4));
+        selected.SetSuspended(true,ms(18));CHECK(!poll(19,4));
+        selected.SetSuspended(false,ms(21));CHECK(!poll(22,4));
+        CHECK(poll(24,0));CHECK(poll(26,8));
+        selected.ResetGear(ms(28));CHECK(!poll(29,8));CHECK(poll(31,0));
+        CHECK(poll(33,1));CHECK(!poll(285,1));CHECK(poll(287,0));
+        selected.Finish();CHECK(!poll(289,0));
+    }
+    {
         const auto profile=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npedals_release_rearm");
         CHECK(profile.mode==SelectedWheelMode::Explicit&&profile.pedals_release_rearm);
         CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npedals_release_rearm pedals_release_rearm").mode==SelectedWheelMode::Invalid);
