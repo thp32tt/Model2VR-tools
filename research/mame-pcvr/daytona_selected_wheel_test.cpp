@@ -891,6 +891,8 @@ int main(){
     f=std::tmpfile();CHECK(f);
     DaytonaWheelProbe delayed_probe(f,"ID");
     CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1),[&]{return ms(2);}));
+    CHECK(!delayed_probe.LostFromPoll("ID",ms(1),ms(3),[&]{return ms(4);}));
+    CHECK(!delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(1),ms(3),[&]{return ms(4);}));
     CHECK(delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(249),ms(250),[&]{return ms(251);}));
     CHECK(!delayed_probe.PublishFromPoll("ID",axes,13,64,7,ms(251),ms(251),[&]{return ms(251);}));
     CHECK(delayed_probe.PublishFromPoll("ID",axes,13,0,7,ms(252),ms(253),[&]{return ms(254);}));

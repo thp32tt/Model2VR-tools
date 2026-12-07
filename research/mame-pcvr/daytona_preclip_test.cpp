@@ -76,5 +76,24 @@ int main(){
     fallback.Plane(Bitmap{true},true);fallback.Finish();
     live=box.Acquire(epoch,std::chrono::seconds(5));
     CHECK(live&&live->frame==31&&live->polygons.size()==1&&live->polygons[0].vertices[0].x==-200);
+    // The actual render_polygons caller must consume a sealed parse even
+    // when the current SceneFrame could not acquire live ownership. No
+    // old geometry may be attached to a later resource/plane snapshot.
+    stage.Begin(epoch);capture(2,1,999);stage.Seal(true);
+    SceneFrame disabled(32,0,0,0,0,1,1,false,true);
+    CHECK(!disabled.UsePreclip(stage)&&!stage.HasSealed());
+    SceneFrame later(33,0,0,0,0,1,1,true,true);
+    CHECK(!later.UsePreclip(stage));
+    stage.Begin(epoch);capture(2,1,444);stage.Seal(true);
+    SceneFrame diagnostic_only(34,0,0,0,0,1,1,true,false);
+    CHECK(!diagnostic_only.UsePreclip(stage)&&!stage.HasSealed());
+    stage.Begin(epoch);capture(2,1,555);stage.Seal(true);
+    SceneFrame next(35,0,0,0,0,1,1,true,true);
+    CHECK(next.UsePreclip(stage)&&!stage.HasSealed());
+    next.Plane(Bitmap{},false);
+    next.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+    next.Plane(Bitmap{true},true);next.Finish();
+    live=box.Acquire(epoch,std::chrono::seconds(5));
+    CHECK(live&&live->frame==35&&live->polygons[0].vertices[0].x==555);
     box.Unsubscribe(epoch);return 0;
 }

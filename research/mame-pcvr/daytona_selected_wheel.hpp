@@ -433,7 +433,7 @@ public:
             RevokeAt(boundary);return false;
         }
         // Keep sample/journal age anchored at poll start, but fence any
-        // subsequent callback against the completed provider interval.
+        // subsequent callback against the completed locked admission interval.
         // A delayed overlapping poll cannot replace a newer sample or
         // revoke it with a stale failure.
         admission_floor_=admitted;
@@ -476,6 +476,7 @@ private:
     unsigned button_count_=0,count_=0,live_count_=0;
     Clock::time_point origin_{},observed_{},written_{},sample_started_{};
     Clock::time_point lifecycle_floor_=Clock::time_point::min();
+    Clock::time_point poll_admission_floor_=Clock::time_point::min();
     bool seen_=false,live_=false,stopped_=false,finished_=false,suspended_=false;
     DaytonaWheelProbeTerminal failure_=DaytonaWheelProbeTerminal::NoLiveSamples;
     bool Fail(DaytonaWheelProbeTerminal reason) noexcept {stopped_=true;failure_=reason;return false;}
@@ -542,7 +543,8 @@ private:
         if(now==Clock::time_point::min()&&!from_poll)now=Clock::now();
         if(suspended_||(from_poll?started:now)<=lifecycle_floor_)return false;
         if(from_poll&&clock){
-            if(finished_||stopped_|| (seen_&&(started<observed_||(!live_&&started==observed_))))return false;
+            if(finished_||stopped_||started<poll_admission_floor_||
+               (seen_&&(started<observed_||(!live_&&started==observed_))))return false;
             const auto admitted=clock();
             const bool crossed=seen_&&live_&&started>=sample_started_&&
                 started-sample_started_<=std::chrono::milliseconds(250)&&
@@ -554,6 +556,10 @@ private:
                 lifecycle_floor_=std::max(lifecycle_floor_,boundary);
                 return RecordLocked(false,{},0,0,0,boundary,true,started);
             }
+            // The trace timestamp remains provider completion, but even an
+            // unchanged/sampled-out observation fences overlapping callbacks
+            // against the actual locked admission, like gameplay input.
+            poll_admission_floor_=admitted;
         }
         return RecordLocked(live,axes,available,buttons,button_count,now,from_poll,started);
     }

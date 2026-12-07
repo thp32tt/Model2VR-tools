@@ -42,7 +42,12 @@ public:
     }
     SceneFrame(const SceneFrame&)=delete;
     bool UsePreclip(DaytonaPreclipStage& stage) noexcept {
-        if(!live_||live_preclip_)return false;
+        // The real render_polygons boundary consumes this parse, even if
+        // the subscriber was lost/busy or the scene was already rejected.
+        // A diagnostic-only/disabled frame must not leave it sealed for a
+        // later screen-update to pair with a different resource snapshot.
+        if(!live_){stage.Invalidate();return false;}
+        if(live_preclip_)return false;
         live_preclip_=stage.Transfer(live_epoch_,live_->polygons);
         return live_preclip_;
     }
