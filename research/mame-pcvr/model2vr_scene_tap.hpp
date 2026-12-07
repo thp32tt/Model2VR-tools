@@ -6,6 +6,7 @@
 #include "daytona_scene_mailbox.hpp"
 #include "daytona_preclip_stage.hpp"
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -24,6 +25,49 @@ template<class Rect> bool DaytonaFullVisibleClip(const Rect& clip,const Rect& vi
         visible.right()<512&&visible.bottom()<512&&
         clip.left()==visible.left()&&clip.top()==visible.top()&&
         clip.right()==visible.right()&&clip.bottom()==visible.bottom();
+}
+// Observe the actual screen_update cadence without assuming that a partial
+// update can be reconstructed. Counts are callbacks, not unique frames.
+struct DaytonaClipCounts {
+    unsigned full=0,partial=0,invalid=0,published=0;
+    std::uint64_t first_frame=0,last_frame=0;
+    unsigned Total()const noexcept{return full+partial+invalid;}
+};
+class DaytonaClipCadence {
+    DaytonaClipCounts current_{};
+    unsigned reports_=0;
+public:
+    template<class Rect> bool Observe(std::uint64_t frame,const Rect& clip,
+        const Rect& visible,bool published,DaytonaClipCounts& report) noexcept {
+        if(reports_>=1024)return false;
+        if(!current_.Total())current_.first_frame=frame;
+        current_.last_frame=frame;
+        if(DaytonaFullVisibleClip(clip,visible))++current_.full;
+        else if(DaytonaFullVisibleClip(visible,visible)&&
+            clip.left()>=visible.left()&&clip.top()>=visible.top()&&
+            clip.right()<=visible.right()&&clip.bottom()<=visible.bottom()&&
+            clip.right()>=clip.left()&&clip.bottom()>=clip.top())++current_.partial;
+        else ++current_.invalid;
+        if(published)++current_.published;
+        if(current_.Total()!=120)return false;
+        report=current_;current_={};++reports_;return true;
+    }
+};
+template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rect& clip,
+    const Rect& visible,bool published) noexcept {
+    // The existing capture launcher sets CAMERA_TRACE and collects stderr.
+    // No new file, no trace during ordinary desktop/VR operation.
+    static const bool enabled=[](){
+        const auto* p=std::getenv("MODEL2VR_DAYTONA_CAMERA_TRACE");return p&&*p;
+    }();
+    if(!enabled)return;
+    static thread_local DaytonaClipCadence cadence;
+    DaytonaClipCounts report;
+    if(cadence.Observe(frame,clip,visible,published,report))
+        std::fprintf(stderr,"DaytonaVR clip cadence: first=%llu last=%llu full=%u partial=%u invalid=%u published=%u\n",
+            static_cast<unsigned long long>(report.first_frame),
+            static_cast<unsigned long long>(report.last_frame),
+            report.full,report.partial,report.invalid,report.published);
 }
 class SceneFrame {
 public:
@@ -144,14 +188,14 @@ public:
         }catch(...){InvalidatePolygon();}
     }
     using Clock=std::chrono::steady_clock;
-    void Finish(Clock::time_point completed=Clock::time_point::min()) noexcept {
-        if(!Active())return;
+    bool Finish(Clock::time_point completed=Clock::time_point::min()) noexcept {
+        if(!Active())return false;
         // Finish is terminal even for incomplete frames: later calls cannot
         // fill missing buffers or revive a rejected frame.
         if((!count_&&(!live_||live_->polygons.empty()))||
            background_.empty()!=foreground_.empty()||
            (!background_.empty()&&(background_.size()!=foreground_.size()||material_.empty()))){
-            Invalidate();return;
+            Invalidate();return false;
         }
         // The real screen-update caller supplies its completion timestamp.
         // Diagnostic rejection/capping must not discard that deadline.
@@ -193,8 +237,9 @@ public:
             live_->material=std::move(material_);
             live_->background=std::move(background_);
             live_->foreground=std::move(foreground_);
-            DaytonaScenes().Publish(live_epoch_,std::move(live_),source_expires);
+            return DaytonaScenes().Publish(live_epoch_,std::move(live_),source_expires);
         }catch(...){live_.reset();}
+        return false;
     }
 private:
     bool Active()const noexcept{return bool(rows_)||bool(live_);}

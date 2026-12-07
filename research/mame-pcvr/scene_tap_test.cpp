@@ -210,8 +210,8 @@ int main(){
     SceneFrame incomplete(64,0,0,0,0,1,1,true,true);
     incomplete.Plane(Bitmap{},false);
     incomplete.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
-    incomplete.PolygonBeforeProjection(p,2,1);incomplete.Finish();
-    incomplete.Plane(Bitmap{true},true);incomplete.Finish();
+    incomplete.PolygonBeforeProjection(p,2,1);if(incomplete.Finish())return 31;
+    incomplete.Plane(Bitmap{true},true);if(incomplete.Finish())return 32;
     if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=after_cap)return 26;
     // Explicit completion must remain authoritative without diagnostics,
     // even after a preclip transfer and a rejected clipped traversal.
@@ -219,7 +219,7 @@ int main(){
     expired.Plane(Bitmap{},false);
     expired.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
     expired.PolygonBeforeProjection(p,2,1);expired.Plane(Bitmap{true},true);
-    expired.Finish(SceneFrame::Clock::now()-std::chrono::seconds(1));
+    if(expired.Finish(SceneFrame::Clock::now()-std::chrono::seconds(1)))return 33;
     if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=after_cap)return 27;
     stage.Begin(epoch);stage.Capture(p,3,2,1,p.viewport,p.center,p.model2vr_source);stage.Seal(true);
     SceneFrame expired_preclip(66,0,0,0,0,1,1,true,true);
@@ -235,10 +235,23 @@ int main(){
     next_frame.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
     next_frame.PolygonBeforeProjection(p,2,1);next_frame.Plane(Bitmap{true},true);
     const auto completed=SceneFrame::Clock::now();
-    next_frame.Finish(completed);
+    if(!next_frame.Finish(completed)||next_frame.Finish(completed))return 34;
     const auto lease=mailbox.AcquireLease(epoch,std::chrono::seconds(5));
     if(!lease.scene||lease.scene->frame!=67||
         lease.expires!=completed+std::chrono::milliseconds(100))return 30;
+    // A complete duplicate callback with the same frame ID is rejected by
+    // the mailbox and must not be reported as a new publication to the DLL.
+    SceneFrame baseline(68,0,0,0,0,1,1,true,true);
+    baseline.Plane(Bitmap{},false);
+    baseline.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    baseline.PolygonBeforeProjection(p,2,1);baseline.Plane(Bitmap{true},true);
+    if(!baseline.Finish())return 35;
+    const auto before_repeat=mailbox.Acquire(epoch,std::chrono::seconds(5));
+    SceneFrame repeated(68,0,0,0,0,1,1,true,true);
+    repeated.Plane(Bitmap{},false);
+    repeated.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    repeated.PolygonBeforeProjection(p,2,1);repeated.Plane(Bitmap{true},true);
+    if(!before_repeat||repeated.Finish()||mailbox.Acquire(epoch,std::chrono::seconds(5))!=before_repeat)return 36;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();

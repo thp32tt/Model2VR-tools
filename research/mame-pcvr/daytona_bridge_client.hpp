@@ -105,7 +105,7 @@ public:
             Close();return false;
         }
     }
-    bool Forward(uint64_t frame){
+    bool Forward(uint64_t frame,bool published_this_update){
         if(!producer_.Armed()||!publish_||!status_||!scene_epoch_)return false;
         const int status=status_();
         const auto remote=status==DAYTONA_BRIDGE_RUNNING?scene_epoch_():0;
@@ -120,6 +120,9 @@ public:
         }
         if(old_epoch!=producer_.Epoch())
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
+        // Always observe session transitions, including on partial/no-scene
+        // updates, but never retry an earlier scene with the same frame ID.
+        if(!published_this_update)return false;
         auto& source=DaytonaScenes();
         const auto lease=source.AcquireLease(producer_.Epoch());
         return ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch(),[](){

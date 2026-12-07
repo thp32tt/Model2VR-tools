@@ -132,9 +132,12 @@ def patch_video(original):
     s=replace_once(s,"\tmodel2vr_trace.Finish();",
         "\tm_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_trace.Finish();")
     return replace_once(s,"\tmodel2vr_trace.Finish();",
-        '\tmodel2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n#ifdef _WIN32\n'
-        '\tif (std::string_view(machine().system().name) == "daytona")\n'
-        '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number());\n#endif').encode()
+        '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n'
+        '\tif (std::string_view(machine().system().name) == "daytona") {\n'
+        '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published);\n'
+        '#ifdef _WIN32\n'
+        '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published);\n'
+        '#endif\n\t}').encode()
 def patch_header(original):
     s=instrument_header(original).decode()
     s=replace_once(s,'#include "model2vr_geometry_source.hpp"',

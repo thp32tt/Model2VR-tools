@@ -29,6 +29,15 @@ int main(){
     CHECK(!DaytonaFullVisibleClip(invalid,invalid));
     CHECK(!DaytonaFullVisibleClip(inverted,inverted));
     CHECK(!DaytonaFullVisibleClip(negative,negative));
+    DaytonaClipCadence cadence;DaytonaClipCounts report;
+    for(unsigned i=0;i<120;++i){
+        const Rect clip=i%3==0?visible:i%3==1?Rect{0,0,495,191}:invalid;
+        CHECK(cadence.Observe(i/2,clip,visible,i%3==0,report)==(i==119));
+    }
+    CHECK(report.first_frame==0&&report.last_frame==59&&report.full==40&&report.partial==40&&report.invalid==40&&report.published==40);
+    for(unsigned i=0;i<120;++i)
+        CHECK(cadence.Observe(60+i,visible,visible,false,report)==(i==119));
+    CHECK(report.first_frame==60&&report.last_frame==179&&report.full==120&&!report.partial&&!report.invalid&&!report.published);
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};
@@ -117,7 +126,7 @@ int main(){
     CHECK(!partial.UsePreclip(stage)&&!stage.HasSealed());
     partial.Plane(Bitmap{},false);
     partial.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
-    partial.PolygonBeforeProjection(clipped,2,1);partial.Plane(Bitmap{true},true);partial.Finish();
+    partial.PolygonBeforeProjection(clipped,2,1);partial.Plane(Bitmap{true},true);CHECK(!partial.Finish());
     CHECK(box.Acquire(epoch,std::chrono::seconds(5))==live);
     stage.Begin(epoch);capture(2,1,777);stage.Seal(true);
     SceneFrame full(36,0,0,0,0,1,1,true,DaytonaFullVisibleClip(Rect{0,0,1,1},Rect{0,0,1,1}));
@@ -126,7 +135,7 @@ int main(){
     CHECK(!full.UsePreclip(stage)&&!stage.HasSealed());
     full.Plane(Bitmap{},false);
     full.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
-    full.Plane(Bitmap{true},true);full.Finish();
+    full.Plane(Bitmap{true},true);CHECK(full.Finish());
     live=box.Acquire(epoch,std::chrono::seconds(5));
     CHECK(live&&live->frame==36&&live->polygons[0].vertices[0].x==777);
     box.Unsubscribe(epoch);return 0;
