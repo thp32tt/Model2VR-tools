@@ -83,6 +83,30 @@ int main(){
     CHECK(ticket.TakeAdmission(3,ts+Ms(500)).outcome==Outcome::NoAdmission);
     ticket.Begin(3);ticket.Seal(true,ts+Ms(100));
     CHECK(ticket.TakeAdmission(3,ts+Ms(100)).outcome==Outcome::Ready);
+    // Sample linkage must survive desktop-only admission, but never a
+    // replaced, incomplete, consumed or reset parse.
+    ticket.Begin(0);CHECK(!ticket.AttachCameraParse(10));ticket.Seal(true,ts);
+    CHECK(!ticket.AttachCameraParse(0));CHECK(ticket.AttachCameraParse(10));CHECK(!ticket.AttachCameraParse(11));
+    auto linked=ticket.TakeAdmission(0,ts);
+    CHECK(linked.outcome==Outcome::NoAdmission&&linked.camera_parse==10);
+    CHECK(!ticket.TakeAdmission(0,ts).camera_parse);
+    ticket.Begin(3);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(12));
+    ticket.Begin(3);ticket.Seal(false,ts);CHECK(!ticket.AttachCameraParse(13));
+    CHECK(!ticket.TakeAdmission(3,ts).camera_parse);
+    ticket.Begin(3);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(14));
+    ticket.Invalidate();CHECK(!ticket.TakeAdmission(3,ts).camera_parse);
+    ticket.Begin(3);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(15));
+    auto expired_link=ticket.TakeAdmission(3,ts+Ms(100));
+    CHECK(expired_link.outcome==Outcome::Expired&&expired_link.camera_parse==15);
+    std::FILE* link_file=std::tmpfile();CHECK(link_file);
+    CHECK(!WriteDaytonaCameraScreenLink(link_file,{},20,4,5,true,false,false));
+    CHECK(WriteDaytonaCameraScreenLink(link_file,linked,21,4,5,true,false,false));
+    CHECK(WriteDaytonaCameraScreenLink(link_file,expired_link,22,4,6,false,false,false));
+    std::rewind(link_file);
+    char line[256]{};
+    CHECK(std::fgets(line,sizeof(line),link_file)&&std::strcmp(line,"DaytonaVR camera screen: parse=10 frame=21 sec=4 atto=5 geometry=2 full=1 published=0 forwarded=0\n")==0);
+    CHECK(std::fgets(line,sizeof(line),link_file)&&std::strcmp(line,"DaytonaVR camera screen: parse=15 frame=22 sec=4 atto=6 geometry=5 full=0 published=0 forwarded=0\n")==0);
+    CHECK(!std::fgets(line,sizeof(line),link_file));std::fclose(link_file);
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};

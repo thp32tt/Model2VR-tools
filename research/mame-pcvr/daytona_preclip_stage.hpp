@@ -20,16 +20,18 @@ using DaytonaGeometryClock=std::chrono::steady_clock;
 struct DaytonaGeometryAdmission {
     DaytonaGeometryOutcome outcome=DaytonaGeometryOutcome::NoParse;
     DaytonaGeometryClock::time_point expires=DaytonaGeometryClock::time_point::max();
+    std::uint64_t camera_parse=0;
 };
 class DaytonaGeometryTicket {
     enum class State { Empty, Parsing, Incomplete, Complete };
     std::uint64_t epoch_=0;
     State state_=State::Empty;
     DaytonaGeometryClock::time_point sealed_at_{};
+    std::uint64_t camera_parse_=0;
 public:
     using Clock=DaytonaGeometryClock;
-    void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};}
-    void Begin(std::uint64_t epoch) noexcept {epoch_=epoch;state_=State::Parsing;}
+    void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};camera_parse_=0;}
+    void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;state_=State::Parsing;}
     void Seal(bool complete,Clock::time_point now=Clock::now()) noexcept {
         // A repeated seal cannot revive an incomplete or consumed parse,
         // nor renew the lifetime of a successfully completed parse.
@@ -38,6 +40,12 @@ public:
             sealed_at_=now;
         }
     }
+    // Only a successfully written camera sample from this exact completed
+    // parse may be linked to the next actual screen callback.
+    bool AttachCameraParse(std::uint64_t id) noexcept {
+        if(state_!=State::Complete||!id||camera_parse_)return false;
+        camera_parse_=id;return true;
+    }
     DaytonaGeometryAdmission TakeAdmission(std::uint64_t epoch,Clock::time_point now=Clock::now()) noexcept {
         using Outcome=DaytonaGeometryOutcome;
         const auto expires=sealed_at_+std::chrono::milliseconds(100);
@@ -45,7 +53,8 @@ public:
             state_!=State::Complete?Outcome::Incomplete:
             !epoch_?Outcome::NoAdmission:epoch!=epoch_?Outcome::EpochMismatch:
             now<sealed_at_||now>=expires?Outcome::Expired:Outcome::Ready;
-        Invalidate();return {result,result==Outcome::Ready?expires:Clock::time_point::max()};
+        const auto camera_parse=camera_parse_;
+        Invalidate();return {result,result==Outcome::Ready?expires:Clock::time_point::max(),camera_parse};
     }
     DaytonaGeometryOutcome TakeOutcome(std::uint64_t epoch) noexcept {return TakeAdmission(epoch).outcome;}
     bool Take(std::uint64_t epoch) noexcept {return TakeOutcome(epoch)==DaytonaGeometryOutcome::Ready;}

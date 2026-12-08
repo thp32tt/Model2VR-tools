@@ -90,6 +90,17 @@ template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rec
             report.geometry[0],report.geometry[1],report.geometry[2],report.geometry[3],report.geometry[4],report.geometry[5]);
     }
 }
+// Same-launch metadata join for successfully written camera probes only.
+// The consumed geometry ticket makes this at most one link per sample;
+// the camera producer's existing 600-record cap bounds output.
+inline bool WriteDaytonaCameraScreenLink(std::FILE* file,const DaytonaGeometryAdmission& admission,
+    std::uint64_t frame,std::int64_t sec,std::int64_t atto,bool full,bool published,bool forwarded) noexcept {
+    if(!file||!admission.camera_parse)return false;
+    return std::fprintf(file,"DaytonaVR camera screen: parse=%llu frame=%llu sec=%lld atto=%lld geometry=%u full=%u published=%u forwarded=%u\n",
+        static_cast<unsigned long long>(admission.camera_parse),static_cast<unsigned long long>(frame),
+        static_cast<long long>(sec),static_cast<long long>(atto),unsigned(admission.outcome),
+        unsigned(full),unsigned(published),unsigned(forwarded))>=0;
+}
 class SceneFrame {
 public:
     SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false) noexcept

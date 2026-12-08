@@ -116,8 +116,9 @@ def patch_video(original):
         "\tif (model2vr_mame::DaytonaCameraObservations().Active()) {\n"
         "\t\tconst auto t=machine().time();\n"
         "\t\tauto &camera=model2vr_mame::DaytonaCameraObservations();\n"
-        "\t\tif (camera.Seal(end_code,t.seconds(),t.attoseconds()))\n"
-        "\t\t\tmodel2vr_mame::RecordDaytonaCameraMarker(camera.LastSealedParse(),t.seconds(),t.attoseconds());\n\t}\n}")
+        "\t\tif (camera.Seal(end_code,t.seconds(),t.attoseconds())) {\n"
+        "\t\t\tm_raster->model2vr_geometry_ticket.AttachCameraParse(camera.LastSealedParse());\n"
+        "\t\t\tmodel2vr_mame::RecordDaytonaCameraMarker(camera.LastSealedParse(),t.seconds(),t.attoseconds());\n\t\t}\n\t}\n}")
     s=replace_once(s,"\tm_raster = std::make_unique<raster_state>();",
         "\tm_raster = std::make_unique<raster_state>();\n"
         "\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_preclip_invalidate), this));")
@@ -150,9 +151,14 @@ def patch_video(original):
         '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now(), daytona_admission.expires);\n'
         '\tif (std::string_view(machine().system().name) == "daytona") {\n'
         '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published, daytona_geometry);\n'
+        '\t\tbool daytona_forwarded = false;\n'
         '#ifdef _WIN32\n'
-        '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch);\n'
-        '#endif\n\t}').encode()
+        '\t\tdaytona_forwarded = model2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch);\n'
+        '#endif\n'
+        '\t\tif (daytona_admission.camera_parse) {\n'
+        '\t\t\tconst auto t = machine().time();\n'
+        '\t\t\tmodel2vr_mame::WriteDaytonaCameraScreenLink(stderr, daytona_admission, screen.frame_number(), t.seconds(), t.attoseconds(), model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_scene_published, daytona_forwarded);\n'
+        '\t\t}\n\t}').encode()
 def patch_header(original):
     s=instrument_header(original).decode()
     s=replace_once(s,'#include "model2vr_geometry_source.hpp"',
