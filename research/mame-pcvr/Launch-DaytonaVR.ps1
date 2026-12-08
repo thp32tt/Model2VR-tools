@@ -112,6 +112,29 @@ function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
     } catch { return $null }
     finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
+# Cross-check only the metadata emitted by a successful structural checker.
+# An error/partial prefix is not a completed capture even if row counts agree.
+function Compare-DaytonaDriveEvidence($Native,[object[]]$Report) {
+    if ($null -eq $Native -or $Native.Status -ceq 'UNKNOWN') { return 'UNKNOWN' }
+    $rows=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("rows`t",[StringComparison]::Ordinal) })
+    $terminal=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("termination`t",[StringComparison]::Ordinal) })
+    if ($rows.Count -ne 1 -or $terminal.Count -ne 1) { return 'UNKNOWN' }
+    $m=[regex]::Match($rows[0],'\Arows\t([1-9][0-9]{0,4})\z')
+    $t=[regex]::Match($terminal[0],'\Atermination\t(EXIT_RECORDED|LIMIT_REACHED|UNKNOWN)\z')
+    if (!$m.Success -or !$t.Success) { return 'UNKNOWN' }
+    $count=[int]$m.Groups[1].Value
+    if ($count -gt 65536) { return 'UNKNOWN' }
+    $end=$t.Groups[1].Value
+    if (($end -ceq 'LIMIT_REACHED' -and $count -ne 65536) -or
+        ($end -ceq 'UNKNOWN' -and $count -eq 65536)) { return 'UNKNOWN' }
+    if ($count -ne $Native.Rows) { return 'MISMATCH' }
+    if ($Native.Status -cin @('EXIT_RECORDED','LIMIT_REACHED')) {
+        if ($end -ceq $Native.Status) { return 'AGREES_TERMINAL_METADATA' }
+        return 'MISMATCH'
+    }
+    if ($end -cne 'UNKNOWN') { return 'MISMATCH' }
+    return 'AGREES_PARTIAL_PREFIX_ONLY'
+}
 # A developer build without packaging metadata remains usable, but never
 # claims package integrity. Packaged launches validate the exact manifest
 # before any native executable is invoked. The manifest is not a signature.
@@ -525,6 +548,7 @@ try {
         } catch { Write-Warning "Capture exit marker unavailable: $_" }
         # Evidence checks never replace the actual game exit code. A missing
         # or invalid optional capture is not evidence of a successful trace.
+        $driveTerminal=$null
         try {
             $driveTerminal=Get-DaytonaDriveTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
             if ($null -eq $driveTerminal) { $driveTerminal=[pscustomobject]@{Status='UNKNOWN';Rows='UNKNOWN'} }
@@ -535,6 +559,7 @@ try {
                 Write-Warning "Drive timeline status: $($driveTerminal.Status); preserve original capture, no torque evidence inferred."
             }
         } catch { Write-Warning "Drive terminal report unavailable: $_" }
+        $driveAgreement='UNKNOWN'
         $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
         if (Test-Path -LiteralPath $timeline -PathType Leaf) {
             $previousPreference=$ErrorActionPreference
@@ -546,6 +571,7 @@ try {
                 if ($driveExit -eq 0) {
                     $driveReport | ForEach-Object { $_.ToString() } |
                         Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
+                    $driveAgreement=Compare-DaytonaDriveEvidence $driveTerminal $driveReport
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
                     Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
                 } else {
@@ -558,6 +584,11 @@ try {
         } else {
             Write-Warning 'No drive timeline file; check capture start time and game log.'
         }
+        try {
+            @("status=$driveAgreement",'scope=native_vs_structural_metadata_only_not_hardware_pass') |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-agreement.txt') -Encoding UTF8 -ErrorAction Stop
+            if ($driveAgreement -ceq 'MISMATCH') { Write-Warning 'Native drive report disagrees with structural trace. Preserve both; do not interpret as complete capture.' }
+        } catch { Write-Warning "Drive agreement report unavailable: $_" }
     }
     if ($CaptureDirectory) {
         # Read-only independent evidence checks; neither a missing trace nor a

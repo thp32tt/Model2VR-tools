@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -262,6 +262,21 @@ try {
         [IO.File]::WriteAllText($log,$goodDrive,$utf8)
         if ($null -eq (Get-DaytonaDriveTerminal $log 'complete')) { throw "Valid drive report rejected: $goodDrive" }
     }
+    # Agreement requires a unique, strict checker summary and native report.
+    $native=[pscustomobject]@{Status='EXIT_RECORDED';Rows=3}
+    $summary=@("version`t4","rows`t3","segments`t1","termination`tEXIT_RECORDED")
+    if ((Compare-DaytonaDriveEvidence $native $summary) -cne 'AGREES_TERMINAL_METADATA') { throw 'Matching terminal metadata rejected' }
+    if ((Compare-DaytonaDriveEvidence $native ($summary+@("rows`t3"))) -cne 'UNKNOWN') { throw 'Duplicate structural row count admitted' }
+    if ((Compare-DaytonaDriveEvidence $null $summary) -cne 'UNKNOWN') { throw 'Missing native report admitted' }
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t03","termination`tEXIT_RECORDED")) -cne 'UNKNOWN') { throw 'Malformed structural row count admitted' }
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t2","termination`tEXIT_RECORDED")) -cne 'MISMATCH') { throw 'Row count mismatch concealed' }
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t3","termination`tUNKNOWN")) -cne 'MISMATCH') { throw 'Missing structural exit concealed' }
+    $native.Status='IO_ERROR'
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t3","termination`tUNKNOWN")) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial prefix mislabeled' }
+    if ((Compare-DaytonaDriveEvidence $native $summary) -cne 'MISMATCH') { throw 'Inconsistent terminal state admitted' }
+    $native.Status='LIMIT_REACHED';$native.Rows=65536
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t65536","termination`tLIMIT_REACHED")) -cne 'AGREES_TERMINAL_METADATA') { throw 'Matching row limit rejected' }
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t65535","termination`tLIMIT_REACHED")) -cne 'UNKNOWN') { throw 'Inconsistent structural limit admitted' }
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw 'Malformed UTF-8 drive log admitted' }
     Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'
