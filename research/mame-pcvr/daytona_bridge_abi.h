@@ -54,6 +54,9 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStartCalibrated)(const DaytonaBri
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStartMenuOnly)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublish)(const DaytonaBridgeFrame*);
 typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeStop)(void);
+/* Terminal non-joining cancellation from the synchronous frontend owner.
+ * Stop remains required before DLL unload or a subsequent Start. */
+typedef void (DAYTONA_BRIDGE_CALL *DaytonaBridgeRequestStop)(void);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeStatus)(void);
 /* Additive lifecycle export. Exact packaged client/renderer pairing is
  * required; v1 profile/frame layout and status numbers are unchanged. */

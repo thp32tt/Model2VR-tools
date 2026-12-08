@@ -178,14 +178,14 @@ int main(){
     };
     DaytonaBridgeStart start=nullptr;DaytonaBridgeStartCalibrated start_calibrated=nullptr;
     DaytonaBridgeStartMenuOnly start_menu=nullptr;DaytonaBridgePublish publish=nullptr;
-    DaytonaBridgeStop stop=nullptr;DaytonaBridgeStatus status=nullptr;
+    DaytonaBridgeStop stop=nullptr;DaytonaBridgeRequestStop request_stop=nullptr;DaytonaBridgeStatus status=nullptr;
     DaytonaBridgeInvalidate invalidate=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch=nullptr;
     DaytonaBridgePublishEpoch publish_epoch=nullptr;
     DaytonaBridgePublishDeadline publish_deadline=nullptr;
     if(!get("DaytonaVRStart",start)||!get("DaytonaVRStartCalibrated",start_calibrated)||
        !get("DaytonaVRStartMenuOnly",start_menu)||!get("DaytonaVRPublish",publish)||
-       !get("DaytonaVRStop",stop)||!get("DaytonaVRStatus",status)||
+       !get("DaytonaVRStop",stop)||!get("DaytonaVRRequestStop",request_stop)||!get("DaytonaVRStatus",status)||
        !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
        !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline))return 8;
     DaytonaBridgeProfile bad{};
@@ -201,6 +201,9 @@ int main(){
     bad_calibration.origin_source[0]=std::numeric_limits<double>::infinity();
     if(start_calibrated(&bad_calibration)||status()!=DAYTONA_BRIDGE_STOPPED)return 52;
     invalidate();if(status()!=DAYTONA_BRIDGE_STOPPED||scene_epoch()||publish_epoch(nullptr,1)||publish_deadline(nullptr,1,1))return 26;
+    // Idle cancellation is idempotent and cannot grant an ABI token.
+    request_stop();request_stop();
+    if(scene_epoch()||publish_deadline(nullptr,1,1)||status()!=DAYTONA_BRIDGE_STOPPED)return 59;
     stop();FreeLibrary(h);
 #endif
     return 0;

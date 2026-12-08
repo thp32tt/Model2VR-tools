@@ -26,6 +26,7 @@ class DaytonaBridgeClient {
     DaytonaBridgePublishDeadline publish_=nullptr;
     DaytonaBridgeSceneEpoch scene_epoch_=nullptr;
     DaytonaBridgeStop stop_=nullptr;
+    DaytonaBridgeRequestStop request_stop_=nullptr;
     DaytonaBridgeStatus status_=nullptr;
     DaytonaBridgeInvalidate invalidate_=nullptr;
     DaytonaBridgeProducer<DaytonaSceneMailbox> producer_{DaytonaScenes()};
@@ -67,7 +68,8 @@ public:
                 std::cerr<<"DaytonaVR: renderer DLL load failed ("<<error<<"); desktop only\n";
                 return false;
             }
-            if(!Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)){
+            if(!Resolve("DaytonaVRStop",stop_)||!Resolve("DaytonaVRStatus",status_)||
+               !Resolve("DaytonaVRRequestStop",request_stop_)){
                 Close();return false;
             }
             if(menu_only){
@@ -149,15 +151,16 @@ public:
         if(producer_.SetPaused(paused)&&invalidate_)invalidate_();
     }
     // Terminal admission revoke at the actual emulation exit notifier.
-    // DLL worker stop/join and unloading remain with the frontend scope.
+    // Cancel both calibrated and menu-only XR without joining here. The
+    // frontend scope remains the sole owner of DLL join and unload.
     void EndMachine(){
-        if(producer_.EndMachine()&&invalidate_)invalidate_();
+        if(producer_.EndMachine()&&request_stop_)request_stop_();
     }
     void Close(){
         producer_.Stop();
         if(stop_)stop_();
         if(module_)FreeLibrary(module_);
-        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;status_=nullptr;invalidate_=nullptr;scene_epoch_=nullptr;
+        module_=nullptr;start_=nullptr;publish_=nullptr;stop_=nullptr;request_stop_=nullptr;status_=nullptr;invalidate_=nullptr;scene_epoch_=nullptr;
     }
 };
 inline DaytonaBridgeClient& DaytonaBridge(){static DaytonaBridgeClient c;return c;}

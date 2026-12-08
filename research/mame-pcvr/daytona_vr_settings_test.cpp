@@ -72,6 +72,13 @@ int main(){
      CHECK(raw=="M2VRSETTINGS1\r\nflat_tiles=0\r\n");}
     DaytonaVrSettingsStore crlf(path);CHECK(crlf.Enabled()&&!crlf.FlatTiles());
     CHECK(crlf.Save(true));
+    {std::ifstream in(path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw==EncodeDaytonaSettings(true,Layers::Both,false,true));}
+    CHECK(crlf.Save(true,Layers::Foreground,Size::Large,Opacity::Half));
+    CHECK(!crlf.Save(true,Layers::Foreground,static_cast<Size>(99),Opacity::Half)&&crlf.Enabled());
+    CHECK(crlf.Save(false,Layers::Foreground,Size::Large,Opacity::Half));
+    {std::ifstream in(path,std::ios::binary);std::string raw((std::istreambuf_iterator<char>(in)),{});
+     CHECK(raw==EncodeDaytonaSettings4(false,Layers::Foreground,Size::Large,Opacity::Half,true));}
     CHECK(!reload.Save(false)&&!reload.Enabled()); // another owner changed it
     {std::ofstream out(path,std::ios::binary|std::ios::trunc);out<<"unknown settings";}
     DaytonaVrSettingsStore invalid(path);CHECK(!invalid.Enabled()&&!invalid.FlatTiles()&&!invalid.Save(true));

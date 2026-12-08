@@ -155,15 +155,18 @@ public:
     bool Save(bool flat,DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaMenuSize size=DaytonaMenuSize::Standard,
         DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full) noexcept {
         try{
-            if(!Enabled()||!DaytonaValidOpacity(opacity))return false;
+            if(!Enabled()||!DaytonaValidOpacity(opacity)||!DaytonaValidMenuSize(size)||
+               (layers!=DaytonaFlatLayers::Both&&layers!=DaytonaFlatLayers::Foreground&&layers!=DaytonaFlatLayers::Background))return false;
             const auto now=Read(path_);
             if(!(now==state_)){state_={};return false;}
             if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers&&now.size==size&&now.opacity==opacity)return true;
             const bool v4=now.v4||opacity!=DaytonaForegroundOpacity::Full;
             const bool v3=!v4&&(now.v3||size!=DaytonaMenuSize::Standard);
             const bool v2=!v4&&!v3&&(now.v2||layers!=DaytonaFlatLayers::Both);
-            const auto data=v4?EncodeDaytonaSettings4(flat,layers,size,opacity):
-                v3?EncodeDaytonaSettings3(flat,layers,size):std::string(EncodeDaytonaSettings(flat,layers,v2));
+            // Preserve the admitted file's line-ending style across updates
+            // and version upgrades. A newly created file still uses LF.
+            const auto data=v4?EncodeDaytonaSettings4(flat,layers,size,opacity,now.crlf):
+                v3?EncodeDaytonaSettings3(flat,layers,size,now.crlf):std::string(EncodeDaytonaSettings(flat,layers,v2,now.crlf));
             if(data.empty())return false;
             std::filesystem::path temp;
             HANDLE file=INVALID_HANDLE_VALUE;
@@ -190,7 +193,7 @@ public:
             if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
                 DeleteFileW(temp.c_str());return false;
             }
-            state_={DaytonaSettingsKind::Valid,flat,false,layers,v2,size,v3,opacity,v4};return true;
+            state_={DaytonaSettingsKind::Valid,flat,now.crlf,layers,v2,size,v3,opacity,v4};return true;
         }catch(...){return false;}
     }
 };

@@ -91,6 +91,13 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
         runtime.Close();report("stopped");status.store(DAYTONA_BRIDGE_STOPPED);
     }catch(...){status.store(DAYTONA_BRIDGE_ERROR);}
 }
+// The synchronous frontend owner may request cancellation before it can
+// join. Close admission first; the XR owner observes the same stop token
+// inside Tick and drains its own session. Repeated requests are harmless.
+void RequestWorkerStop(){
+    stop_requested.store(true);
+    box.DisableSubscriptions();
+}
 int StartWorker(std::optional<DaytonaViewProfile> profile){
     std::lock_guard<std::mutex> guard(lifecycle);
     if(worker.joinable())return 0;
@@ -152,12 +159,12 @@ extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRInvalidate(){
     // Same synchronous MAME owner as Publish. XR consumers only hold leases.
     box.InvalidateTimeline();
 }
+extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRRequestStop(){
+    RequestWorkerStop();
+}
 extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRStop(){
     std::lock_guard<std::mutex> guard(lifecycle);
-    stop_requested.store(true);
-    // Stop is called by the synchronous MAME owner. Invalidate old leases
-    // before waiting for XR, which may still be blocked in a runtime call.
-    box.DisableSubscriptions();
+    RequestWorkerStop();
     if(worker.joinable())worker.join();
     status.store(DAYTONA_BRIDGE_STOPPED);
 }
