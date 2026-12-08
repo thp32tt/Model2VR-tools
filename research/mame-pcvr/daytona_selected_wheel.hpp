@@ -599,7 +599,9 @@ private:
                 admitted-sample_started_>std::chrono::milliseconds(250);
             // Preserve the actual provider timestamp on successful evidence.
             // A delayed admission records only loss at the real boundary.
-            if(!live||admitted<now||!SelectedWheelState::PollTimely(started,admitted)||crossed){
+            const bool capability_changed=seen_&&live_&&live&&
+                (available!=available_||button_count!=button_count_);
+            if(!live||admitted<now||!SelectedWheelState::PollTimely(started,admitted)||crossed||capability_changed){
                 const auto boundary=std::max({started,now,admitted});
                 lifecycle_floor_=std::max(lifecycle_floor_,boundary);
                 return RecordLocked(false,{},0,0,0,boundary,true,started);

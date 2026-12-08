@@ -998,15 +998,25 @@ int main(){
     changed_axes[0]=456;
     CHECK(shape.PublishFromPoll("ID",changed_axes,15,64,8,ms(6),ms(7),[&]{return ms(8);}));
     CHECK(!shape.PublishFromPoll("ID",changed_axes,15,64,8,ms(7),ms(8),[&]{return ms(9);}));
+    CHECK(!shape.PublishFromPoll("ID",changed_axes,15,64,8,ms(8),ms(9),[&]{return ms(9);}));
     CHECK(shape.PublishFromPoll("ID",changed_axes,15,64,8,ms(9),ms(10),[&]{return ms(11);}));
     CHECK(shape.Finish(report)&&report.status==Terminal::Sealed&&report.rows==4&&report.live_rows==3);
     std::rewind(f);
     CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line)=="M2WHEELPROBE1\tID\n");
     CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("1\t0\tS\t13\t7\t0\t")==0);
     CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("2\t3\tS\t13\t7\t0\t123\t")==0);
-    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("3\t6\tL\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("3\t7\tL\t")==0);
     CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("4\t9\tS\t15\t8\t64\t456\t")==0);
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // The no-injected-clock overload uses completion as its boundary.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe shape_no_clock(f,"ID");
+    CHECK(shape_no_clock.PublishFromPoll("ID",axes,13,0,7,ms(0),ms(1)));
+    CHECK(shape_no_clock.PublishFromPoll("ID",changed_axes,15,64,8,ms(2),ms(3)));
+    CHECK(!shape_no_clock.PublishFromPoll("ID",changed_axes,15,64,8,ms(3),ms(4)));
+    CHECK(shape_no_clock.PublishFromPoll("ID",changed_axes,15,64,8,ms(4),ms(5)));
+    CHECK(shape_no_clock.Finish(report)&&report.rows==3&&report.live_rows==2);
+    std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");
