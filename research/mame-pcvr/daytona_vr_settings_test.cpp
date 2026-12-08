@@ -76,6 +76,19 @@ int main(){
         fs::current_path(restore.p);
         CHECK(fs::remove_all(original)==2&&fs::remove_all(other)==2);
     }
+    // An external same-byte replacement must revoke the actual F11
+    // settings store, even when its parsed representation is identical.
+    {
+        const auto target=root/L"identity.txt",replacement=root/L"replacement.txt";
+        {std::ofstream out(target,std::ios::binary);out<<EncodeDaytonaSettings(false);}
+        DaytonaVrSettingsStore owner(target);CHECK(owner.Enabled()&&!owner.FlatTiles());
+        {std::ofstream out(replacement,std::ios::binary);out<<EncodeDaytonaSettings(false);}
+        CHECK(MoveFileExW(replacement.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH));
+        CHECK(!owner.Save(true)&&!owner.Enabled());
+        DaytonaVrSettingsStore other(target);CHECK(other.Enabled()&&!other.FlatTiles());
+        CHECK(other.Save(true)&&other.Save(false));
+        CHECK(fs::remove(target)&&!fs::exists(replacement));
+    }
     const auto path=root/L"settings.txt";
     DaytonaVrSettingsStore missing(path);CHECK(missing.Enabled()&&!missing.FlatTiles()&&!fs::exists(path));
     CHECK(missing.Save(true)&&fs::exists(path));

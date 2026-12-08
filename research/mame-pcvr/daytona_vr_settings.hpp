@@ -121,7 +121,18 @@ namespace model2vr_mame {
 class DaytonaVrSettingsStore {
     std::filesystem::path path_;
     DaytonaSettingsRead state_{};
-    static DaytonaSettingsRead Read(const std::filesystem::path& p){
+    // File identity and last-write stamp from the same handle as the
+    // admitted bytes. Identical settings in a replacement file are still
+    // an external edit, not permission to overwrite the replacement.
+    struct FileStamp {
+        DWORD volume=0,index_high=0,index_low=0,write_high=0,write_low=0;
+        bool operator==(const FileStamp& other)const noexcept {
+            return volume==other.volume&&index_high==other.index_high&&index_low==other.index_low&&
+                write_high==other.write_high&&write_low==other.write_low;
+        }
+    } stamp_{};
+    static DaytonaSettingsRead Read(const std::filesystem::path& p,FileStamp& stamp){
+        stamp={};
         // Inspect and read the same opened file, not an attribute check followed
         // by a second path lookup. Deny concurrent writes/deletes during read.
         const HANDLE file=CreateFileW(p.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
@@ -135,7 +146,11 @@ class DaytonaVrSettingsStore {
            info.nFileSizeHigh||!info.nFileSizeLow||info.nFileSizeLow>128)return {};
         std::array<char,128> data{};DWORD n=0;
         if(!ReadFile(file,data.data(),info.nFileSizeLow,&n,nullptr)||n!=info.nFileSizeLow)return {};
-        return ParseDaytonaSettings(std::string_view(data.data(),static_cast<std::size_t>(n)));
+        const auto parsed=ParseDaytonaSettings(std::string_view(data.data(),static_cast<std::size_t>(n)));
+        if(parsed.kind==DaytonaSettingsKind::Valid)
+            stamp={info.dwVolumeSerialNumber,info.nFileIndexHigh,info.nFileIndexLow,
+                info.ftLastWriteTime.dwHighDateTime,info.ftLastWriteTime.dwLowDateTime};
+        return parsed;
     }
 public:
     explicit DaytonaVrSettingsStore(std::filesystem::path path={}):path_(std::move(path)){
@@ -148,7 +163,7 @@ public:
                 if(!absolute.is_absolute())return;
                 path_=std::move(absolute);
             }
-            state_=Read(path_);
+            state_=Read(path_,stamp_);
         }catch(...){state_={};}
     }
     static DaytonaVrSettingsStore FromEnvironment(){
@@ -167,8 +182,9 @@ public:
         try{
             if(!Enabled()||!DaytonaValidOpacity(opacity)||!DaytonaValidMenuSize(size)||
                (layers!=DaytonaFlatLayers::Both&&layers!=DaytonaFlatLayers::Foreground&&layers!=DaytonaFlatLayers::Background))return false;
-            const auto now=Read(path_);
-            if(!(now==state_)){state_={};return false;}
+            FileStamp current_stamp;
+            const auto now=Read(path_,current_stamp);
+            if(!(now==state_)||!(current_stamp==stamp_)){state_={};return false;}
             if(now.kind==DaytonaSettingsKind::Valid&&now.flat==flat&&now.layers==layers&&now.size==size&&now.opacity==opacity)return true;
             const bool v4=now.v4||opacity!=DaytonaForegroundOpacity::Full;
             const bool v3=!v4&&(now.v3||size!=DaytonaMenuSize::Standard);
@@ -205,12 +221,19 @@ public:
             // Recheck exact admitted encoding after the temporary file is durable.
             // Windows path replacement is not compare-and-swap: a noncooperating
             // writer can still race the final move. Never claim a cross-process lock.
-            if(!(Read(path_)==now)){
+            FileStamp temp_stamp,final_stamp;
+            const auto expected=ParseDaytonaSettings(data);
+            if(expected.kind!=DaytonaSettingsKind::Valid||!(Read(temp,temp_stamp)==expected))return false;
+            if(!(Read(path_,final_stamp)==now)||!(final_stamp==current_stamp)){
                 state_={};return false;
             }
             if(!MoveFileExW(temp.c_str(),path_.c_str(),flags))return false;
             cleanup.active=false;
-            state_={DaytonaSettingsKind::Valid,flat,now.crlf,layers,v2,size,v3,opacity,v4};return true;
+            // Adopt only the file we actually moved. Detect replacement or
+            // mutation before readback; Windows rename is still not a CAS.
+            const auto saved=Read(path_,final_stamp);
+            if(!(saved==expected)||!(final_stamp==temp_stamp)){state_={};return false;}
+            state_=saved;stamp_=final_stamp;return true;
         }catch(...){return false;}
     }
 };

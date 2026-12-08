@@ -531,8 +531,17 @@ private:
            sample_start-sample_started_<=std::chrono::milliseconds(250)&&
            now-sample_started_>std::chrono::milliseconds(250))
             return RecordLocked(false,{},0,0,0,now);
+        // A capability change during the actual DirectInput poll is a loss
+        // boundary in SelectedWheelState too. Do not let that same callback
+        // become the first calibration observation of the new device shape.
+        // A subsequent strictly later poll must prove it. The explicit
+        // fixture/preview publication keeps its original segmentation.
+        const bool changed=seen_&&live_&&live&&
+            (available!=available_||button_count!=button_count_);
+        if(from_poll&&changed)
+            return RecordLocked(false,{},0,0,0,now);
         const bool gap=seen_&&live_&&live&&(sample_start-sample_started_>std::chrono::milliseconds(250)||
-            now-observed_>std::chrono::milliseconds(250)||available!=available_||button_count!=button_count_);
+            now-observed_>std::chrono::milliseconds(250)||changed);
         // Flush only a previously admitted observation, at its original
         // provider completion timestamp, before an actual/detected loss.
         if((gap||!live)&&!FlushPending(true))return false;
