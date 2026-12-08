@@ -104,9 +104,9 @@ def patch_video(original):
         "\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().BeginCapture();\n"
         "#endif\n"
-        "\traster->model2vr_geometry_ticket.Begin(std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
-        "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
-        "\t\tmodel2vr_mame::DaytonaPreclipEnabled() ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
+        "\tconst auto daytona_parse_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0;\n"
+        "\traster->model2vr_geometry_ticket.Begin(daytona_parse_epoch);\n"
+        "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0);\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin(machine().time().seconds());\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
@@ -133,13 +133,14 @@ def patch_video(original):
     # Only complete visible screen updates may publish a live VR scene.
     # Partial updates still retain original desktop and optional trace behavior.
     s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
-        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()));\n\tmodel2vr_trace.Plane(bitmap, false);')
+        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch);\n\tmodel2vr_trace.Plane(bitmap, false);')
     # Admission must precede SceneFrame construction; recheck at export.
     s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
         "#endif\n"
-        "\tconst auto daytona_admission = m_raster->model2vr_geometry_ticket.TakeAdmission(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
+        "\tconst auto daytona_screen_epoch = model2vr_mame::DaytonaScenes().ProducerEpoch();\n"
+        "\tconst auto daytona_admission = m_raster->model2vr_geometry_ticket.TakeAdmission(daytona_screen_epoch);\n"
         "\tconst auto daytona_geometry = daytona_admission.outcome;\n"
         "\tconst bool daytona_geometry_ready = daytona_geometry == model2vr_mame::DaytonaGeometryOutcome::Ready;\n"
         "\tmodel2vr_mame::SceneFrame model2vr_trace(")

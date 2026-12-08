@@ -224,5 +224,27 @@ int main(){
     ticket.Begin(epoch);ticket.Seal(true);CHECK(clipped_frame(39));
     CHECK(!clipped_frame(40));
     live=box.Acquire(epoch,std::chrono::seconds(5));CHECK(live&&live->frame==39);
+    // Admission, construction and publication must use the same token.
+    auto fill_candidate=[&](SceneFrame& candidate){
+        candidate.Plane(Bitmap{},false);
+        candidate.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+        candidate.PolygonBeforeProjection(clipped,2,1);
+        candidate.Plane(Bitmap{true},true);
+        return candidate.Finish();
+    };
+    const auto old_epoch=epoch;
+    ticket.Begin(old_epoch);ticket.Seal(true);
+    CHECK(ticket.TakeAdmission(old_epoch).outcome==Outcome::Ready);
+    box.Unsubscribe(old_epoch);epoch=box.Subscribe();CHECK(epoch&&epoch!=old_epoch);
+    SceneFrame stale(41,0,0,0,0,1,1,true,true,old_epoch);
+    CHECK(!fill_candidate(stale)&&!box.Acquire(epoch));
+    SceneFrame absent(42,0,0,0,0,1,1,true,true,0);
+    CHECK(!fill_candidate(absent)&&!box.Acquire(epoch));
+    SceneFrame in_flight(43,0,0,0,0,1,1,true,true,epoch);
+    box.Unsubscribe(epoch);epoch=box.Subscribe();CHECK(epoch);
+    CHECK(!fill_candidate(in_flight)&&!box.Acquire(epoch));
+    SceneFrame fresh(44,0,0,0,0,1,1,true,true,epoch);
+    CHECK(fill_candidate(fresh));
+    live=box.Acquire(epoch,std::chrono::seconds(5));CHECK(live&&live->frame==44);
     box.Unsubscribe(epoch);return 0;
 }

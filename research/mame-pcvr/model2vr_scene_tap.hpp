@@ -14,6 +14,7 @@
 #include <limits>
 #include <locale>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 namespace model2vr_mame {
@@ -103,12 +104,15 @@ inline bool WriteDaytonaCameraScreenLink(std::FILE* file,const DaytonaGeometryAd
 }
 class SceneFrame {
 public:
-    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false) noexcept
+    SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false,
+        std::optional<std::uint64_t> admitted_epoch=std::nullopt) noexcept
         :left_(l),top_(t),right_(r),bottom_(b) {
         if(!enabled)return;
         if(daytona_live)try {
-            live_epoch_=DaytonaScenes().ProducerEpoch();
-            if(live_epoch_) {
+            // Production caller binds the completed parse's already checked token.
+            // Never relabel it with a newer subscriber between admission and construction.
+            live_epoch_=admitted_epoch?*admitted_epoch:DaytonaScenes().ProducerEpoch();
+            if(live_epoch_&&DaytonaScenes().SubscriberEpoch()==live_epoch_) {
                 live_=std::make_unique<LiveScene>();
                 live_->frame=frame;live_->crtc={cx,cy};live_->clip={l,t,r,b};
             }
