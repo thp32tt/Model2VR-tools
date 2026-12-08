@@ -69,5 +69,22 @@ int main(){
     if(gate.MatchesCapture(third)||gate.CaptureEpoch())return 40;
     if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,44)||gate.MatchesCapture(third))return 41;
     if(gate.AdmitSession(DAYTONA_BRIDGE_ERROR,43)||gate.RemoteEpoch()||gate.Armed()||gate.CaptureEpoch())return 34;
+    // Machine exit is not pause: late notifier events, status and reset
+    // cannot restore local ownership, even when XR reports a new session.
+    gate.Arm();if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,45))return 42;
+    const auto ending=gate.CaptureEpoch();const auto end_subs=box.subs;
+    const auto end_unsubs=box.unsubs;
+    if(!gate.EndMachine()||gate.EndMachine()||!gate.Ended()||gate.Armed()||
+       box.active||box.unsubs!=end_unsubs+1||gate.MatchesCapture(ending))return 43;
+    if(gate.SetPaused(true)||gate.SetPaused(false))return 44;
+    gate.Suspend();gate.Stop();
+    if(!gate.Ended()||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,46)||
+       box.subs!=end_subs||gate.RemoteEpoch()||gate.CaptureEpoch())return 45;
+    // An explicit new Open/Arm is the only restart boundary.
+    gate.Arm();if(gate.Ended()||!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,46)||
+       gate.MatchesCapture(ending))return 46;
+    gate.SetPaused(true);if(!gate.EndMachine()||gate.SetPaused(false)||
+       gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,47)||box.active)return 47;
+    gate.Arm();if(!gate.EndMachine()||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,48))return 48;
     return 0;
 }

@@ -103,7 +103,7 @@ def patch_video(original):
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n}\n\n"
         "void model2_state::daytona_scene_exit()\n{\n"
-        "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().SetPaused(true);\n#endif\n"
+        "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().EndMachine();\n#endif\n"
         "\tif (m_raster) {\n"
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"

@@ -139,6 +139,7 @@ public:
     // Called by the same MAME owner as Forward, never concurrently with
     // export of a scene. Reset the source epoch and revoke DLL-side leases.
     void InvalidateTimeline(){
+        if(producer_.Ended())return;
         producer_.Suspend();
         if(invalidate_)invalidate_();
     }
@@ -146,6 +147,11 @@ public:
     // epoch. Forward cannot admit even a paused MAME redraw as a new scene.
     void SetPaused(bool paused){
         if(producer_.SetPaused(paused)&&invalidate_)invalidate_();
+    }
+    // Terminal admission revoke at the actual emulation exit notifier.
+    // DLL worker stop/join and unloading remain with the frontend scope.
+    void EndMachine(){
+        if(producer_.EndMachine()&&invalidate_)invalidate_();
     }
     void Close(){
         producer_.Stop();

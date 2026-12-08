@@ -10,20 +10,27 @@ namespace model2vr_mame {
 template<class Mailbox> class DaytonaBridgeProducer {
     Mailbox& box_;
     uint64_t epoch_=0,remote_epoch_=0;
-    bool armed_=false,paused_=false;
+    bool armed_=false,paused_=false,ended_=false;
 public:
     explicit DaytonaBridgeProducer(Mailbox& box):box_(box){}
     DaytonaBridgeProducer(const DaytonaBridgeProducer&)=delete;
     DaytonaBridgeProducer& operator=(const DaytonaBridgeProducer&)=delete;
     void Suspend(){if(epoch_)box_.Unsubscribe(epoch_);epoch_=0;remote_epoch_=0;}
     void Stop(){Suspend();armed_=false;paused_=false;}
-    // The MAME pause/exit notifier may run while screen_update continues.
-    // Do not re-subscribe until a real resume, even if XR reports RUNNING.
+    // Actual machine exit is terminal until a deliberate new bridge Open.
+    // Keep DLL lifetime separate: its owner still joins/unloads at Close.
+    bool EndMachine(){
+        if(ended_)return false;
+        Stop();ended_=true;return true;
+    }
+    bool Ended()const noexcept{return ended_;}
+    // MAME pause may run while screen_update continues. Do not re-subscribe
+    // until a real resume; after exit even a late resume has no effect.
     bool SetPaused(bool paused){
-        if(paused_==paused)return false;
+        if(ended_||paused_==paused)return false;
         paused_=paused;Suspend();return true;
     }
-    void Arm(){Stop();armed_=true;}
+    void Arm(){Stop();ended_=false;armed_=true;}
     bool Armed()const noexcept{return armed_;}
     uint64_t Epoch()const noexcept{return epoch_;}
     uint64_t RemoteEpoch()const noexcept{return remote_epoch_;}
