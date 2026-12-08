@@ -81,6 +81,10 @@ void Inspect(const Trace& t){
         for(auto a:r.axes)std::cout<<a<<' ';
         std::cout<<'\t';for(unsigned b=0;b<r.count;++b)if(r.buttons&(std::uint32_t(1)<<b))std::cout<<b<<' ';
         std::cout<<'\t'<<r.segment<<'\n';}
+    // Machine-readable metadata from the same fully validated trace.
+    const auto live=std::count_if(t.rows.begin(),t.rows.end(),[](const Row& r){return r.live;});
+    std::cout<<"capture_rows\t"<<t.rows.size()<<"\ncapture_live_rows\t"<<live
+             <<"\ncapture_id_hex\t"<<DaytonaWheelIdHex(t.id)<<'\n';
 }
 // Evaluate each recorded observation through the real production mapper.
  // Sparse probe rows are NOT a complete chronological provider journal.

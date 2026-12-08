@@ -83,6 +83,27 @@ function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
         return $null
     } finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
+# Compare validated structural metadata with the native exit counts and the
+# requested exact device identity. This is never physical input/FFB proof.
+function Compare-DaytonaWheelEvidence($Native,[object[]]$Report,[string]$ExpectedId) {
+    if ($null -eq $Native -or $Native.Status -ceq 'UNKNOWN' -or [string]::IsNullOrEmpty($ExpectedId)) { return 'UNKNOWN' }
+    $rows=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_rows`t",[StringComparison]::Ordinal) })
+    $live=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_live_rows`t",[StringComparison]::Ordinal) })
+    $id=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_id_hex`t",[StringComparison]::Ordinal) })
+    if ($rows.Count -ne 1 -or $live.Count -ne 1 -or $id.Count -ne 1) { return 'UNKNOWN' }
+    $r=[regex]::Match($rows[0],'\Acapture_rows\t([1-9][0-9]{0,3})\z')
+    $l=[regex]::Match($live[0],'\Acapture_live_rows\t(0|[1-9][0-9]{0,3})\z')
+    $h=[regex]::Match($id[0],'\Acapture_id_hex\t((?:[0-9a-f]{2}){1,1024})\z')
+    if (!$r.Success -or !$l.Success -or !$h.Success) { return 'UNKNOWN' }
+    $count=[int]$r.Groups[1].Value
+    $liveCount=[int]$l.Groups[1].Value
+    if ($count -gt 8192 -or $liveCount -gt $count) { return 'UNKNOWN' }
+    try { $observed=Convert-DaytonaWheelIdHex $h.Groups[1].Value } catch { return 'UNKNOWN' }
+    if (![string]::Equals($observed,$ExpectedId,[StringComparison]::Ordinal) -or
+        $count -ne $Native.Rows -or $liveCount -ne $Native.LiveRows) { return 'MISMATCH' }
+    if ($Native.Status -ceq 'SEALED') { return 'AGREES_SEALED_METADATA' }
+    return 'AGREES_PARTIAL_PREFIX_ONLY'
+}
 # Native drive status is distinct from structural trace validation. A missing
 # or malformed report is UNKNOWN; an early exit is not a successful capture.
 function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
@@ -593,7 +614,7 @@ try {
     if ($CaptureDirectory) {
         # Read-only independent evidence checks; neither a missing trace nor a
         # metadata match changes the real game exit or proves hardware success.
-        function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report) {
+        function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report,[switch]$ReturnLines) {
             if (!(Test-Path -LiteralPath $Trace -PathType Leaf)) {
                 Write-Warning "No capture file: $Trace"; return
             }
@@ -606,6 +627,7 @@ try {
                 if ($code -ne 0) { Write-Warning "Capture report rejected ($code): $Trace"; return }
                 $lines | ForEach-Object { $_.ToString() } |
                     Set-Content -LiteralPath $Report -Encoding UTF8 -ErrorAction Stop
+                if ($ReturnLines) { return $lines }
             } catch { Write-Warning "Capture report failed: $_" }
             finally { $ErrorActionPreference=$previousPreference }
         }
@@ -636,6 +658,7 @@ try {
         if ($WheelProbeId) { Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt' }
         if ($WheelProbeId -or $WheelProfile) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
+            $terminal=$null
             try {
                 $terminal=Get-DaytonaWheelTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
                 if ($null -eq $terminal) {
@@ -648,7 +671,15 @@ try {
                     Write-Warning "Wheel probe termination: $($terminal.Status); preserve raw trace as partial or unavailable evidence."
                 }
             } catch { Write-Warning "Wheel probe terminal report unavailable: $_" }
-            Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt')
+            $wheelReport=@(Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt') -ReturnLines)
+            $expectedId=$selectedId
+            if ($WheelProbeId) { $expectedId=$WheelProbeId }
+            try {
+                $wheelAgreement=Compare-DaytonaWheelEvidence $terminal $wheelReport $expectedId
+                @("status=$wheelAgreement",'scope=native_vs_structural_metadata_and_exact_identity_only_not_hardware_pass') |
+                    Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-agreement.txt') -Encoding UTF8 -ErrorAction Stop
+                if ($wheelAgreement -ceq 'MISMATCH') { Write-Warning 'Native wheel report or requested device disagrees with structural trace. Preserve both; do not use as complete calibration evidence.' }
+            } catch { Write-Warning "Wheel agreement report unavailable: $_" }
             if ($selectedId -and (!$WheelProbeId -or [string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
             } elseif ($WheelProfile) {

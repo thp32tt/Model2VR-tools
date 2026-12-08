@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -232,6 +232,20 @@ try {
         [IO.File]::WriteAllText($log,$validTerminal,$utf8)
         if ($null -eq (Get-DaytonaWheelTerminal $log 'complete')) { throw "Valid terminal reason rejected: $validTerminal" }
     }
+    # The successful inspect output must agree with the same native counts
+    # and exact requested Unicode identity, not just a plausible row count.
+    $wheelNative=[pscustomobject]@{Status='SEALED';Rows=3;LiveRows=2}
+    $wheelSummary=@("capture_rows`t3","capture_live_rows`t2","capture_id_hex`t2020eab0802020")
+    if ((Compare-DaytonaWheelEvidence $wheelNative $wheelSummary $korean) -cne 'AGREES_SEALED_METADATA') { throw 'Matching wheel metadata rejected' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative $wheelSummary ($korean.Trim())) -cne 'MISMATCH') { throw 'Wheel identity mismatch concealed' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative ($wheelSummary+@("capture_rows`t3")) $korean) -cne 'UNKNOWN') { throw 'Duplicate structural wheel row count admitted' }
+    if ((Compare-DaytonaWheelEvidence $null $wheelSummary $korean) -cne 'UNKNOWN') { throw 'Missing wheel terminal admitted' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative $wheelSummary '') -cne 'UNKNOWN') { throw 'Missing requested identity admitted' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative @("capture_rows`t3","capture_live_rows`t4","capture_id_hex`t2020eab0802020") $korean) -cne 'UNKNOWN') { throw 'Impossible live count admitted' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative @("capture_rows`t3","capture_live_rows`t1","capture_id_hex`t2020eab0802020") $korean) -cne 'MISMATCH') { throw 'Live count mismatch concealed' }
+    if ((Compare-DaytonaWheelEvidence $wheelNative @("capture_rows`t3","capture_live_rows`t2","capture_id_hex`tff") $korean) -cne 'UNKNOWN') { throw 'Malformed identity admitted' }
+    $wheelNative.Status='WRITE_FAILED'
+    if ((Compare-DaytonaWheelEvidence $wheelNative $wheelSummary $korean) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial wheel trace mislabeled' }
     # Drive terminal report distinguishes a real early exit from a trace
     # with recorded rows. The native log alone never establishes integrity.
     $driveTerminal='Daytona drive timeline: EXIT_BEFORE_START, rows=0 (raw evidence; no torque)'
