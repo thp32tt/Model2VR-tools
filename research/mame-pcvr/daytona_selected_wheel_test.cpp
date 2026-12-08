@@ -499,6 +499,19 @@ int main(){
     const auto later=crossed+std::chrono::milliseconds(1);
     CHECK(during_poll.PublishFromPoll(p.id,axes,13,0,7,later,later));
     CHECK(during_poll.Read(later).fresh);
+    // A fresh analog stream can mask an already expired unconsumed
+    // gear journal. The first detecting poll must revoke, not replace it.
+    SelectedWheelState overdue_journal(p);
+    CHECK(overdue_journal.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    CHECK(overdue_journal.PublishFromPoll(p.id,axes,13,64,7,near_deadline,near_deadline));
+    const auto overdue_done=crossed+std::chrono::milliseconds(1);
+    CHECK(!overdue_journal.PublishFromPoll(p.id,axes,13,0,7,crossed,overdue_done));
+    const auto overdue=overdue_journal.ReadGear(false,overdue_done);
+    CHECK(!overdue.sample.fresh&&overdue.count==0&&overdue.sample.cabinet.gas==32);
+    CHECK(!overdue_journal.PublishFromPoll(p.id,axes,13,64,7,overdue_done,overdue_done));
+    const auto recovered_at=overdue_done+std::chrono::milliseconds(1);
+    CHECK(overdue_journal.PublishFromPoll(p.id,axes,13,0,7,recovered_at,recovered_at));
+    CHECK(overdue_journal.ReadGear(true,recovered_at).count==1);
     // An empty gear journal must not hide an analog deadline crossed
     // during a timely provider call. Revoke through completion, then re-arm.
     SelectedWheelState analog_crossing(p);

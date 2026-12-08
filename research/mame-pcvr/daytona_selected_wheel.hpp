@@ -422,7 +422,11 @@ public:
         // A pending shift or analog sample can expire while DirectInput
         // is blocked even when this poll itself is timely. Fence the
         // completion instead of hiding the intervening expiry.
-        if((GearExpired(admitted)&&!GearExpired(started))||
+        // An unconsumed journal already expired at poll start is also a
+        // loss boundary. Do not silently discard its ordered edges and
+        // admit a replacement gear level in the same provider callback.
+        // A clean analog-only gap may still re-arm on a fresh poll.
+        if(GearExpired(admitted)||
            (SampleExpired(admitted)&&!SampleExpired(started))){
             RevokeAt(boundary);return false;
         }
