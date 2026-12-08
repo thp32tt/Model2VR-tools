@@ -559,6 +559,12 @@ private:
         if(count_&&live==live_){
             if(!live)return true;
             const bool digital_change=available!=available_||buttons!=buttons_||button_count!=button_count_;
+            // Preserve the last admitted analog observation under the OLD
+            // button levels before recording an actual digital transition.
+            // Reserve a row for that edge when the capture is nearly full.
+            // Without this, a fast paddle/gear edge can erase the final
+            // pedal/steering observation of the preceding button state.
+            if(digital_change&&!FlushPending(true))return false;
             if(!digital_change&&axes==axes_){pending_=false;return true;}
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
             if(!digital_change&&now-written_<std::chrono::milliseconds(50)){

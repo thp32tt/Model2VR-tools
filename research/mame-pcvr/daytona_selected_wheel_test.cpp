@@ -1017,6 +1017,36 @@ int main(){
     CHECK(shape_no_clock.PublishFromPoll("ID",changed_axes,15,64,8,ms(4),ms(5)));
     CHECK(shape_no_clock.Finish(report)&&report.rows==3&&report.live_rows==2);
     std::fclose(f);
+    // Actual locked native polls: retain the coalesced analog endpoint
+    // with its original button state, then the new digital edge.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe edge_endpoint(f,"ID");
+    auto edge_axes=axes;
+    CHECK(edge_endpoint.PublishFromPoll("ID",edge_axes,13,0,7,ms(0),ms(1),[&]{return ms(2);}));
+    edge_axes[0]=111;
+    CHECK(edge_endpoint.PublishFromPoll("ID",edge_axes,13,0,7,ms(3),ms(4),[&]{return ms(5);}));
+    edge_axes[0]=222;
+    CHECK(edge_endpoint.PublishFromPoll("ID",edge_axes,13,64,7,ms(6),ms(7),[&]{return ms(8);}));
+    CHECK(edge_endpoint.Finish(report)&&report.status==Terminal::Sealed&&report.rows==3&&report.live_rows==3);
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("1\t0\tS\t13\t7\t0\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("2\t3\tS\t13\t7\t0\t111\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("3\t6\tS\t13\t7\t64\t222\t")==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // At the row limit the actual digital transition outranks the
+    // optional coalesced analog endpoint. Never exceed 8192 rows.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe edge_limit(f,"ID");
+    for(unsigned i=0;i<8191;++i)CHECK(edge_limit.Publish("ID",axes,13,i%2,7,ms(i)));
+    CHECK(edge_limit.Publish("ID",edge_axes,13,0,7,ms(8191)));
+    CHECK(edge_limit.Publish("ID",edge_axes,13,64,7,ms(8192)));
+    CHECK(edge_limit.Finish(report)&&report.status==Terminal::RowLimit&&report.rows==8192&&report.live_rows==8192);
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f));
+    for(unsigned i=0;i<8192;++i)CHECK(std::fgets(line,sizeof(line),f));
+    CHECK(std::string_view(line).find("8192\t8192\tS\t13\t7\t64\t222\t")==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");

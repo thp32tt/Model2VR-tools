@@ -364,6 +364,10 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         if(!xr.graphics_healthy(context)){ok=false;break;}
         if(cancelled()){interrupted=true;break;}
         if(!live.Valid(lease)){expired=true;break;}
+        // Lease validation takes the scene mailbox mutex. A stop arriving
+        // during that wait must not start another native image acquisition.
+        // Previously waited images are still released by the common cleanup.
+        if(cancelled()){interrupted=true;break;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(xr.acquire(targets[e].chain,&ai,&index[e])!=XR_SUCCESS){ok=false;break;}
         if(!DaytonaWaitImage(targets[e].chain,xr.wait_image)){ok=false;break;}
