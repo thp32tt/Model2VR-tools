@@ -35,6 +35,16 @@ struct Observation{
     char kind;
     unsigned channel,value,source;
 };
+// Only original callback observations, never a reconstructed motor state.
+using CallbackKey=std::pair<char,unsigned>;
+struct CameraCallbackState {
+    unsigned parse;
+    std::uint64_t marker_row;
+    std::map<CallbackKey,Observation> last;
+};
+bool CameraCallbackKind(char kind) noexcept {
+    return kind=='C'||kind=='P'||kind=='O'||kind=='T'||kind=='A';
+}
 void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64_t last=0,
              unsigned camera_parse=0,unsigned radius=0){
     if(camera_parse)Require(radius<=2047,"camera window radius must be 0..2047 rows");
@@ -68,6 +78,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
     std::vector<Observation> window,camera,observed;
+    std::map<CallbackKey,Observation> latest_callbacks;
+    std::vector<CameraCallbackState> camera_states;
     if(camera_parse)Require(version>=4,"timeline has no observed camera markers");
     unsigned last_camera_parse=0;
     // Snapshot only observations preceding the requested V marker.
@@ -91,14 +103,21 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
+        const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source};
+        // All lifecycle callbacks fence evidence, including pause/resume at
+        // equal emulated time. Only actual observed callbacks are retained.
+        if(version>=4){
+            if(kind=='L')latest_callbacks.clear();
+            else if(CameraCallbackKind(kind))latest_callbacks.insert_or_assign({kind,channel},observation);
+        }
         if(kind=='V'){
             Require(channel>last_camera_parse&&camera.size()<600,"invalid camera marker order or count");
             last_camera_parse=channel;
-            camera.push_back({id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source});
+            camera.push_back(observation);
+            camera_states.push_back({channel,id,latest_callbacks});
         }
         ++counts[{kind,channel}];
         if(camera_parse){
-            const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source};
             // Invalidate at every actual L callback, not merely clock
             // rewinds: same-tick pause/resume must not inherit ADC state.
             if(kind=='L')cabinet_seen.fill(false);
@@ -140,6 +159,17 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
         std::cout<<"capture_camera_markers\t"<<camera.size()<<'\n';
         for(const auto& o:camera)std::cout<<"capture_camera_marker\t"<<o.channel<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
+        // Deterministic bounded index (at most 27 callback keys per marker).
+        // A missing key remains unobserved, not a zero or a hardware state.
+        for(const auto& state:camera_states){
+            std::cout<<"capture_camera_state\t"<<state.parse<<'\t'<<state.marker_row<<'\t'<<state.last.size()<<'\n';
+            for(const auto& entry:state.last){
+                const auto& o=entry.second;
+                std::cout<<"capture_camera_value\t"<<state.parse<<'\t'<<o.kind<<'\t'<<o.channel<<'\t'
+                    <<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\t'<<o.value<<'\t'<<o.source<<'\n';
+            }
+        }
+        std::cout<<"Camera marker callback values are last observations before the marker within its lifecycle; absent keys are UNKNOWN, not zero or torque\n";
         std::cout<<"Camera marker links only within the same launch; missing markers do not imply missing geometry\n";
     }
     if(camera_parse){

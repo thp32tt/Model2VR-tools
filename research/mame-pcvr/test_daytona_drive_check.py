@@ -32,6 +32,12 @@ with tempfile.TemporaryDirectory() as tmp:
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")
     assert b"capture_camera_markers\t2\ncapture_camera_marker\t4\t0\t1\ncapture_camera_marker\t8\t0\t1\n" in run(v4).replace(b"\r\n",b"\n")
+    index = run(v4).replace(b"\r\n", b"\n")
+    assert b"capture_camera_state\t4\t7\t1\n" in index
+    assert b"capture_camera_value\t4\tA\t0\t6\t2\t0\t0\t128\t2\n" in index
+    assert b"capture_camera_state\t8\t9\t0\n" in index
+    assert b"capture_camera_value\t8\t" not in index
+    assert b"capture_camera_state\t" not in run(v3)
     scoped = run(v4, args=("--camera-window", "4", "50"))
     assert b"camera_window\t4\t6\t7" in scoped
     rows = scoped.replace(b"\r\n", b"\n").split(b"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n")[1].splitlines()
@@ -63,6 +69,25 @@ with tempfile.TemporaryDirectory() as tmp:
             "4\t1\t0\tV\t3\t0\t0\n5\t1\t0\tO\t64\t7\t0\n"
             "6\t1\t0\tL\t0\t0\t0\n7\t1\t0\tC\t0\t2\t0\n")
     assert b"camera_window\t3\t4\t5" in run(life, args=("--camera-window", "3", "2047"))
+    callbacks = ("M2DRIVETIMELINE4\tdaytona\n"
+                 "1\t1\t0\tC\t0\t99\t0\n2\t1\t0\tL\t0\t0\t0\n"
+                 "3\t1\t0\tL\t1\t0\t0\n4\t1\t0\tC\t0\t42\t0\n"
+                 "5\t1\t0\tP\t0\t6\t0\n6\t1\t0\tO\t64\t9\t0\n"
+                 "7\t1\t0\tT\t66\t1\t0\n8\t1\t0\tO\t64\t8\t0\n"
+                 "9\t1\t0\tW\t64\t255\t0\n10\t1\t0\tV\t1\t0\t0\n"
+                 "11\t1\t0\tC\t0\t88\t0\n12\t1\t0\tV\t2\t0\t0\n"
+                 "13\t0\t0\tL\t3\t0\t0\n14\t0\t0\tV\t3\t0\t0\n")
+    evidence = run(callbacks).replace(b"\r\n", b"\n")
+    assert b"capture_camera_state\t1\t10\t4\n" in evidence
+    assert b"capture_camera_value\t1\tC\t0\t4\t1\t1\t0\t42\t0\n" in evidence
+    assert b"capture_camera_value\t1\tP\t0\t5\t1\t1\t0\t6\t0\n" in evidence
+    assert b"capture_camera_value\t1\tO\t64\t8\t1\t1\t0\t8\t0\n" in evidence
+    assert b"capture_camera_value\t1\tT\t66\t7\t1\t1\t0\t1\t0\n" in evidence
+    assert b"capture_camera_value\t1\tW\t" not in evidence
+    assert b"capture_camera_value\t2\tC\t0\t11\t1\t1\t0\t88\t0\n" in evidence
+    assert b"capture_camera_state\t3\t14\t0\n" in evidence
+    assert b"capture_camera_value\t3\t" not in evidence
+    run(callbacks + "15\t0\t0\tV\t3\t0\t0\n",1)
     for args in (("--camera-window","0","1"),("--camera-window","7","1"),
                  ("--camera-window","4","2048"),("--camera-window","4","-1")):
         run(v4, 1, args)

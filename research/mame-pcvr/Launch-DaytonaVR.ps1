@@ -186,6 +186,17 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
     if ($m -eq $n) { return 'MATCHED_MARKERS' }
     return 'PARTIAL_MARKERS'
 }
+# Derived evidence is exported only when both structural checker reports
+# linked every included V marker by exact parse ID and emulated timestamp.
+# Never label last callbacks as motor state or physical wheel evidence.
+function Get-DaytonaLinkedDriveState([string]$LinkStatus,[object[]]$Drive) {
+    if ($LinkStatus -cnotin @('MATCHED_MARKERS','PARTIAL_MARKERS')) { return }
+    foreach ($row in $Drive) {
+        $line=$row.ToString()
+        if ($line.StartsWith("capture_camera_state`t",[StringComparison]::Ordinal) -or
+            $line.StartsWith("capture_camera_value`t",[StringComparison]::Ordinal)) { $line }
+    }
+}
 # Native drive status is distinct from structural trace validation. A missing
 # or malformed report is UNKNOWN; an early exit is not a successful capture.
 function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
@@ -735,6 +746,11 @@ try {
             $linkStatus=Compare-DaytonaCameraDriveLinks $cameraReport $validatedDriveReport
             @("status=$linkStatus",'scope=same_launch_structural_parse_and_timestamp_only_not_hardware_pass') |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt') -Encoding UTF8 -ErrorAction Stop
+            $stateLines=@(Get-DaytonaLinkedDriveState $linkStatus $validatedDriveReport)
+            @("status=$linkStatus",'scope=last_observed_callbacks_before_linked_markers_same_lifecycle_not_motor_state_or_hardware_pass',
+                'state_fields=parse,marker_row,observed_key_count',
+                'value_fields=parse,kind,channel,row,drive_epoch,sec,atto,value,source') + $stateLines |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-state.txt') -Encoding UTF8 -ErrorAction Stop
             if ($linkStatus -ceq 'MISMATCH') { Write-Warning 'Camera and drive marker timestamps or parse IDs disagree; preserve both.' }
         } catch { Write-Warning "Camera-drive link report unavailable: $_" }
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
