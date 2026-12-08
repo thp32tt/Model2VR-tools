@@ -102,6 +102,12 @@ def patch_video(original):
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n}\n\n"
+        "void model2_state::daytona_scene_exit()\n{\n"
+        "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().SetPaused(true);\n#endif\n"
+        "\tif (m_raster) {\n"
+        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().time();});\n"
+        "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
+        "\tmodel2vr_mame::DaytonaCameraObservations().Finish();\n}\n\n"
         "void model2_state::render_frame_start()\n{")
     s=replace_once(s,"\t/* reset the polygon list index */",
         "#ifdef _WIN32\n"
@@ -175,7 +181,7 @@ def patch_header(original):
         "\tmodel2vr_mame::DaytonaGeometryTicket model2vr_geometry_ticket;")
     s=replace_once(s,"\tvoid render_frame_start();",
         "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();\n"
-        "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_exit();\n\tvoid daytona_wheel_postload();")
+        "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_scene_exit();\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_exit();\n\tvoid daytona_wheel_postload();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
@@ -227,7 +233,9 @@ def patch_driver(original):
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Finish();\n"
-        "\tdaytona_wheel_pause();\n"
+        "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(true);\n"
+        "\tdaytona_scene_exit();\n"
+        "\tm_daytona_paddle_previous = 0x60;\n"
         "\tmodel2vr_mame::FinishDaytonaWheelProbe();\n}\n\n"
         "void model2_state::daytona_wheel_postload()\n{\n"
         "\tconst auto t=machine().time();\n"

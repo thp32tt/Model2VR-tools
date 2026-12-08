@@ -102,7 +102,7 @@ inline bool WriteDaytonaCameraScreenLink(std::FILE* file,const DaytonaGeometryAd
         static_cast<long long>(sec),static_cast<long long>(atto),unsigned(admission.outcome),
         unsigned(full),unsigned(published),unsigned(forwarded))>=0;
 }
-enum class DaytonaCameraRetireReason { NewParse, ResetOrLoad, PauseBoundary };
+enum class DaytonaCameraRetireReason { NewParse, ResetOrLoad, PauseBoundary, Exit };
 inline bool WriteDaytonaCameraRetirement(std::FILE* file,std::uint64_t id,
     DaytonaCameraRetireReason reason,std::int64_t sec,std::int64_t atto) noexcept {
     if(!file||!id)return false;
@@ -111,6 +111,7 @@ inline bool WriteDaytonaCameraRetirement(std::FILE* file,std::uint64_t id,
     case DaytonaCameraRetireReason::NewParse: why="new_parse";break;
     case DaytonaCameraRetireReason::ResetOrLoad: why="reset_or_load";break;
     case DaytonaCameraRetireReason::PauseBoundary: why="pause_boundary";break;
+    case DaytonaCameraRetireReason::Exit: why="exit";break;
     }
     if(!why)return false;
     return std::fprintf(file,"DaytonaVR camera retire: parse=%llu sec=%lld atto=%lld reason=%s\n",

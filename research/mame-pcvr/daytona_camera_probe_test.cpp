@@ -113,5 +113,18 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t5\t0\t4\t1\t1\t1\n"));
     CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
     CHECK(!std::fgets(line,sizeof(line),f));
+    std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe terminal(f,0,1);
+    terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
+    CHECK(terminal.Seal(true,0,0)&&terminal.LastSealedParse()==1);
+    terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
+    terminal.Finish();terminal.Finish();
+    CHECK(!terminal.Active()&&!terminal.Seal(true,0,1));
+    terminal.ResetSampling();terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
+    CHECK(!terminal.Active()&&!terminal.Seal(true,0,2)&&terminal.LastSealedParse()==1);
+    std::rewind(f);
+    for(unsigned i=0;i<4;++i)CHECK(std::fgets(line,sizeof(line),f));
+    CHECK(!std::fgets(line,sizeof(line),f));
     std::fclose(f);return 0;
 }

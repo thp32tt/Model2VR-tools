@@ -127,6 +127,11 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=16 sec=4 atto=7 reason=new_parse\n")==0);
     CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=18 sec=4 atto=8 reason=reset_or_load\n")==0);
     CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=19 sec=4 atto=9 reason=pause_boundary\n")==0);
+    CHECK(std::fseek(retire_file,0,SEEK_END)==0);
+    CHECK(WriteDaytonaCameraRetirement(retire_file,21,Retire::Exit,4,10));
+    CHECK(std::fseek(retire_file,0,SEEK_SET)==0);
+    for(unsigned i=0;i<3;++i)CHECK(std::fgets(line,sizeof(line),retire_file));
+    CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=21 sec=4 atto=10 reason=exit\n")==0);
     CHECK(!std::fgets(line,sizeof(line),retire_file));std::fclose(retire_file);
     struct FakeTime{int seconds()const{return 4;}int attoseconds()const{return 10;}};
     unsigned reads=0;

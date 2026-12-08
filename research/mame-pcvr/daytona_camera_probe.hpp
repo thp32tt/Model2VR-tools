@@ -58,8 +58,12 @@ public:
     void Invalidate() noexcept {active_=false;size_=0;polys_=0;}
     // Lifecycle discontinuities discard partial geometry and restart sampling
     // at the first eligible parse. Keep globally increasing IDs and limits.
+    // Actual machine exit is terminal, unlike reset or pause.
+    void Finish() noexcept {Invalidate();stopped_=true;}
     void ResetSampling() noexcept {
-        Invalidate();eligible_=0;last_sec_=-1;last_atto_=0;
+        Invalidate();
+        if(stopped_)return;
+        eligible_=0;last_sec_=-1;last_atto_=0;
         if(epoch_==std::numeric_limits<std::int64_t>::max())stopped_=true;
         else ++epoch_;
     }
