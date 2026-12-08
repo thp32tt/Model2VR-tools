@@ -1087,6 +1087,23 @@ int main(){
         "3\t90\tS\t13\t7\t64\t","4\t170\tS\t13\t7\t64\t","5\t179\tL\t"})
         CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // A real held endpoint before a later analog movement is retained
+    // at its own native timestamp, without exceeding the row cadence.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe held_motion(f,"ID");
+    auto motion_axes=axes;
+    auto motion_poll=[&](int n){
+        return held_motion.PublishFromPoll("ID",motion_axes,13,0,7,ms(n),ms(n+1),[&]{return ms(n+2);});
+    };
+    CHECK(motion_poll(0)&&motion_poll(150));
+    motion_axes[0]=123;
+    CHECK(motion_poll(210));
+    CHECK(held_motion.Finish(report)&&report.status==Terminal::Sealed&&report.rows==3&&report.live_rows==3);
+    std::rewind(f);CHECK(std::fgets(line,sizeof(line),f));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("1\t0\tS\t13\t7\t0\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("2\t150\tS\t13\t7\t0\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("3\t210\tS\t13\t7\t0\t123\t")==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");

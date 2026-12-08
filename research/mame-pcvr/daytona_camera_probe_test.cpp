@@ -187,6 +187,22 @@ int main(){
     chronology.Capture(obj,3,0,view,center,src);
     CHECK(chronology.Seal(true,0,0)&&chronology.LastSealedParse()==8);
     std::fclose(f);
+    // Rejected starts retain their parse IDs but do not consume the
+    // native sampling cadence. A rewind cannot skip a legitimate sample.
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe cadence(f,0,2);
+    cadence.Begin(10,100);cadence.Capture(obj,3,0,view,center,src);
+    CHECK(cadence.Seal(true,10,101)&&cadence.LastSealedParse()==1);
+    cadence.Begin(10,100);CHECK(!cadence.Active());
+    cadence.Begin(10,101);CHECK(!cadence.Active());
+    cadence.Begin(9,0);CHECK(!cadence.Active());
+    cadence.Begin(10,102);CHECK(cadence.Active());
+    cadence.Capture(obj,3,0,view,center,src);
+    CHECK(cadence.Seal(true,10,103)&&cadence.LastSealedParse()==5);
+    cadence.ResetSampling();cadence.Begin(0,0);CHECK(cadence.Active());
+    cadence.Capture(obj,3,0,view,center,src);
+    CHECK(cadence.Seal(true,0,0)&&cadence.LastSealedParse()==6);
+    std::fclose(f);
     using Status=DaytonaCameraTerminal;
     DaytonaCameraProbe invalid(nullptr,-1,1);
     CHECK(invalid.Finish(&report)&&report.status==Status::InvalidOptions&&report.records==0&&report.last_parse==0);

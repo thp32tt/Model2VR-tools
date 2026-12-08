@@ -583,6 +583,15 @@ private:
                     return true;
                 }
             }
+            // A later analog change after a long held interval must not
+            // erase a genuine native observation of the preceding position.
+            // Only seal a held endpoint if BOTH intervals allow normal
+            // cadence; never add a timer-generated row or burst of jitter.
+            if(from_poll&&!digital_change&&pending_&&pending_axes_==axes_&&axes!=axes_&&
+               now-written_>=std::chrono::milliseconds(200)&&
+               now-pending_at_>=std::chrono::milliseconds(50)){
+                if(!FlushPending(true))return false;
+            }
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
             if(!digital_change&&now-written_<std::chrono::milliseconds(50)){
                 pending_=true;pending_axes_=axes;pending_at_=now;return true;
