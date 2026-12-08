@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_bridge_abi.h"
+#include "daytona_native_path.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -84,13 +85,9 @@ inline bool DaytonaHasOrigin(const DaytonaBridgeCalibration& c) noexcept {
 // Valid structure does NOT establish actual camera axes or metric scale.
 inline bool ReadDaytonaBridgeCalibration(const std::filesystem::path& path,DaytonaBridgeCalibration& out) noexcept {
     try{
-        if(!std::filesystem::is_regular_file(path))return false;
-        std::ifstream in(path,std::ios::binary);
-        std::array<char,4097> bytes{};
-        in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-        const auto n=in.gcount();
-        if(in.bad()||!in.eof()||n<=0||n>4096)return false;
-        std::istringstream f(std::string(bytes.data(),static_cast<std::size_t>(n)));
+        std::array<char,4097> bytes{};std::size_t n=0;
+        if(!DaytonaReadProfileBytes(path,bytes,n))return false;
+        std::istringstream f(std::string(bytes.data(),n));
         f.imbue(std::locale::classic());
         DaytonaBridgeCalibration c{};c.size=sizeof(c);c.version=DAYTONA_BRIDGE_CALIBRATION_VERSION;
         auto& p=c.base;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;

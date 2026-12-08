@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_native_path.hpp"
+#include "daytona_view_profile.hpp"
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -30,5 +31,33 @@ int main(){
     CHECK(unsetenv("DAYTONA_TEST_PATH")==0);
 #endif
     CHECK(!DaytonaOpenTrace("DAYTONA_TEST_PATH"));
+    // The same handle admission serves both native wheel/input profiles
+    // and the actual calibrated XR startup path.
+    std::array<char,4097> bytes{};std::size_t size=99;
+    CHECK(DaytonaReadProfileBytes(path,bytes,size));
+    CHECK(std::string(bytes.data(),size)=="capture\n"||std::string(bytes.data(),size)=="capture\r\n");
+    CHECK(!DaytonaReadProfileBytes(dir,bytes,size)&&size==0);
+    CHECK(!DaytonaReadProfileBytes(dir/"missing",bytes,size)&&size==0);
+    const auto profile=dir/"profile.txt";
+    const std::string calibration="1 0 0 496 384 0 0 200 200 1 2 -3 1 .01 100";
+    {std::ofstream out(profile,std::ios::binary);out<<calibration;}
+    DaytonaBridgeCalibration parsed{};
+    CHECK(ReadDaytonaBridgeCalibration(profile,parsed)&&parsed.base.window==1);
+    {std::ofstream out(profile,std::ios::binary);out<<calibration<<std::string(4096-calibration.size(),' ');}
+    CHECK(DaytonaReadProfileBytes(profile,bytes,size)&&size==4096&&ReadDaytonaBridgeCalibration(profile,parsed));
+    {std::ofstream out(profile,std::ios::binary|std::ios::app);out<<' ';}
+    CHECK(!DaytonaReadProfileBytes(profile,bytes,size)&&size==0&&!ReadDaytonaBridgeCalibration(profile,parsed));
+    CHECK(parsed.base.window==1); // rejection must not mutate the caller's calibration
+    {std::ofstream out(profile,std::ios::binary|std::ios::trunc);}
+    CHECK(!DaytonaReadProfileBytes(profile,bytes,size)&&size==0);
+#ifndef _WIN32
+    const auto fifo=dir/"fifo";
+    CHECK(::mkfifo(fifo.c_str(),0600)==0);
+    CHECK(!DaytonaReadProfileBytes(fifo,bytes,size)&&size==0&&!ReadDaytonaBridgeCalibration(fifo,parsed));
+    CHECK(!DaytonaReadProfileBytes("/dev/null",bytes,size)&&size==0);
+    {std::ofstream out(profile,std::ios::binary);out<<calibration;}
+    const auto link=dir/"profile-link";fs::create_symlink(profile,link);
+    CHECK(ReadDaytonaBridgeCalibration(link,parsed));
+#endif
     return 0;
 }

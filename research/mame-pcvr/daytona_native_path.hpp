@@ -8,6 +8,20 @@
 #include <locale>
 #include <sstream>
 #include <string>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 namespace model2vr_mame {
 // Environment names are fixed ASCII; Windows path values must remain UTF-16
 // from the native CRT environment through file creation and profile opening.
@@ -37,17 +51,52 @@ inline std::FILE* DaytonaOpenNewPath(const DaytonaPathChar* path) noexcept {
 inline std::FILE* DaytonaOpenTrace(const char* name) noexcept {
     return DaytonaOpenNewPath(DaytonaPathEnv(name));
 }
-// Shared admission for production and preflight. Reject special files,
-// oversized input and incomplete reads before invoking a profile parser.
+// Inspect and read the same native handle. A path replacement after open
+// cannot redirect this read; reject non-disk/non-regular handles, short reads
+// and oversized input. Symlinks to ordinary files remain supported. POSIX
+// nonblocking open prevents a substituted FIFO from hanging startup.
+// This is not a snapshot guarantee against concurrent in-place POSIX writes.
+inline bool DaytonaReadProfileBytes(const std::filesystem::path& path,
+    std::array<char,4097>& bytes,std::size_t& size) noexcept {
+    size=0;
+    if(path.empty())return false;
+#ifdef _WIN32
+    const HANDLE h=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+        OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return false;
+    struct Guard {HANDLE h;~Guard(){CloseHandle(h);}} guard{h};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(GetFileType(h)!=FILE_TYPE_DISK||!GetFileInformationByHandle(h,&info)||
+       (info.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)||info.nFileSizeHigh||
+       !info.nFileSizeLow||info.nFileSizeLow>4096)return false;
+    DWORD n=0;
+    if(!ReadFile(h,bytes.data(),static_cast<DWORD>(bytes.size()),&n,nullptr)||
+       n!=info.nFileSizeLow)return false;
+    size=static_cast<std::size_t>(n);
+#else
+    const int fd=::open(path.c_str(),O_RDONLY|O_NONBLOCK|O_CLOEXEC);
+    if(fd<0)return false;
+    struct Guard {int fd;~Guard(){::close(fd);}} guard{fd};
+    struct stat info{};
+    if(::fstat(fd,&info)!=0||!S_ISREG(info.st_mode)||info.st_size<=0||info.st_size>4096)return false;
+    std::size_t n=0;
+    while(n<bytes.size()){
+        const auto got=::read(fd,bytes.data()+n,bytes.size()-n);
+        if(got<0){if(errno==EINTR)continue;return false;}
+        if(!got)break;
+        n+=static_cast<std::size_t>(got);
+    }
+    if(n!=static_cast<std::size_t>(info.st_size))return false;
+    size=n;
+#endif
+    return true;
+}
+// Shared admission for actual native input and preflight parsers.
 template<class Profile> Profile DaytonaReadInputProfile(const std::filesystem::path& path,Profile invalid) noexcept {
     try{
-        if(!std::filesystem::is_regular_file(path))return invalid;
-        std::ifstream in(path,std::ios::binary);
-        std::array<char,4097> bytes{};
-        in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
-        const auto n=in.gcount();
-        if(in.bad()||!in.eof()||n<=0||n>4096)return invalid;
-        std::istringstream fields(std::string(bytes.data(),static_cast<std::size_t>(n)));
+        std::array<char,4097> bytes{};std::size_t n=0;
+        if(!DaytonaReadProfileBytes(path,bytes,n))return invalid;
+        std::istringstream fields(std::string(bytes.data(),n));
         fields.imbue(std::locale::classic());
         return Profile::Parse(fields);
     }catch(...){return invalid;}
