@@ -105,7 +105,7 @@ jobs:
           grep -F 'RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::ResetOrLoad' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
-          grep -F 'DaytonaCameraObservations().Finish()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'FinishDaytonaCameraObservations()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_scene_exit();' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().EndMachine()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'if(request_stop_)request_stop_();' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp

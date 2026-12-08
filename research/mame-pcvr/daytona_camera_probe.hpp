@@ -23,6 +23,24 @@ inline int DaytonaCameraOption(const char* value,int fallback,int min,int max) n
     }
     return n>=min?n:-1;
 }
+enum class DaytonaCameraTerminal { InvalidOptions, OpenFailed, NoRecords, SealedPrefix, RecordLimit, CounterLimit, WriteFailed };
+struct DaytonaCameraReport {
+    DaytonaCameraTerminal status=DaytonaCameraTerminal::NoRecords;
+    unsigned records=0;
+    std::uint64_t last_parse=0;
+};
+inline const char* DaytonaCameraTerminalLabel(DaytonaCameraTerminal s) noexcept {
+    switch(s){
+    case DaytonaCameraTerminal::InvalidOptions:return "INVALID_OPTIONS";
+    case DaytonaCameraTerminal::OpenFailed:return "OPEN_FAILED";
+    case DaytonaCameraTerminal::NoRecords:return "NO_RECORDS";
+    case DaytonaCameraTerminal::SealedPrefix:return "SEALED_PREFIX";
+    case DaytonaCameraTerminal::RecordLimit:return "RECORD_LIMIT";
+    case DaytonaCameraTerminal::CounterLimit:return "COUNTER_LIMIT";
+    case DaytonaCameraTerminal::WriteFailed:return "WRITE_FAILED";
+    }
+    return "UNKNOWN";
+}
 // Independent, metadata-only observations of completed native geometry parses.
 // Aggregate native x/y/z bounds only; no ROM bytes, textures, individual
 // vertices, camera classification or metric inference.
@@ -44,11 +62,12 @@ class DaytonaCameraProbe {
     std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
     std::int64_t epoch_=1,last_sec_=-1,last_atto_=0;
     const int start_seconds_,sample_parses_;
-    bool active_=false,stopped_=false;
+    bool active_=false,stopped_=false,finished_=false;
+    DaytonaCameraTerminal failure_=DaytonaCameraTerminal::NoRecords;
     std::FILE* file_=nullptr;
     bool Write(const std::string& s) noexcept {
         if(std::fwrite(s.data(),1,s.size(),file_)!=s.size()||std::fflush(file_)!=0){
-            stopped_=true;return false;
+            stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;
         }
         return true;
     }
@@ -59,18 +78,36 @@ public:
     // Lifecycle discontinuities discard partial geometry and restart sampling
     // at the first eligible parse. Keep globally increasing IDs and limits.
     // Actual machine exit is terminal, unlike reset or pause.
-    void Finish() noexcept {Invalidate();stopped_=true;}
+    bool Finish(DaytonaCameraReport* report=nullptr) noexcept {
+        if(finished_)return false;
+        finished_=true;Invalidate();
+        if(report){
+            report->records=records_;report->last_parse=sealed_parse_;
+            report->status=start_seconds_<0||start_seconds_>86400||sample_parses_<1||sample_parses_>60?
+                DaytonaCameraTerminal::InvalidOptions:
+                !file_?DaytonaCameraTerminal::OpenFailed:
+                stopped_?failure_:
+                records_>=600?DaytonaCameraTerminal::RecordLimit:
+                records_?DaytonaCameraTerminal::SealedPrefix:DaytonaCameraTerminal::NoRecords;
+        }
+        stopped_=true;return true;
+    }
     void ResetSampling() noexcept {
         Invalidate();
         if(stopped_)return;
         eligible_=0;last_sec_=-1;last_atto_=0;
-        if(epoch_==std::numeric_limits<std::int64_t>::max())stopped_=true;
+        if(epoch_==std::numeric_limits<std::int64_t>::max()){
+            stopped_=true;failure_=DaytonaCameraTerminal::CounterLimit;
+        }
         else ++epoch_;
     }
     void Begin(std::int64_t sec=0) noexcept {
         Invalidate();
-        if(!file_||stopped_||records_>=600||start_seconds_<0||sample_parses_<1||
-            sec<0)return;
+        if(!file_||stopped_||records_>=600||start_seconds_<0||start_seconds_>86400||
+            sample_parses_<1||sample_parses_>60||sec<0)return;
+        if(parse_>=static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
+            stopped_=true;failure_=DaytonaCameraTerminal::CounterLimit;return;
+        }
         ++parse_;
         if(sec<start_seconds_)return;
         active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
@@ -137,24 +174,38 @@ public:
             }
             s<<"END\t"<<parse_<<'\n';
             Invalidate();
-            if(!s||!Write(s.str())){stopped_=true;return false;}
+            if(!s||!Write(s.str())){stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;}
             ++records_;sealed_parse_=parse_;last_sec_=sec;last_atto_=atto;return true;
-        }catch(...){Invalidate();stopped_=true;return false;}
+        }catch(...){Invalidate();stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;}
     }
 };
-inline DaytonaCameraProbe& DaytonaCameraObservations(){
-    struct Sink{
-        int start,sample;
-        std::FILE* file;
-        DaytonaCameraProbe probe;
-        static std::FILE* Open(int start,int sample)noexcept{
-            return start>=0&&sample>=1?DaytonaOpenTrace("MODEL2VR_DAYTONA_CAMERA_TRACE"):nullptr;
-        }
-        Sink():start(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_START_SECONDS"),0,0,86400)),
-            sample(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES"),60,1,60)),
-            file(Open(start,sample)),probe(file,start,sample){}
-        ~Sink(){if(file)std::fclose(file);}
-    };
-    static Sink sink;return sink.probe;
+struct DaytonaCameraSink {
+    const bool requested;
+    const int start,sample;
+    std::FILE* file;
+    DaytonaCameraProbe probe;
+    static bool Requested() noexcept {
+        const auto* path=DaytonaPathEnv("MODEL2VR_DAYTONA_CAMERA_TRACE");
+        return path&&*path;
+    }
+    DaytonaCameraSink():requested(Requested()),
+        start(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_START_SECONDS"),0,0,86400)),
+        sample(DaytonaCameraOption(std::getenv("MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES"),60,1,60)),
+        file(requested&&start>=0&&sample>=1?DaytonaOpenTrace("MODEL2VR_DAYTONA_CAMERA_TRACE"):nullptr),
+        probe(file,start,sample){}
+    ~DaytonaCameraSink(){if(file)std::fclose(file);}
+};
+inline DaytonaCameraSink& DaytonaCameraCaptureSink(){
+    static DaytonaCameraSink sink;return sink;
+}
+inline DaytonaCameraProbe& DaytonaCameraObservations(){return DaytonaCameraCaptureSink().probe;}
+// Called only by actual machine exit. Report flushed complete records,
+// not a complete race, calibrated camera, or delivered stereo frames.
+inline void FinishDaytonaCameraObservations() noexcept {
+    auto& sink=DaytonaCameraCaptureSink();
+    DaytonaCameraReport report;
+    if(sink.probe.Finish(&report)&&sink.requested)
+        std::fprintf(stderr,"DaytonaVR camera probe terminal: status=%s records=%u last_parse=%llu; metadata only; HMD UNTESTED\n",
+            DaytonaCameraTerminalLabel(report.status),report.records,static_cast<unsigned long long>(report.last_parse));
 }
 }

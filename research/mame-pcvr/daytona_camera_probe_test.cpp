@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_camera_probe.hpp"
 #include <cstring>
+#include <chrono>
 using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 int main(){
@@ -119,12 +120,47 @@ int main(){
     terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
     CHECK(terminal.Seal(true,0,0)&&terminal.LastSealedParse()==1);
     terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
-    terminal.Finish();terminal.Finish();
+    DaytonaCameraReport report;
+    CHECK(terminal.Finish(&report)&&report.status==DaytonaCameraTerminal::SealedPrefix&&report.records==1&&report.last_parse==1);
+    CHECK(!terminal.Finish(&report));
     CHECK(!terminal.Active()&&!terminal.Seal(true,0,1));
     terminal.ResetSampling();terminal.Begin();terminal.Capture(obj,3,0,view,center,src);
     CHECK(!terminal.Active()&&!terminal.Seal(true,0,2)&&terminal.LastSealedParse()==1);
     std::rewind(f);
     for(unsigned i=0;i<4;++i)CHECK(std::fgets(line,sizeof(line),f));
     CHECK(!std::fgets(line,sizeof(line),f));
-    std::fclose(f);return 0;
+    std::fclose(f);
+    using Status=DaytonaCameraTerminal;
+    DaytonaCameraProbe invalid(nullptr,-1,1);
+    CHECK(invalid.Finish(&report)&&report.status==Status::InvalidOptions&&report.records==0&&report.last_parse==0);
+    DaytonaCameraProbe missing(nullptr,0,1);
+    CHECK(missing.Finish(&report)&&report.status==Status::OpenFailed);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe empty(f,10,1);
+    empty.Begin(9);CHECK(empty.Finish(&report)&&report.status==Status::NoRecords&&report.records==0);
+    std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe limit(f,0,1);
+    for(unsigned i=0;i<600;++i){
+        limit.Begin();limit.Capture(obj,3,0,view,center,src);
+        CHECK(limit.Seal(true,i,0));
+    }
+    limit.Begin();CHECK(!limit.Active());
+    CHECK(limit.Finish(&report)&&report.status==Status::RecordLimit&&report.records==600&&report.last_parse==600);
+    std::fclose(f);
+    const auto path=std::filesystem::temp_directory_path()/
+        ("daytona-camera-readonly-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {std::ofstream out(path);CHECK(out.good());}
+#ifdef _WIN32
+    f=_wfopen(path.c_str(),L"rb");
+#else
+    f=std::fopen(path.c_str(),"rb");
+#endif
+    CHECK(f);
+    DaytonaCameraProbe failed(f,0,1);
+    failed.Begin();failed.Capture(obj,3,0,view,center,src);
+    CHECK(!failed.Seal(true,0,0));
+    CHECK(failed.Finish(&report)&&report.status==Status::WriteFailed&&report.records==0&&report.last_parse==0);
+    std::fclose(f);CHECK(std::filesystem::remove(path));
+    return 0;
 }

@@ -107,7 +107,7 @@ def patch_video(original):
         "\tif (m_raster) {\n"
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
-        "\tmodel2vr_mame::DaytonaCameraObservations().Finish();\n}\n\n"
+        "\tmodel2vr_mame::FinishDaytonaCameraObservations();\n}\n\n"
         "void model2_state::render_frame_start()\n{")
     s=replace_once(s,"\t/* reset the polygon list index */",
         "#ifdef _WIN32\n"
