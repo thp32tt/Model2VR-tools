@@ -9,11 +9,18 @@ static bool graphics_lost=false;
 static unsigned calls[16]{},count=0,submitted=0;
 static DaytonaSceneMailbox* invalidate_before_copy=nullptr;
 static unsigned right_wait_health_checks=0;
+static bool cancel_at_final_health=false;
+static unsigned right_release_health_checks=0;
 static bool GraphicsHealthy(ID3D11DeviceContext* context){
     // Third health check after the second image wait is after both
     // descriptor/owner queries, immediately before the pair copy.
     if(invalidate_before_copy&&count&&calls[count-1]==7&&++right_wait_health_checks==3){
         invalidate_before_copy->InvalidateTimeline();invalidate_before_copy=nullptr;
+    }
+    // The second health query after right release is inside the final
+    // end-frame lambda, after its initial cancellation check.
+    if(cancel_at_final_health&&count&&calls[count-1]==9&&++right_release_health_checks==2){
+        cancel_frame.store(true);cancel_at_final_health=false;
     }
     return !graphics_lost&&DaytonaXrGraphicsHealthy(context);
 }
@@ -696,6 +703,22 @@ int main(){
     CHECK(fresh(15,resumed_epoch));count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(submitted==1&&count==10);
+    // Stop during the final health query, after both images are released
+    // and after the initial end-frame stop check. Both the projection and
+    // the previously prepared settings quad must be withheld.
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    cancel_frame.store(false);cancel_at_final_health=true;right_release_health_checks=0;
+    count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,&cancel_frame,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&!cancel_at_final_health&&right_release_health_checks==2);
+    CHECK(!quad_submitted&&submitted==0&&count==13&&calls[11]==9&&calls[12]==10&&
+        observation==DaytonaSceneStatus::NotEvaluated);
+    cancel_frame.store(false);count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
+    CHECK(submitted==1&&count==10);
+    menu.Close();
     // Verify the final submitted native eye swapchain images, not only the
     // renderer's intermediate targets. Both eyes share one layer selection.
     D3D11_TEXTURE2D_DESC split_desc{};tex[0]->GetDesc(&split_desc);

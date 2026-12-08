@@ -247,12 +247,21 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             if(observation)*observation=DaytonaSceneStatus::Expired;
         }
         if(submit)layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-        const bool quad_included=menu_ready&&result!=DaytonaXrResult::SessionError;
+        bool quad_included=menu_ready&&result!=DaytonaXrResult::SessionError;
         if(quad_included){
             layers[info.layerCount++]=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&menu_layer);
             if(result==DaytonaXrResult::Empty)result=DaytonaXrResult::MenuOnly;
         }
         info.layers=info.layerCount?layers:nullptr;
+        // The graphics-health query and lease mutex above may themselves
+        // outlive a stop request. Check again at the last call boundary,
+        // clearing both layer pointers and Ready evidence. An xrEndFrame
+        // already in progress is not retractable.
+        if(cancelled()){
+            info.layerCount=0;info.layers=nullptr;quad_included=false;
+            if(result!=DaytonaXrResult::SessionError)result=DaytonaXrResult::Empty;
+            if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
+        }
         if(xr.end_frame(session,&info)!=XR_SUCCESS)result=DaytonaXrResult::SessionError;
         if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!cancelled())*menu_submitted=true;
         // A ready render is not a usable projection after a fatal XR
