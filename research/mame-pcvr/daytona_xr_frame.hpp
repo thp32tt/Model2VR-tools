@@ -263,7 +263,12 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
         }
         if(xr.end_frame(session,&info)!=XR_SUCCESS)result=DaytonaXrResult::SessionError;
-        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!cancelled())*menu_submitted=true;
+        // A successful end call may already have submitted both layers when
+        // stop arrives inside it. Preserve that historical result, but do
+        // not expose stale Ready or control-admission evidence to the owner.
+        const bool stopped_after_end=cancelled();
+        if(stopped_after_end&&observation)*observation=DaytonaSceneStatus::NotEvaluated;
+        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!stopped_after_end)*menu_submitted=true;
         // A ready render is not a usable projection after a fatal XR
         // acquire/release/end error. Do not log Ready on that failed frame.
         if(result==DaytonaXrResult::SessionError&&observation&&

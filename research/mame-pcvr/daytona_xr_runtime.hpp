@@ -413,6 +413,18 @@ public:
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
                 &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_);
+        // xrEndFrame may have blocked while the bridge requested stop.
+        // Revoke the producer and control admission on this owner tick,
+        // before logging or returning a newly usable frame to the caller.
+        // A native frame failure remains a failure, even during shutdown.
+        if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
+        if(stop_requested&&stop_requested->load()){
+            last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
+            last_scene_status_=DaytonaSceneStatus::NotEvaluated;
+            controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
+            if(!RequestExit())return DaytonaRuntimeTick::Error;
+            return DaytonaRuntimeTick::Idle;
+        }
         if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
             last_menu_tracking_=menu_tracking.status;
             if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)
@@ -425,7 +437,6 @@ public:
             last_scene_status_=observation;
             std::cerr<<"DaytonaVR: "<<DaytonaSceneStatusLabel(observation)<<"; software evidence only\n";
         }
-        if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
         if(result==DaytonaXrResult::Submitted)return DaytonaRuntimeTick::Frame;
         if(result==DaytonaXrResult::MenuOnly)return DaytonaRuntimeTick::MenuOnly;
         return DaytonaRuntimeTick::Empty;

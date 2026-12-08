@@ -89,6 +89,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainIma
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
+    if(cancel_on_call==10)cancel_frame.store(true);
     if(fail_end)return XR_ERROR_RUNTIME_FAILURE;
     if(i->displayTime!=123)return XR_ERROR_VALIDATION_FAILURE;
     if(i->layerCount>2)return XR_ERROR_VALIDATION_FAILURE;
@@ -402,6 +403,12 @@ int main(){
     cancel_frame.store(false);cancel_on_call=13;count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking)==DaytonaXrResult::Empty);
     CHECK(cancel_frame.load()&&count==7&&submitted==0&&calls[5]==13&&calls[6]==10&&menu_tracking.status==Track::Unobserved);
+    // Cancellation inside native End cannot retract its submitted quad.
+    // It must nevertheless revoke control and tracking evidence.
+    cancel_frame.store(false);cancel_on_call=10;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::MenuOnly);
+    CHECK(cancel_frame.load()&&submitted==1&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
     cancel_on_call=0;cancel_frame.store(false);count=0;quad_submitted=true;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,false,nullptr,&menu_tracking,
         DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::Empty);
@@ -718,6 +725,15 @@ int main(){
     cancel_frame.store(false);count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(submitted==1&&count==10);
+    // Native End has already accepted both layers when stop is observed.
+    // Do not falsify its return status, but neither Ready nor menu control
+    // evidence may be returned to the runtime owner.
+    cancel_on_call=10;cancel_frame.store(false);count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,&cancel_frame,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(cancel_frame.load()&&submitted==2&&!quad_submitted&&observation==DaytonaSceneStatus::NotEvaluated);
+    cancel_on_call=0;cancel_frame.store(false);
     menu.Close();
     // Verify the final submitted native eye swapchain images, not only the
     // renderer's intermediate targets. Both eyes share one layer selection.
