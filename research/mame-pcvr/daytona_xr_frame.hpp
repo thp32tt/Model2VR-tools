@@ -190,6 +190,9 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
         else {end.layerCount=1;end.layers=&layer;}
     }
     if(xr.end_frame(session,&end)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
+    // EndFrame may block while the graphics owner is lost. Do not return
+    // menu/control evidence to an owner that must tear down the session.
+    if(!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     if(menu_submitted&&result==DaytonaXrResult::MenuOnly&&!cancelled())*menu_submitted=true;
     if(observed&&result!=DaytonaXrResult::SessionError&&!cancelled())*observed=tracking;
     return result;
@@ -272,9 +275,15 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         // A successful end call may already have submitted both layers when
         // stop arrives inside it. Preserve that historical result, but do
         // not expose stale Ready or control-admission evidence to the owner.
+        // Device loss is terminal even if EndFrame accepted the layers.
+        // A reset during EndFrame cannot retract that historical projection,
+        // but must retire its Ready observation and associated control gate.
+        if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
+        const bool expired_after_end=result==DaytonaXrResult::Submitted&&!live.Valid(lease);
         const bool stopped_after_end=cancelled();
         if(stopped_after_end&&observation)*observation=DaytonaSceneStatus::NotEvaluated;
-        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!stopped_after_end)*menu_submitted=true;
+        else if(expired_after_end&&observation)*observation=DaytonaSceneStatus::Expired;
+        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!stopped_after_end&&!expired_after_end)*menu_submitted=true;
         // A ready render is not a usable projection after a fatal XR
         // acquire/release/end error. Do not log Ready on that failed frame.
         if(result==DaytonaXrResult::SessionError&&observation&&

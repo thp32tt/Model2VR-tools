@@ -43,6 +43,7 @@ static unsigned timeouts_remaining=0;
 static DaytonaSceneMailbox* revoke_box=nullptr;
 static DaytonaSceneMailbox* invalidate_on_menu=nullptr;
 static DaytonaSceneMailbox* invalidate_on_left=nullptr;
+static DaytonaSceneMailbox* invalidate_on_end=nullptr;
 static std::uint64_t revoke_epoch=0;
 static DXGI_FORMAT expected_menu_format=DXGI_FORMAT_R8G8B8A8_UNORM;
 static float expected_menu_width=1.15f;
@@ -96,6 +97,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainIma
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
     calls[count++]=10;submitted=i->layerCount;
     if(cancel_on_call==10)cancel_frame.store(true);
+    if(lose_graphics_on_call==10)graphics_lost=true;
+    if(invalidate_on_end){invalidate_on_end->InvalidateTimeline();invalidate_on_end=nullptr;}
     if(fail_end)return XR_ERROR_RUNTIME_FAILURE;
     if(i->displayTime!=123)return XR_ERROR_VALIDATION_FAILURE;
     if(i->layerCount>2)return XR_ERROR_VALIDATION_FAILURE;
@@ -783,6 +786,31 @@ int main(){
     CHECK(cancel_frame.load()&&submitted==2&&!quad_submitted&&observation==DaytonaSceneStatus::NotEvaluated);
     cancel_on_call=0;cancel_frame.store(false);
     menu.Close();
+    // Reset inside EndFrame: retain its historical two-layer result,
+    // but do not expose obsolete Ready/control evidence after returning.
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
+    invalidate_on_end=&box;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(!invalidate_on_end&&submitted==2&&!quad_submitted&&observation==DaytonaSceneStatus::Expired);
+    CHECK(fresh(1,resumed_epoch));count=0;quad_submitted=false;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(submitted==2&&quad_submitted&&observation==DaytonaSceneStatus::Ready);
+    // A graphics loss during native End is terminal for both owner paths,
+    // even when the native runtime has already accepted their layers.
+    lose_graphics_on_call=10;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==2&&!quad_submitted&&observation==DaytonaSceneStatus::NotEvaluated);
+    graphics_lost=false;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&submitted==1&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
+    graphics_lost=false;lose_graphics_on_call=0;menu.Close();
     // Verify the final submitted native eye swapchain images, not only the
     // renderer's intermediate targets. Both eyes share one layer selection.
     D3D11_TEXTURE2D_DESC split_desc{};tex[0]->GetDesc(&split_desc);
