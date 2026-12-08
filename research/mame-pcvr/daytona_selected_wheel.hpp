@@ -488,8 +488,30 @@ private:
     Clock::time_point lifecycle_floor_=Clock::time_point::min();
     Clock::time_point poll_admission_floor_=Clock::time_point::min();
     bool seen_=false,live_=false,stopped_=false,finished_=false,suspended_=false;
+    // Preserve the final genuine analog observation that was coalesced by
+    // the 50 ms cadence. It belongs only to the current live segment.
+    bool pending_=false;
+    std::array<std::int32_t,8> pending_axes_{};
+    Clock::time_point pending_at_{};
     DaytonaWheelProbeTerminal failure_=DaytonaWheelProbeTerminal::NoLiveSamples;
     bool Fail(DaytonaWheelProbeTerminal reason) noexcept {stopped_=true;failure_=reason;return false;}
+    // Caller holds mutex_. Keep one reserved slot for an actual loss row
+    // when flushing at a boundary; do not erase that boundary to keep a sample.
+    bool FlushPending(bool reserve_loss) noexcept {
+        if(!pending_)return true;
+        pending_=false;
+        if(!live_||count_>=8192u-(reserve_loss?1u:0u))return true;
+        const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(pending_at_-origin_).count();
+        if(std::fprintf(file_,"%u\t%lld\tS\t%u\t%u\t%u",
+            count_+1,static_cast<long long>(ms),unsigned(available_),button_count_,
+            static_cast<unsigned>(buttons_))<0)return Fail(DaytonaWheelProbeTerminal::WriteFailed);
+        for(const auto axis:pending_axes_)if(std::fprintf(file_,"\t%d",static_cast<int>(axis))<0)
+            return Fail(DaytonaWheelProbeTerminal::WriteFailed);
+        if(std::fputc('\n',file_)==EOF||std::fflush(file_)!=0)
+            return Fail(DaytonaWheelProbeTerminal::WriteFailed);
+        ++count_;++live_count_;written_=pending_at_;axes_=pending_axes_;
+        return true;
+    }
     // Caller holds mutex_; lifecycle boundaries and poll admission share it.
     bool RecordLocked(bool live,const std::array<std::int32_t,8>& axes,std::uint8_t available,
                 std::uint32_t buttons,unsigned button_count,Clock::time_point now,
@@ -511,6 +533,9 @@ private:
             return RecordLocked(false,{},0,0,0,now);
         const bool gap=seen_&&live_&&live&&(sample_start-sample_started_>std::chrono::milliseconds(250)||
             now-observed_>std::chrono::milliseconds(250)||available!=available_||button_count!=button_count_);
+        // Flush only a previously admitted observation, at its original
+        // provider completion timestamp, before an actual/detected loss.
+        if((gap||!live)&&!FlushPending(true))return false;
         seen_=true;observed_=now;
         if(live)sample_started_=sample_start;
         if(gap){
@@ -525,10 +550,14 @@ private:
         if(count_&&live==live_){
             if(!live)return true;
             const bool digital_change=available!=available_||buttons!=buttons_||button_count!=button_count_;
-            if(!digital_change&&axes==axes_)return true;
+            if(!digital_change&&axes==axes_){pending_=false;return true;}
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
-            if(!digital_change&&now-written_<std::chrono::milliseconds(50))return true;
+            if(!digital_change&&now-written_<std::chrono::milliseconds(50)){
+                pending_=true;pending_axes_=axes;pending_at_=now;return true;
+            }
         }
+        // A newer emitted sample supersedes the coalesced observation.
+        pending_=false;
         if(!count_&&std::fprintf(file_,"M2WHEELPROBE1\t%s\n",id_.c_str())<0){return Fail(DaytonaWheelProbeTerminal::WriteFailed);}
         const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(now-origin_).count();
         if(std::fprintf(file_,"%u\t%lld\t%c\t%u\t%u\t%u",
@@ -599,6 +628,9 @@ public:
     bool Finish(DaytonaWheelProbeReport& report){
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_)return false;
+        // Production exit normally calls SetSuspended first; standalone
+        // Finish also retains the last admitted live observation, if any.
+        if(file_&&!stopped_&&live_)FlushPending(false);
         finished_=true;
         report.rows=count_;report.live_rows=live_count_;
         report.status=!ValidId(id_)?DaytonaWheelProbeTerminal::InvalidIdentity:

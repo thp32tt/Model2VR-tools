@@ -947,6 +947,46 @@ int main(){
         "7\t521\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // A coalesced analog endpoint is an actual earlier provider sample,
+    // not a value synthesized at pause/exit. Keep its original timestamp
+    // and never re-use it in a later lifecycle.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe endpoint(f,"ID");
+    auto endpoint_axes=axes;
+    CHECK(endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(0),ms(1)));
+    endpoint_axes[0]=100;
+    CHECK(endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(5),ms(6)));
+    endpoint_axes[0]=200;
+    CHECK(endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(10),ms(11)));
+    endpoint.SetSuspended(true,ms(12));
+    endpoint.SetSuspended(false,ms(13));
+    CHECK(!endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(12),ms(14)));
+    CHECK(endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(14),ms(15)));
+    endpoint_axes[0]=300;
+    CHECK(endpoint.PublishFromPoll("ID",endpoint_axes,13,0,7,ms(16),ms(17)));
+    CHECK(endpoint.Finish(report)&&report.status==Terminal::Sealed&&report.rows==5&&report.live_rows==4);
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("1\t0\tS\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("2\t10\tS\t13\t7\t0\t200\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("3\t11\tL\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("4\t14\tS\t13\t7\t0\t200\t")==0);
+    CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find("5\t16\tS\t13\t7\t0\t300\t")==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe reverted(f,"ID");
+    CHECK(reverted.Publish("ID",axes,13,0,7,ms(0)));
+    CHECK(reverted.Publish("ID",endpoint_axes,13,0,7,ms(1)));
+    CHECK(reverted.Publish("ID",axes,13,0,7,ms(2)));
+    CHECK(reverted.Finish(report)&&report.rows==1&&report.live_rows==1);
+    std::fclose(f);
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe reserved(f,"ID");
+    for(unsigned i=0;i<8191;++i)CHECK(reserved.Publish("ID",axes,13,i%2,7,ms(i)));
+    CHECK(reserved.Publish("ID",endpoint_axes,13,0,7,ms(8191)));
+    CHECK(reserved.Lost("ID",ms(8192)));
+    CHECK(reserved.Finish(report)&&report.status==Terminal::RowLimit&&report.rows==8192&&report.live_rows==8191);
+    std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);
     DaytonaWheelProbe unavailable(nullptr,"ID");
