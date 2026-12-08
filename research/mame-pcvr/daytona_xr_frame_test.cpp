@@ -11,8 +11,10 @@ static DaytonaSceneMailbox* invalidate_before_copy=nullptr;
 static unsigned right_wait_health_checks=0;
 static bool cancel_at_final_health=false;
 static bool cancel_after_locate_health=false;
+static bool cancel_at_entry_health=false;
 static unsigned right_release_health_checks=0;
 static bool GraphicsHealthy(ID3D11DeviceContext* context){
+    if(cancel_at_entry_health){cancel_at_entry_health=false;cancel_frame.store(true);}
     if(cancel_after_locate_health&&count&&calls[count-1]==3){
         cancel_frame.store(true);cancel_after_locate_health=false;
     }
@@ -200,6 +202,26 @@ int main(){
     graphics_lost=true;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(count==0);graphics_lost=false;
+    // Neither native frame entry may start a wait when stop is already
+    // known, including stop during the initial graphics-health call.
+    DaytonaXrMenu stopped_menu;
+    for(bool during_health:{false,true}){
+        cancel_frame.store(!during_health);cancel_at_entry_health=during_health;count=0;
+        DaytonaSceneStatus stopped_observation=DaytonaSceneStatus::Ready;
+        bool stopped_quad=true;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&stopped_observation,&cancel_frame,false,
+            DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&stopped_quad)==DaytonaXrResult::Empty);
+        CHECK(count==0&&cancel_frame.load()&&!cancel_at_entry_health&&!stopped_quad&&
+            stopped_observation==DaytonaSceneStatus::NotEvaluated);
+        cancel_frame.store(!during_health);cancel_at_entry_health=during_health;
+        DaytonaMenuTracking stopped_tracking{DaytonaMenuTrackingStatus::Tracked,64};stopped_quad=true;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,stopped_menu,c.Get(),false,true,&cancel_frame,
+            &stopped_tracking,DaytonaFlatLayers::Both,&stopped_quad)==DaytonaXrResult::Empty);
+        CHECK(count==0&&cancel_frame.load()&&!cancel_at_entry_health&&!stopped_quad&&
+            stopped_tracking.status==DaytonaMenuTrackingStatus::Unobserved);
+    }
+    cancel_frame.store(false);
     CHECK(fresh(1));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);

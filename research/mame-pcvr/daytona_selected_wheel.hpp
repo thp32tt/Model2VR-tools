@@ -571,7 +571,17 @@ private:
             // Preserve the original completion timestamp and digital state.
             if(!digital_change&&axes==axes_){
                 pending_=false;
-                if(now-written_<std::chrono::milliseconds(200))return true;
+                if(now-written_<std::chrono::milliseconds(200)){
+                    // Keep a genuine native held-position endpoint once
+                    // the normal 50 ms cadence elapsed. A digital edge,
+                    // loss or Finish can seal it at its poll timestamp;
+                    // a subsequent heartbeat supersedes it. Never invent
+                    // a row for time elapsed without a completed poll.
+                    if(from_poll&&now-written_>=std::chrono::milliseconds(50)){
+                        pending_=true;pending_axes_=axes;pending_at_=now;
+                    }
+                    return true;
+                }
             }
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
             if(!digital_change&&now-written_<std::chrono::milliseconds(50)){

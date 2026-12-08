@@ -158,6 +158,9 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     if(observed)*observed={};
     if(!session||!local||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+    // Stop observed before WaitFrame owns no frame. Let the runtime owner
+    // request session exit; only an already-started wait needs Begin/End.
+    if(cancelled())return DaytonaXrResult::Empty;
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
@@ -214,6 +217,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
            !DaytonaXrColorFormat(target.format))return DaytonaXrResult::SessionError;
         extents[e]={target.width,target.height};
     }
+    // Initial graphics/target admission can overlap owner shutdown.
+    // Never start a new potentially blocking WaitFrame after cancellation.
+    if(cancelled())return DaytonaXrResult::Empty;
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);

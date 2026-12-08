@@ -1063,12 +1063,28 @@ int main(){
     CHECK(!heartbeat_poll(500,64));
     heartbeat.SetSuspended(false,ms(600));
     CHECK(heartbeat_poll(601,0)&&heartbeat_poll(700,0));
-    CHECK(heartbeat.Finish(report)&&report.status==Terminal::Sealed&&report.rows==6&&report.live_rows==5);
+    CHECK(heartbeat.Finish(report)&&report.status==Terminal::Sealed&&report.rows==7&&report.live_rows==6);
     std::rewind(f);
     CHECK(std::fgets(line,sizeof(line),f));
     for(const char* prefix:{"1\t0\tS\t13\t7\t0\t","2\t200\tS\t13\t7\t0\t",
         "3\t202\tS\t13\t7\t64\t","4\t402\tS\t13\t7\t64\t",
-        "5\t404\tL\t","6\t601\tS\t13\t7\t0\t"})
+        "5\t404\tL\t","6\t601\tS\t13\t7\t0\t","7\t700\tS\t13\t7\t0\t"})
+        CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // Native held observations before a fast button change and loss
+    // retain their exact completion time, even below heartbeat cadence.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe held(f,"ID");
+    auto held_poll=[&](int n,std::uint32_t bits){
+        return held.PublishFromPoll("ID",axes,13,bits,7,ms(n),ms(n+1),[&]{return ms(n+2);});
+    };
+    CHECK(held_poll(0,0)&&held_poll(80,0)&&held_poll(90,64)&&held_poll(170,64));
+    held.SetSuspended(true,ms(180));
+    CHECK(!held_poll(190,64));
+    CHECK(held.Finish(report)&&report.status==Terminal::Sealed&&report.rows==5&&report.live_rows==4);
+    std::rewind(f);CHECK(std::fgets(line,sizeof(line),f));
+    for(const char* prefix:{"1\t0\tS\t13\t7\t0\t","2\t80\tS\t13\t7\t0\t",
+        "3\t90\tS\t13\t7\t64\t","4\t170\tS\t13\t7\t64\t","5\t179\tL\t"})
         CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
