@@ -30,6 +30,9 @@ template<class Rect> bool DaytonaFullVisibleClip(const Rect& clip,const Rect& vi
 // update can be reconstructed. Counts are callbacks, not unique frames.
 struct DaytonaClipCounts {
     unsigned full=0,partial=0,invalid=0,published=0;
+    // Callback counts, not unique parses or frames. In desktop-only capture,
+    // a complete parse can be observed without any active XR subscriber.
+    std::array<unsigned,5> geometry{};
     std::uint64_t first_frame=0,last_frame=0;
     unsigned Total()const noexcept{return full+partial+invalid;}
 };
@@ -44,7 +47,8 @@ public:
         ++details_;return true;
     }
     template<class Rect> bool Observe(std::uint64_t frame,const Rect& clip,
-        const Rect& visible,bool published,DaytonaClipCounts& report) noexcept {
+        const Rect& visible,bool published,DaytonaClipCounts& report,
+        DaytonaGeometryOutcome geometry=DaytonaGeometryOutcome::NoParse) noexcept {
         if(reports_>=1024)return false;
         if(!current_.Total())current_.first_frame=frame;
         current_.last_frame=frame;
@@ -55,12 +59,14 @@ public:
             clip.right()>=clip.left()&&clip.bottom()>=clip.top())++current_.partial;
         else ++current_.invalid;
         if(published)++current_.published;
+        ++current_.geometry[static_cast<unsigned>(geometry)];
         if(current_.Total()!=120)return false;
         report=current_;current_={};++reports_;return true;
     }
 };
 template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rect& clip,
-    const Rect& visible,bool published) noexcept {
+    const Rect& visible,bool published,
+    DaytonaGeometryOutcome geometry=DaytonaGeometryOutcome::NoParse) noexcept {
     // The existing capture launcher sets CAMERA_TRACE and collects stderr.
     // No new file, no trace during ordinary desktop/VR operation.
     static const bool enabled=[](){
@@ -73,11 +79,15 @@ template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rec
         std::fprintf(stderr,"DaytonaVR clip detail: frame=%llu clip=%d,%d,%d,%d visible=%d,%d,%d,%d published=%u\n",
             static_cast<unsigned long long>(frame),int(clip.left()),int(clip.top()),int(clip.right()),int(clip.bottom()),
             int(visible.left()),int(visible.top()),int(visible.right()),int(visible.bottom()),unsigned(published));
-    if(cadence.Observe(frame,clip,visible,published,report))
+    if(cadence.Observe(frame,clip,visible,published,report,geometry)){
         std::fprintf(stderr,"DaytonaVR clip cadence: first=%llu last=%llu full=%u partial=%u invalid=%u published=%u\n",
             static_cast<unsigned long long>(report.first_frame),
             static_cast<unsigned long long>(report.last_frame),
             report.full,report.partial,report.invalid,report.published);
+        std::fprintf(stderr,"DaytonaVR geometry cadence: first=%llu last=%llu no_parse=%u incomplete=%u no_admission=%u epoch_mismatch=%u ready=%u\n",
+            static_cast<unsigned long long>(report.first_frame),static_cast<unsigned long long>(report.last_frame),
+            report.geometry[0],report.geometry[1],report.geometry[2],report.geometry[3],report.geometry[4]);
+    }
 }
 class SceneFrame {
 public:

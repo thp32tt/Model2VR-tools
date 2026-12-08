@@ -15,20 +15,26 @@ inline bool DaytonaPreclipEnabled() noexcept {
 // Both ordinary clipped geometry and optional preclip geometry belong to
 // the parse that created them, not to the later screen-update callback.
 // Consume at every screen boundary, including partial/test-mode updates.
+enum class DaytonaGeometryOutcome : unsigned { NoParse, Incomplete, NoAdmission, EpochMismatch, Ready };
 class DaytonaGeometryTicket {
+    enum class State { Empty, Parsing, Incomplete, Complete };
     std::uint64_t epoch_=0;
-    bool sealed_=false;
+    State state_=State::Empty;
 public:
-    void Invalidate() noexcept {epoch_=0;sealed_=false;}
-    void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;}
+    void Invalidate() noexcept {epoch_=0;state_=State::Empty;}
+    void Begin(std::uint64_t epoch) noexcept {epoch_=epoch;state_=State::Parsing;}
     void Seal(bool complete) noexcept {
-        if(!complete||!epoch_){Invalidate();return;}
-        sealed_=true;
+        // A repeated seal cannot revive an incomplete or consumed parse.
+        if(state_==State::Parsing)state_=complete?State::Complete:State::Incomplete;
     }
-    bool Take(std::uint64_t epoch) noexcept {
-        const bool ready=epoch&&epoch==epoch_&&sealed_;
-        Invalidate();return ready;
+    DaytonaGeometryOutcome TakeOutcome(std::uint64_t epoch) noexcept {
+        using Outcome=DaytonaGeometryOutcome;
+        const auto result=state_==State::Empty?Outcome::NoParse:
+            state_!=State::Complete?Outcome::Incomplete:
+            !epoch_?Outcome::NoAdmission:epoch!=epoch_?Outcome::EpochMismatch:Outcome::Ready;
+        Invalidate();return result;
     }
+    bool Take(std::uint64_t epoch) noexcept {return TakeOutcome(epoch)==DaytonaGeometryOutcome::Ready;}
 };
 // Per geometrizer parse, independent of the original raster list. Capture
 // only polygons that passed original hardware culling, before its four

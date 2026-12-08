@@ -36,6 +36,13 @@ int main(){
         CHECK(details.Detail(i%2?invalid:Rect{0,0,495,191},visible));
     }
     CHECK(!details.Detail(invalid,visible));
+    DaytonaClipCadence admission;
+    for(unsigned i=0;i<120;++i)
+        CHECK(admission.Observe(i,visible,visible,false,report,static_cast<DaytonaGeometryOutcome>(i%5))==(i==119));
+    for(const auto count:report.geometry)CHECK(count==24);
+    for(unsigned i=0;i<120;++i)
+        CHECK(admission.Observe(120+i,visible,visible,false,report,DaytonaGeometryOutcome::NoAdmission)==(i==119));
+    CHECK(report.geometry[0]==0&&report.geometry[1]==0&&report.geometry[2]==120&&report.geometry[3]==0&&report.geometry[4]==0);
     for(unsigned i=0;i<120;++i){
         const Rect clip=i%3==0?visible:i%3==1?Rect{0,0,495,191}:invalid;
         CHECK(cadence.Observe(i/2,clip,visible,i%3==0,report)==(i==119));
@@ -53,6 +60,15 @@ int main(){
     ticket.Begin(1);ticket.Seal(true);ticket.Begin(2);CHECK(!ticket.Take(2));
     ticket.Begin(2);ticket.Seal(true);CHECK(ticket.Take(2));CHECK(!ticket.Take(2));
     ticket.Begin(0);ticket.Seal(true);CHECK(!ticket.Take(0));
+    using Outcome=DaytonaGeometryOutcome;
+    CHECK(ticket.TakeOutcome(1)==Outcome::NoParse);
+    ticket.Begin(0);ticket.Seal(false);ticket.Seal(true);
+    CHECK(ticket.TakeOutcome(0)==Outcome::Incomplete);
+    ticket.Begin(0);ticket.Seal(true);CHECK(ticket.TakeOutcome(1)==Outcome::NoAdmission);
+    ticket.Begin(1);ticket.Seal(true);CHECK(ticket.TakeOutcome(0)==Outcome::EpochMismatch);
+    ticket.Begin(2);CHECK(ticket.TakeOutcome(2)==Outcome::Incomplete);
+    ticket.Begin(2);ticket.Seal(true);CHECK(ticket.TakeOutcome(2)==Outcome::Ready);
+    CHECK(ticket.TakeOutcome(2)==Outcome::NoParse);
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};

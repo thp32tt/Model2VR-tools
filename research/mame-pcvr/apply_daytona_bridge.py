@@ -138,7 +138,8 @@ def patch_video(original):
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
         "#endif\n"
-        "\tconst bool daytona_geometry_ready = m_raster->model2vr_geometry_ticket.Take(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
+        "\tconst auto daytona_geometry = m_raster->model2vr_geometry_ticket.TakeOutcome(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
+        "\tconst bool daytona_geometry_ready = daytona_geometry == model2vr_mame::DaytonaGeometryOutcome::Ready;\n"
         "\tmodel2vr_mame::SceneFrame model2vr_trace(")
     # Test-mode and already-rendered branches bypass UsePreclip entirely.
     # Consume the unowned stage at the real screen-update boundary as well.
@@ -147,7 +148,7 @@ def patch_video(original):
     return replace_once(s,"\tmodel2vr_trace.Finish();",
         '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n'
         '\tif (std::string_view(machine().system().name) == "daytona") {\n'
-        '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published);\n'
+        '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published, daytona_geometry);\n'
         '#ifdef _WIN32\n'
         '\t\tmodel2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch);\n'
         '#endif\n\t}').encode()
