@@ -139,7 +139,17 @@ class DaytonaVrSettingsStore {
     }
 public:
     explicit DaytonaVrSettingsStore(std::filesystem::path path={}):path_(std::move(path)){
-        if(!path_.empty())try{state_=Read(path_);}catch(...){state_={};}
+        if(!path_.empty())try{
+            // MAME and the XR worker share a process working directory.
+            // Resolve a relative setting once, not again on every F11 save.
+            // A later cwd change must never redirect the admitted store.
+            if(!path_.is_absolute()){
+                auto absolute=std::filesystem::absolute(path_);
+                if(!absolute.is_absolute())return;
+                path_=std::move(absolute);
+            }
+            state_=Read(path_);
+        }catch(...){state_={};}
     }
     static DaytonaVrSettingsStore FromEnvironment(){
         wchar_t path[32768]{};const auto n=GetEnvironmentVariableW(L"DAYTONAVR_SETTINGS",path,32768);
@@ -169,6 +179,13 @@ public:
                 v3?EncodeDaytonaSettings3(flat,layers,size,now.crlf):std::string(EncodeDaytonaSettings(flat,layers,v2,now.crlf));
             if(data.empty())return false;
             std::filesystem::path temp;
+            // Own only our successfully created temporary file. Clean it
+            // even if a later read/path operation throws before replacement.
+            struct TempCleanup {
+                const std::filesystem::path& path;
+                bool active=false;
+                ~TempCleanup(){if(active)DeleteFileW(path.c_str());}
+            } cleanup{temp};
             HANDLE file=INVALID_HANDLE_VALUE;
             const auto prefix=L".tmp."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".";
             for(unsigned attempt=0;attempt<8;++attempt){
@@ -178,21 +195,21 @@ public:
                 const auto error=GetLastError();if(error!=ERROR_FILE_EXISTS&&error!=ERROR_ALREADY_EXISTS)return false;
             }
             if(file==INVALID_HANDLE_VALUE)return false;
+            cleanup.active=true;
             DWORD written=0;
             const auto bytes=static_cast<DWORD>(data.size());
             const bool flushed=WriteFile(file,data.data(),bytes,&written,nullptr)&&written==bytes&&FlushFileBuffers(file);
             const bool closed=CloseHandle(file)!=0;
             const DWORD flags=MOVEFILE_WRITE_THROUGH|(now.kind==DaytonaSettingsKind::Valid?MOVEFILE_REPLACE_EXISTING:0);
-            if(!flushed||!closed){DeleteFileW(temp.c_str());return false;}
+            if(!flushed||!closed)return false;
             // Recheck exact admitted encoding after the temporary file is durable.
             // Windows path replacement is not compare-and-swap: a noncooperating
             // writer can still race the final move. Never claim a cross-process lock.
             if(!(Read(path_)==now)){
-                state_={};DeleteFileW(temp.c_str());return false;
+                state_={};return false;
             }
-            if(!MoveFileExW(temp.c_str(),path_.c_str(),flags)){
-                DeleteFileW(temp.c_str());return false;
-            }
+            if(!MoveFileExW(temp.c_str(),path_.c_str(),flags))return false;
+            cleanup.active=false;
             state_={DaytonaSettingsKind::Valid,flat,now.crlf,layers,v2,size,v3,opacity,v4};return true;
         }catch(...){return false;}
     }

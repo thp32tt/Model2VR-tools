@@ -58,6 +58,24 @@ int main(){
     const auto root=fs::temp_directory_path()/(L"daytona-vr-settings-test-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     CHECK(fs::create_directory(root));
     struct Cleanup {fs::path p;~Cleanup(){std::error_code ec;fs::remove_all(p,ec);}} cleanup{root};
+    // Same relative filename in two working directories, with identical
+    // admitted bytes: F11 must still save only to the original absolute path.
+    {
+        const auto original=root/L"original",other=root/L"other";
+        CHECK(fs::create_directory(original)&&fs::create_directory(other));
+        {std::ofstream out(original/L"relative.txt",std::ios::binary);out<<EncodeDaytonaSettings(false);}
+        {std::ofstream out(other/L"relative.txt",std::ios::binary);out<<EncodeDaytonaSettings(false);}
+        struct CwdRestore {fs::path p;~CwdRestore(){std::error_code ec;fs::current_path(p,ec);}} restore{fs::current_path()};
+        fs::current_path(original);
+        DaytonaVrSettingsStore relative(L"relative.txt");
+        CHECK(relative.Enabled()&&!relative.FlatTiles());
+        fs::current_path(other);
+        CHECK(relative.Save(true));
+        DaytonaVrSettingsStore saved(original/L"relative.txt"),untouched(other/L"relative.txt");
+        CHECK(saved.Enabled()&&saved.FlatTiles()&&untouched.Enabled()&&!untouched.FlatTiles());
+        fs::current_path(restore.p);
+        CHECK(fs::remove_all(original)==2&&fs::remove_all(other)==2);
+    }
     const auto path=root/L"settings.txt";
     DaytonaVrSettingsStore missing(path);CHECK(missing.Enabled()&&!missing.FlatTiles()&&!fs::exists(path));
     CHECK(missing.Save(true)&&fs::exists(path));
