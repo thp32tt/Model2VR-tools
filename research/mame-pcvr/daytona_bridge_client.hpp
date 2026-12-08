@@ -154,7 +154,10 @@ public:
     // Cancel both calibrated and menu-only XR without joining here. The
     // frontend scope remains the sole owner of DLL join and unload.
     void EndMachine(){
-        if(producer_.EndMachine()&&request_stop_)request_stop_();
+        producer_.EndMachine();
+        // A menu-only Open does not arm/reset the producer. Always relay
+        // cancellation to the currently loaded worker, even on a reused client.
+        if(request_stop_)request_stop_();
     }
     void Close(){
         producer_.Stop();

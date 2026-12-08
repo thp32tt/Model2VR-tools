@@ -108,7 +108,7 @@ jobs:
           grep -F 'DaytonaCameraObservations().Finish()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_scene_exit();' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'DaytonaBridge().EndMachine()' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
-          grep -F 'if(producer_.EndMachine()&&request_stop_)request_stop_();' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'if(request_stop_)request_stop_();' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'Resolve("DaytonaVRRequestStop",request_stop_)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
