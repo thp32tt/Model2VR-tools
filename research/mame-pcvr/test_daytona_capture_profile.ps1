@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -232,7 +232,39 @@ try {
         [IO.File]::WriteAllText($log,$validTerminal,$utf8)
         if ($null -eq (Get-DaytonaWheelTerminal $log 'complete')) { throw "Valid terminal reason rejected: $validTerminal" }
     }
-    Write-Host 'Capture profile snapshot/hash, wheel terminal and FFB capability extraction regression PASS (software only)'
+    # Drive terminal report distinguishes a real early exit from a trace
+    # with recorded rows. The native log alone never establishes integrity.
+    $driveTerminal='Daytona drive timeline: EXIT_BEFORE_START, rows=0 (raw evidence; no torque)'
+    [IO.File]::WriteAllText($log,("other native log`n"+$driveTerminal+"`n"),$utf8)
+    $drive=Get-DaytonaDriveTerminal $log 'complete'
+    if ($null -eq $drive -or $drive.Status -cne 'EXIT_BEFORE_START' -or $drive.Rows -ne 0) { throw 'Early drive exit not distinguished' }
+    if ($null -ne (Get-DaytonaDriveTerminal $log 'truncated')) { throw 'Truncated drive terminal admitted' }
+    foreach ($badDrive in @(
+        ($driveTerminal+"`n"+$driveTerminal),
+        $driveTerminal.Replace('rows=0','rows=1'),
+        $driveTerminal.Replace('EXIT_BEFORE_START','EXIT_RECORDED'),
+        $driveTerminal.Replace('EXIT_BEFORE_START','LIMIT_REACHED'),
+        $driveTerminal.Replace('rows=0','rows=00'),
+        ($driveTerminal+' extra')
+    )) {
+        [IO.File]::WriteAllText($log,$badDrive,$utf8)
+        if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw "Malformed drive report admitted: $badDrive" }
+        $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $exclusive.Dispose()
+    }
+    foreach ($goodDrive in @(
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=3'),
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=65536'),
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','LIMIT_REACHED, rows=65536'),
+        $driveTerminal.Replace('EXIT_BEFORE_START','WAITING_FOR_START'),
+        $driveTerminal.Replace('EXIT_BEFORE_START','OPEN_FAILED')
+    )) {
+        [IO.File]::WriteAllText($log,$goodDrive,$utf8)
+        if ($null -eq (Get-DaytonaDriveTerminal $log 'complete')) { throw "Valid drive report rejected: $goodDrive" }
+    }
+    [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
+    if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw 'Malformed UTF-8 drive log admitted' }
+    Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
 }

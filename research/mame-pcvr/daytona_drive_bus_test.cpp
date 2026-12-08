@@ -110,5 +110,12 @@ int main(){
         "2\t1\t0\tL\t3\t0\t0\n","3\t1\t1\tV\t8\t0\t0\n"})
         if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 43;
     if(std::fgets(line,sizeof(line),f))return 44;
+    std::fclose(f);f=std::tmpfile();if(!f)return 45;
+    DaytonaDriveTimeline early_exit(f,90);
+    if(!early_exit.Record('A',0,128,2,10,0)||!early_exit.Record('L',4,0,0,20,0)||
+       early_exit.State()!=DaytonaTimelineState::ExitBeforeStart||early_exit.Active()||early_exit.Count()!=0||
+       early_exit.Record('A',0,128,2,90,0)||early_exit.Record('L',4,0,0,90,1))return 46;
+    std::rewind(f);if(std::fgets(line,sizeof(line),f))return 47;
+    if(std::strcmp(DaytonaTimelineStateName(early_exit.State()),"EXIT_BEFORE_START"))return 48;
     std::fclose(f);return 0;
 }

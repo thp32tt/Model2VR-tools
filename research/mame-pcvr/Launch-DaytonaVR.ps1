@@ -83,6 +83,35 @@ function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
         return $null
     } finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
+# Native drive status is distinct from structural trace validation. A missing
+# or malformed report is UNKNOWN; an early exit is not a successful capture.
+function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
+    if ($LogStatus -cne 'complete') { return $null }
+    $reader=$null
+    try {
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -gt 67108864) { return $null }
+        $result=$null
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.StartsWith('Daytona drive timeline:',[StringComparison]::Ordinal)) { continue }
+            if ($null -ne $result) { return $null }
+            $m=[regex]::Match($line,'\ADaytona drive timeline: (INVALID_START|OPEN_FAILED|WAITING_FOR_START|RECORDING|INVALID_EVENT|CLOCK_REWIND|IO_ERROR|LIMIT_REACHED|EXIT_RECORDED|EXIT_BEFORE_START), rows=(0|[1-9][0-9]{0,4}) \(raw evidence; no torque\)\z')
+            if (!$m.Success) { return $null }
+            $status=$m.Groups[1].Value
+            $rows=[int]$m.Groups[2].Value
+            if ($rows -gt 65536 -or
+                ($status -ceq 'LIMIT_REACHED' -and $rows -ne 65536) -or
+                ($status -cnotin @('LIMIT_REACHED','EXIT_RECORDED') -and $rows -eq 65536) -or
+                ($status -cin @('INVALID_START','OPEN_FAILED','WAITING_FOR_START','EXIT_BEFORE_START') -and $rows -ne 0) -or
+                ($status -cin @('RECORDING','EXIT_RECORDED','CLOCK_REWIND') -and $rows -eq 0)) { return $null }
+            $result=[pscustomobject]@{Status=$status;Rows=$rows}
+        }
+        return $result
+    } catch { return $null }
+    finally { if ($null -ne $reader) { $reader.Dispose() } }
+}
 # A developer build without packaging metadata remains usable, but never
 # claims package integrity. Packaged launches validate the exact manifest
 # before any native executable is invoked. The manifest is not a signature.
@@ -496,6 +525,16 @@ try {
         } catch { Write-Warning "Capture exit marker unavailable: $_" }
         # Evidence checks never replace the actual game exit code. A missing
         # or invalid optional capture is not evidence of a successful trace.
+        try {
+            $driveTerminal=Get-DaytonaDriveTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
+            if ($null -eq $driveTerminal) { $driveTerminal=[pscustomobject]@{Status='UNKNOWN';Rows='UNKNOWN'} }
+            @("status=$($driveTerminal.Status)","native_flushed_rows=$($driveTerminal.Rows)",
+                'scope=native_report_only_not_trace_integrity_or_hardware_pass') |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt') -Encoding UTF8 -ErrorAction Stop
+            if ($driveTerminal.Status -cne 'EXIT_RECORDED') {
+                Write-Warning "Drive timeline status: $($driveTerminal.Status); preserve original capture, no torque evidence inferred."
+            }
+        } catch { Write-Warning "Drive terminal report unavailable: $_" }
         $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
         if (Test-Path -LiteralPath $timeline -PathType Leaf) {
             $previousPreference=$ErrorActionPreference

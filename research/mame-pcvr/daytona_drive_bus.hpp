@@ -85,7 +85,7 @@ inline bool DaytonaDriveEventValid(char kind,unsigned channel,unsigned value,uns
 // Record before bus writes and after original reads; nested port callbacks
 // retain their actual call order even when emulated timestamps are equal.
 enum class DaytonaTimelineState { Disabled, InvalidStart, OpenFailed, Waiting, Recording,
-    InvalidEvent, ClockRewind, IoError, LimitReached, ExitRecorded };
+    InvalidEvent, ClockRewind, IoError, LimitReached, ExitRecorded, ExitBeforeStart };
 inline const char* DaytonaTimelineStateName(DaytonaTimelineState state) noexcept {
     switch(state){
     case DaytonaTimelineState::Disabled:return "DISABLED";
@@ -98,6 +98,7 @@ inline const char* DaytonaTimelineStateName(DaytonaTimelineState state) noexcept
     case DaytonaTimelineState::IoError:return "IO_ERROR";
     case DaytonaTimelineState::LimitReached:return "LIMIT_REACHED";
     case DaytonaTimelineState::ExitRecorded:return "EXIT_RECORDED";
+    case DaytonaTimelineState::ExitBeforeStart:return "EXIT_BEFORE_START";
     }
     return "UNKNOWN";
 }
@@ -132,7 +133,12 @@ public:
         }
         // Arm once on emulated time. Once recording, preserve explicit reset/
         // postload boundaries even when the restored clock precedes the arm time.
-        if(!observed_&&sec<start_sec_)return true;
+        if(!observed_&&sec<start_sec_){
+            // Actual machine exit is terminal even before the requested
+            // capture window. Do not invent a timeline row outside it.
+            if(kind=='L'&&channel==4)state_=DaytonaTimelineState::ExitBeforeStart;
+            return true;
+        }
         // V marks a successfully written camera parse from this same launch.
         // No motor meaning; never rewind/reuse a parse identifier.
         if(kind=='V'&&(channel<=last_camera_parse_||camera_markers_>=600)){
