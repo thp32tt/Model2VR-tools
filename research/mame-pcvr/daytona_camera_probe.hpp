@@ -120,7 +120,11 @@ public:
         // Capture the native parse start independently from its completion.
         // A clock rewind within a parse must never create a linked marker.
         begin_sec_=sec;begin_atto_=atto;
-        active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
+        const bool sampled=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
+        // A parse that starts before the preceding committed observation
+        // cannot become valid just by completing after that observation.
+        // Only the actual reset/pause lifecycle opens a new time epoch.
+        active_=sampled&&(sec>last_sec_||(sec==last_sec_&&atto>=last_atto_));
     }
     bool Active()const noexcept{return active_;}
     std::uint64_t LastSealedParse()const noexcept{return sealed_parse_;}

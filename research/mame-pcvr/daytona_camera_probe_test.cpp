@@ -17,8 +17,8 @@ int main(){
     probe.Capture(obj,4,0,view,center,src);
     probe.Capture(obj,3,1,view,center,GeometrySource::Direct());
     CHECK(probe.Seal(true,1,2)&&!probe.Active()&&probe.LastSealedParse()==1);
-    for(int i=0;i<59;++i){probe.Begin();CHECK(!probe.Active());}
-    probe.Begin();CHECK(probe.Active());
+    for(int i=0;i<59;++i){probe.Begin(1,2);CHECK(!probe.Active());}
+    probe.Begin(1,2);CHECK(probe.Active());
     probe.Capture(obj,3,0,view,center,src);
     CHECK(!probe.Seal(false,2,0)&&probe.LastSealedParse()==1);
     std::rewind(f);char line[256]{};
@@ -27,8 +27,8 @@ int main(){
         "G\t1\t0\t0\t495\t383\t248\t192\t2\t0\t0\t1\t3\t-1\t5\t-4\t3\t-6\t7\n","END\t1\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,expected));
     CHECK(!std::fgets(line,sizeof(line),f));
-    for(int i=0;i<59;++i)probe.Begin();
-    probe.Begin();CHECK(probe.Active());
+    for(int i=0;i<59;++i)probe.Begin(1,2);
+    probe.Begin(1,2);CHECK(probe.Active());
     for(int i=0;i<65;++i)probe.Capture(obj,3,i,view,center,src);
     CHECK(!probe.Active()&&!probe.Seal(true,3,0));
     std::fclose(f);
@@ -84,7 +84,7 @@ int main(){
     obj.v[0].x=-4;
     malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
     CHECK(malformed.Seal(true,1,1)&&malformed.LastSealedParse()==2);
-    malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
+    malformed.Begin(1,1);malformed.Capture(obj,3,0,view,center,src);
     CHECK(!malformed.Seal(true,1,0)&&malformed.LastSealedParse()==2);
     malformed.ResetSampling();malformed.Begin();malformed.Capture(obj,3,0,view,center,src);
     CHECK(malformed.Seal(true,0,0)&&malformed.LastSealedParse()==4);
@@ -174,6 +174,18 @@ int main(){
     chronology.Begin(5,1000000000000000000LL);CHECK(!chronology.Active());
     chronology.Begin(5,1);chronology.Capture(obj,3,0,view,center,src);
     CHECK(chronology.Seal(true,5,2)&&chronology.LastSealedParse()==4);
+    // A delayed completion cannot legitimize an earlier parse start.
+    chronology.Begin(5,1);CHECK(!chronology.Active());
+    chronology.Capture(obj,3,0,view,center,src);
+    CHECK(!chronology.Seal(true,5,3)&&chronology.LastSealedParse()==4);
+    chronology.Begin(4,999999999999999999LL);CHECK(!chronology.Active());
+    CHECK(!chronology.Seal(true,6,0));
+    chronology.Begin(5,2);CHECK(chronology.Active());
+    chronology.Capture(obj,3,0,view,center,src);
+    CHECK(chronology.Seal(true,5,4)&&chronology.LastSealedParse()==7);
+    chronology.ResetSampling();chronology.Begin(0,0);CHECK(chronology.Active());
+    chronology.Capture(obj,3,0,view,center,src);
+    CHECK(chronology.Seal(true,0,0)&&chronology.LastSealedParse()==8);
     std::fclose(f);
     using Status=DaytonaCameraTerminal;
     DaytonaCameraProbe invalid(nullptr,-1,1);
@@ -187,7 +199,7 @@ int main(){
     f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe limit(f,0,1);
     for(unsigned i=0;i<600;++i){
-        limit.Begin();limit.Capture(obj,3,0,view,center,src);
+        limit.Begin(i);limit.Capture(obj,3,0,view,center,src);
         CHECK(limit.Seal(true,i,0));
     }
     limit.Begin();CHECK(!limit.Active());

@@ -360,6 +360,17 @@ public:
         if(xrRequestExitSession(session_)!=XR_SUCCESS)return Fail();
         return true;
     }
+private:
+    DaytonaRuntimeTick StopTick(bool& flat_tiles,bool& show_menu,const DaytonaFrameControls& controls){
+        last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
+        last_scene_status_=DaytonaSceneStatus::NotEvaluated;
+        // Revoke scene leases and prior quad admission before any external
+        // control callback, which can itself block on settings or focus.
+        const bool requested=RequestExit();
+        controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
+        return requested?DaytonaRuntimeTick::Idle:DaytonaRuntimeTick::Error;
+    }
+public:
     DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={},
         const std::atomic<bool>* stop_requested=nullptr){
         if(!Owner()||!instance_||(!menu_only_&&!live_)||error_)return DaytonaRuntimeTick::Error;
@@ -387,24 +398,24 @@ public:
             if(!epoch_){
                 // Stop closes mailbox admission concurrently. This is a
                 // requested exit, not a renderer fault.
-                if(stop_requested&&stop_requested->load()){
-                    if(!RequestExit())return DaytonaRuntimeTick::Error;
-                    return DaytonaRuntimeTick::Idle;
-                }
+                if(stop_requested&&stop_requested->load())
+                    return StopTick(flat_tiles,show_menu,controls);
                 Fail();return DaytonaRuntimeTick::Error;
             }
             last_scene_status_=DaytonaSceneStatus::NotEvaluated;
         }
+        // Subscribe can block behind a producer. Do not dispatch focused
+        // settings or recenter controls after that cancellation boundary.
+        if(stop_requested&&stop_requested->load())
+            return StopTick(flat_tiles,show_menu,controls);
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         // The preceding controls consumed only the previous successful quad.
         // Every new frame starts without admission, including hidden/empty frames.
         last_menu_submitted_=false;
         // A settings save or foreground query can block. Honour a stop before
         // starting another game frame or allowing new producer work.
-        if(stop_requested&&stop_requested->load()){
-            if(!RequestExit())return DaytonaRuntimeTick::Error;
-            return DaytonaRuntimeTick::Idle;
-        }
+        if(stop_requested&&stop_requested->load())
+            return StopTick(flat_tiles,show_menu,controls);
         DaytonaSceneStatus observation{};
         DaytonaMenuTracking menu_tracking{};
         const auto result=menu_only_?
@@ -418,13 +429,8 @@ public:
         // before logging or returning a newly usable frame to the caller.
         // A native frame failure remains a failure, even during shutdown.
         if(result==DaytonaXrResult::SessionError){Fail();return DaytonaRuntimeTick::Error;}
-        if(stop_requested&&stop_requested->load()){
-            last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
-            last_scene_status_=DaytonaSceneStatus::NotEvaluated;
-            controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
-            if(!RequestExit())return DaytonaRuntimeTick::Error;
-            return DaytonaRuntimeTick::Idle;
-        }
+        if(stop_requested&&stop_requested->load())
+            return StopTick(flat_tiles,show_menu,controls);
         if(menu_only_&&menu_tracking.status!=last_menu_tracking_){
             last_menu_tracking_=menu_tracking.status;
             if(menu_tracking.status==DaytonaMenuTrackingStatus::Tracked)
