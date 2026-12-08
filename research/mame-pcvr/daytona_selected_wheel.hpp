@@ -565,7 +565,14 @@ private:
             // Without this, a fast paddle/gear edge can erase the final
             // pedal/steering observation of the preceding button state.
             if(digital_change&&!FlushPending(true))return false;
-            if(!digital_change&&axes==axes_){pending_=false;return true;}
+            // A stationary wheel or held pedal is still a real poll. Keep
+            // a bounded 200 ms heartbeat so the trace distinguishes a held
+            // position from an unobserved interval. No timer-generated rows.
+            // Preserve the original completion timestamp and digital state.
+            if(!digital_change&&axes==axes_){
+                pending_=false;
+                if(now-written_<std::chrono::milliseconds(200))return true;
+            }
             // Fast paddle/gear edges must not be lost to analog sampling cadence.
             if(!digital_change&&now-written_<std::chrono::milliseconds(50)){
                 pending_=true;pending_axes_=axes;pending_at_=now;return true;

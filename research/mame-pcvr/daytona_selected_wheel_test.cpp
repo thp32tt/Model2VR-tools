@@ -806,9 +806,10 @@ int main(){
     std::rewind(f);
     for(const char* row:{"M2WHEELPROBE1\tID\n",
         "1\t0\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
-        "2\t501\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
-        "3\t501\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
-        "4\t502\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"})
+        "2\t250\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "3\t501\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n",
+        "4\t501\tS\t13\t7\t0\t60000\t0\t-60000\t60000\t0\t0\t0\t0\n",
+        "5\t502\tL\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\n"})
         CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,row));
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     f=std::tmpfile();CHECK(f);
@@ -1046,6 +1047,29 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),f));
     for(unsigned i=0;i<8192;++i)CHECK(std::fgets(line,sizeof(line),f));
     CHECK(std::string_view(line).find("8192\t8192\tS\t13\t7\t64\t222\t")==0);
+    CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    // Actual locked poll path: stable samples are recorded only after
+    // 200 ms, not synthesized during idle, pause or loss. Digital edges
+    // still bypass the analog cadence; resumption starts a new segment.
+    f=std::tmpfile();CHECK(f);
+    DaytonaWheelProbe heartbeat(f,"ID");
+    auto heartbeat_poll=[&](int n,std::uint32_t bits){
+        return heartbeat.PublishFromPoll("ID",axes,13,bits,7,ms(n),ms(n+1),[&]{return ms(n+2);});
+    };
+    CHECK(heartbeat_poll(0,0)&&heartbeat_poll(100,0)&&heartbeat_poll(199,0));
+    CHECK(heartbeat_poll(200,0)&&heartbeat_poll(201,64));
+    CHECK(heartbeat_poll(350,64)&&heartbeat_poll(401,64));
+    heartbeat.SetSuspended(true,ms(405));
+    CHECK(!heartbeat_poll(500,64));
+    heartbeat.SetSuspended(false,ms(600));
+    CHECK(heartbeat_poll(601,0)&&heartbeat_poll(700,0));
+    CHECK(heartbeat.Finish(report)&&report.status==Terminal::Sealed&&report.rows==6&&report.live_rows==5);
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f));
+    for(const char* prefix:{"1\t0\tS\t13\t7\t0\t","2\t200\tS\t13\t7\t0\t",
+        "3\t201\tS\t13\t7\t64\t","4\t401\tS\t13\t7\t64\t",
+        "5\t404\tL\t","6\t601\tS\t13\t7\t0\t"})
+        CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
     DaytonaWheelProbe invalid(nullptr,"bad\tid");
     CHECK(invalid.Finish(report)&&report.status==Terminal::InvalidIdentity&&report.rows==0);

@@ -310,6 +310,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // locate or mutate recenter state after the owner has been cancelled.
     if(cancelled())return end(false,DaytonaXrResult::Empty);
     if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
+    // The graphics query can itself block. Do not start a second native
+    // locate if stop arrived after the first locate returned.
+    if(cancelled())return end(false,DaytonaXrResult::Empty);
     if((vs.viewStateFlags&required)!=required)return tracking_unavailable();
     // Valid runtime eyes remain observable even if the VIEW-space anchor
     // locate fails its tracking flags. Keep projection/recenter admission
@@ -319,6 +322,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     const bool recenter_due=recenter_pending&&recenter_pending->Due(state.predictedDisplayTime);
     if(recenter_due){
         if(!recenter_view||!recentered_anchor||!xr.locate_space)return end(false,DaytonaXrResult::SessionError);
+        if(cancelled())return end(false,DaytonaXrResult::Empty);
         XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
         constexpr XrSpaceLocationFlags required_space=XR_SPACE_LOCATION_POSITION_VALID_BIT|
             XR_SPACE_LOCATION_ORIENTATION_VALID_BIT|XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;

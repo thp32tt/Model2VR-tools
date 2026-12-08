@@ -10,8 +10,12 @@ static unsigned calls[16]{},count=0,submitted=0;
 static DaytonaSceneMailbox* invalidate_before_copy=nullptr;
 static unsigned right_wait_health_checks=0;
 static bool cancel_at_final_health=false;
+static bool cancel_after_locate_health=false;
 static unsigned right_release_health_checks=0;
 static bool GraphicsHealthy(ID3D11DeviceContext* context){
+    if(cancel_after_locate_health&&count&&calls[count-1]==3){
+        cancel_frame.store(true);cancel_after_locate_health=false;
+    }
     // Third health check after the second image wait is after both
     // descriptor/owner queries, immediately before the pair copy.
     if(invalidate_before_copy&&count&&calls[count-1]==7&&++right_wait_health_checks==3){
@@ -618,6 +622,12 @@ int main(){
         CHECK(anchor_locates==locates_before_cancel+(trigger==14?1u:0u));
     }
     cancel_on_call=0;cancel_frame.store(false);
+    cancel_after_locate_health=true;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,cancelled_anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        space,&cancelled_anchor,&cancelled_schedule,nullptr,false,&observation,&cancel_frame)==DaytonaXrResult::Empty);
+    CHECK(cancel_frame.load()&&!cancel_after_locate_health&&anchor_locates==locates_before_cancel+1&&
+        count==4&&submitted==0&&cancelled_schedule.Due(123)&&observation==DaytonaSceneStatus::NotEvaluated);
+    cancel_frame.store(false);
     // Actual frame cancellation after wait, during left-eye wait, and after
     // right-eye release balances ownership without projecting old pixels.
     for(unsigned trigger:{1u,5u,9u}){
