@@ -114,6 +114,8 @@ void Inspect(const std::vector<Record>& records){
     for(const auto& r:records)for(std::size_t i=0;i<r.groups.size();++i){const auto& g=r.groups[i];
         std::cout<<r.id<<'\t'<<i+1<<'\t'<<(Candidate(r,g)?"CANDIDATE":"REJECTED")<<'\t';
         Prefix(std::cout,g.p);std::cout<<'\t'<<g.polys<<'\t'<<g.zmin<<'\t'<<g.zmax<<'\t'<<r.sec<<'\t'<<r.atto<<'\n';}
+    std::cout<<"capture_records\t"<<records.size()<<"\ncapture_last_parse\t"<<records.back().id
+             <<"\ncapture_native_epochs\t"<<(records.front().epoch?1:0)<<'\n';
     std::cout<<"Observed metadata only; camera axes and metric calibration UNTESTED\n";
 }
 // Only object groups admitted by the same live view/focus predicate can

@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -246,6 +246,35 @@ try {
     if ((Compare-DaytonaWheelEvidence $wheelNative @("capture_rows`t3","capture_live_rows`t2","capture_id_hex`tff") $korean) -cne 'UNKNOWN') { throw 'Malformed identity admitted' }
     $wheelNative.Status='WRITE_FAILED'
     if ((Compare-DaytonaWheelEvidence $wheelNative $wheelSummary $korean) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial wheel trace mislabeled' }
+    $cameraLine='DaytonaVR camera probe terminal: status=SEALED_PREFIX records=3 last_parse=121; metadata only; HMD UNTESTED'
+    [IO.File]::WriteAllText($log,$cameraLine,$utf8)
+    $cameraNative=Get-DaytonaCameraTerminal $log 'complete'
+    if ($null -eq $cameraNative -or $cameraNative.Status -cne 'SEALED_PREFIX' -or $cameraNative.Records -ne 3 -or $cameraNative.LastParse -ne 121) { throw 'Valid camera terminal rejected' }
+    if ($null -ne (Get-DaytonaCameraTerminal $log 'truncated')) { throw 'Truncated camera log admitted' }
+    foreach ($badCamera in @(
+        ($cameraLine+"`n"+$cameraLine),
+        $cameraLine.Replace('records=3','records=601'),
+        $cameraLine.Replace('last_parse=121','last_parse=2'),
+        $cameraLine.Replace('last_parse=121','last_parse=9223372036854775808'),
+        $cameraLine.Replace('SEALED_PREFIX','NO_RECORDS'),
+        $cameraLine.Replace('SEALED_PREFIX','RECORD_LIMIT'),
+        ($cameraLine+' extra')
+    )) {
+        [IO.File]::WriteAllText($log,$badCamera,$utf8)
+        if ($null -ne (Get-DaytonaCameraTerminal $log 'complete')) { throw 'Malformed camera terminal admitted' }
+        $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $exclusive.Dispose()
+    }
+    $cameraSummary=@("capture_records`t3","capture_last_parse`t121","capture_native_epochs`t1")
+    if ((Compare-DaytonaCameraEvidence $cameraNative $cameraSummary) -cne 'AGREES_SEALED_METADATA') { throw 'Matching camera metadata rejected' }
+    if ((Compare-DaytonaCameraEvidence $cameraNative ($cameraSummary+@("capture_records`t3"))) -cne 'UNKNOWN') { throw 'Duplicate camera count admitted' }
+    if ((Compare-DaytonaCameraEvidence $cameraNative @("capture_records`t3","capture_last_parse`t121","capture_native_epochs`t0")) -cne 'UNKNOWN') { throw 'Legacy camera evidence admitted' }
+    if ((Compare-DaytonaCameraEvidence $cameraNative @("capture_records`t3","capture_last_parse`t122","capture_native_epochs`t1")) -cne 'MISMATCH') { throw 'Camera parse mismatch concealed' }
+    if ((Compare-DaytonaCameraEvidence $null $cameraSummary) -cne 'UNKNOWN') { throw 'Missing camera terminal admitted' }
+    $cameraNative.Status='WRITE_FAILED'
+    if ((Compare-DaytonaCameraEvidence $cameraNative $cameraSummary) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial camera capture mislabeled' }
+    [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
+    if ($null -ne (Get-DaytonaCameraTerminal $log 'complete')) { throw 'Malformed camera log admitted' }
     # Drive terminal report distinguishes a real early exit from a trace
     # with recorded rows. The native log alone never establishes integrity.
     $driveTerminal='Daytona drive timeline: EXIT_BEFORE_START, rows=0 (raw evidence; no torque)'

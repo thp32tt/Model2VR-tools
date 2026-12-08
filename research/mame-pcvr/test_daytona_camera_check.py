@@ -92,6 +92,13 @@ with tempfile.TemporaryDirectory() as tmp:
     trace.write_bytes(raw.encode())
     listing = cli("--inspect", trace)
     assert b"1\t1\tCANDIDATE" in listing and b"1\t2\tREJECTED" in listing
+    assert b"capture_records\t1\ncapture_last_parse\t1\ncapture_native_epochs\t0\n" in listing
+    trace.write_bytes((v3 + later + reset).encode())
+    listing = cli("--inspect", trace)
+    assert b"capture_records\t3\ncapture_last_parse\t3\ncapture_native_epochs\t1\n" in listing
+    trace.write_bytes((v3 + later + reset[:-1]).encode())
+    assert not cli("--inspect", trace, expected=1)
+    trace.write_bytes(raw.encode())
     args = ["--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, output]
     cli(*args)
     assert output.read_text().split() == "0 0 0 495 383 248 192 240 250 1 2 -3 1 0.01 100".split()

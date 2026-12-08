@@ -104,6 +104,51 @@ function Compare-DaytonaWheelEvidence($Native,[object[]]$Report,[string]$Expecte
     if ($Native.Status -ceq 'SEALED') { return 'AGREES_SEALED_METADATA' }
     return 'AGREES_PARTIAL_PREFIX_ONLY'
 }
+# Camera producer status and structural report are independent observations.
+function Get-DaytonaCameraTerminal([string]$Log,[string]$LogStatus) {
+    if ($LogStatus -cne 'complete') { return $null }
+    $reader=$null
+    try {
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return $null }
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -gt 67108864) { return $null }
+        $result=$null
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.StartsWith('DaytonaVR camera probe terminal:',[StringComparison]::Ordinal)) { continue }
+            if ($null -ne $result) { return $null }
+            $m=[regex]::Match($line,'\ADaytonaVR camera probe terminal: status=(INVALID_OPTIONS|OPEN_FAILED|NO_RECORDS|SEALED_PREFIX|RECORD_LIMIT|COUNTER_LIMIT|WRITE_FAILED) records=(0|[1-9][0-9]{0,2}) last_parse=(0|[1-9][0-9]{0,18}); metadata only; HMD UNTESTED\z')
+            if (!$m.Success) { return $null }
+            $status=$m.Groups[1].Value
+            $count=[int]$m.Groups[2].Value
+            $last=[long]$m.Groups[3].Value
+            if ($count -gt 600 -or ($count -eq 0 -and $last -ne 0) -or $last -lt $count -or
+                ($status -ceq 'RECORD_LIMIT' -and $count -ne 600) -or
+                ($status -cne 'RECORD_LIMIT' -and $count -eq 600) -or
+                ($status -ceq 'SEALED_PREFIX' -and $count -eq 0) -or
+                ($status -cin @('INVALID_OPTIONS','OPEN_FAILED','NO_RECORDS') -and $count -ne 0)) { return $null }
+            $result=[pscustomobject]@{Status=$status;Records=$count;LastParse=$last}
+        }
+        return $result
+    } catch { return $null }
+    finally { if ($null -ne $reader) { $reader.Dispose() } }
+}
+function Compare-DaytonaCameraEvidence($Native,[object[]]$Report) {
+    if ($null -eq $Native -or $Native.Status -ceq 'UNKNOWN') { return 'UNKNOWN' }
+    $count=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_records`t",[StringComparison]::Ordinal) })
+    $last=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_last_parse`t",[StringComparison]::Ordinal) })
+    $epochs=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("capture_native_epochs`t",[StringComparison]::Ordinal) })
+    if ($count.Count -ne 1 -or $last.Count -ne 1 -or $epochs.Count -ne 1 -or $epochs[0] -cne "capture_native_epochs`t1") { return 'UNKNOWN' }
+    $c=[regex]::Match($count[0],'\Acapture_records\t([1-9][0-9]{0,2})\z')
+    $l=[regex]::Match($last[0],'\Acapture_last_parse\t([1-9][0-9]{0,18})\z')
+    if (!$c.Success -or !$l.Success) { return 'UNKNOWN' }
+    $n=[int]$c.Groups[1].Value
+    try { $id=[long]$l.Groups[1].Value } catch { return 'UNKNOWN' }
+    if ($n -gt 600 -or $id -lt $n) { return 'UNKNOWN' }
+    if ($n -ne $Native.Records -or $id -ne $Native.LastParse) { return 'MISMATCH' }
+    if ($Native.Status -ceq 'SEALED_PREFIX') { return 'AGREES_SEALED_METADATA' }
+    return 'AGREES_PARTIAL_PREFIX_ONLY'
+}
 # Native drive status is distinct from structural trace validation. A missing
 # or malformed report is UNKNOWN; an early exit is not a successful capture.
 function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
@@ -632,7 +677,21 @@ try {
             finally { $ErrorActionPreference=$previousPreference }
         }
         $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
-        Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt')
+        $cameraTerminal=$null
+        try {
+            $cameraTerminal=Get-DaytonaCameraTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
+            if ($null -eq $cameraTerminal) { $cameraTerminal=[pscustomobject]@{Status='UNKNOWN';Records='UNKNOWN';LastParse='UNKNOWN'} }
+            @("status=$($cameraTerminal.Status)","native_flushed_records=$($cameraTerminal.Records)","native_last_parse=$($cameraTerminal.LastParse)",
+                'scope=native_exit_report_only_not_trace_integrity_or_hmd_pass') |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-terminal.txt') -Encoding UTF8 -ErrorAction Stop
+        } catch { Write-Warning "Camera terminal report unavailable: $_" }
+        $cameraReport=@(Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt') -ReturnLines)
+        try {
+            $cameraAgreement=Compare-DaytonaCameraEvidence $cameraTerminal $cameraReport
+            @("status=$cameraAgreement",'scope=native_vs_structural_metadata_only_not_hmd_pass') |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt') -Encoding UTF8 -ErrorAction Stop
+            if ($cameraAgreement -ceq 'MISMATCH') { Write-Warning 'Native camera report disagrees with structural trace; preserve both.' }
+        } catch { Write-Warning "Camera agreement report unavailable: $_" }
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
