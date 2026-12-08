@@ -62,7 +62,7 @@ class DaytonaCameraProbe {
     std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
     std::int64_t epoch_=1,last_sec_=-1,last_atto_=0;
     const int start_seconds_,sample_parses_;
-    bool active_=false,stopped_=false,finished_=false;
+    bool active_=false,stopped_=false,finished_=false,suspended_=false;
     DaytonaCameraTerminal failure_=DaytonaCameraTerminal::NoRecords;
     std::FILE* file_=nullptr;
     bool Write(const std::string& s) noexcept {
@@ -101,9 +101,16 @@ public:
         }
         else ++epoch_;
     }
+    // Paused MAME redraws or debugger-driven geometry are not active
+    // calibration observations. Preserve the pause across reset/postload;
+    // only the real resume callback starts another sampling epoch.
+    void SetSuspended(bool suspended) noexcept {
+        if(stopped_||suspended_==suspended)return;
+        suspended_=suspended;ResetSampling();
+    }
     void Begin(std::int64_t sec=0) noexcept {
         Invalidate();
-        if(!file_||stopped_||records_>=600||start_seconds_<0||start_seconds_>86400||
+        if(!file_||stopped_||suspended_||records_>=600||start_seconds_<0||start_seconds_>86400||
             sample_parses_<1||sample_parses_>60||sec<0)return;
         if(parse_>=static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
             stopped_=true;failure_=DaytonaCameraTerminal::CounterLimit;return;

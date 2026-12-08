@@ -196,7 +196,9 @@ class DaytonaXrRuntime {
                          <<" -> "<<DaytonaXrSessionStateLabel(e.state)<<"; software evidence only\n";
             state_=e.state;
             controls_boundary_.Observe(state_);
-            if(state_!=XR_SESSION_STATE_FOCUSED)last_menu_submitted_=false;
+            if(state_!=XR_SESSION_STATE_FOCUSED){
+                last_menu_submitted_=false;menu_.InvalidateReleasedImage();
+            }
             switch(SessionAction(state_,running_)){
             case DaytonaSessionAction::Begin:{
                 // A late READY after an explicit shutdown must never create
@@ -225,6 +227,7 @@ class DaytonaXrRuntime {
         // Bounded polling stopped with unknown pending lifecycle/space
         // events. Revoke all current DLL snapshots and leases before retry.
         RevokeScene();controls_boundary_.Invalidate();last_menu_submitted_=false;
+        menu_.InvalidateReleasedImage();
         return true;
     }
 public:

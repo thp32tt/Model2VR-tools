@@ -115,6 +115,36 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
     CHECK(!std::fgets(line,sizeof(line),f));
     std::fclose(f);
+    // The actual pause/resume notifier calls SetSuspended. No redraw or
+    // reset/postload during pause may create a camera/drive marker.
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe paused(f,0,1);
+    paused.Begin();paused.Capture(obj,3,0,view,center,src);
+    CHECK(paused.Seal(true,0,0)&&paused.LastSealedParse()==1);
+    paused.Begin();paused.Capture(obj,3,0,view,center,src);
+    paused.SetSuspended(true);
+    CHECK(!paused.Active()&&!paused.Seal(true,0,1));
+    paused.SetSuspended(true); // duplicate notification
+    paused.Begin();paused.Capture(obj,3,0,view,center,src);
+    CHECK(!paused.Active()&&!paused.Seal(true,0,1));
+    paused.ResetSampling(); // restore while paused
+    paused.Begin();paused.Capture(obj,3,0,view,center,src);
+    CHECK(!paused.Seal(true,0,1)&&paused.LastSealedParse()==1);
+    paused.SetSuspended(false);paused.SetSuspended(false);
+    paused.Begin();paused.Capture(obj,3,0,view,center,src);
+    CHECK(paused.Seal(true,0,0)&&paused.LastSealedParse()==3);
+    std::rewind(f);
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"M2CAMERA3\tdaytona\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t1\t0\t0\t1\t1\t1\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
+    CHECK(std::fgets(line,sizeof(line),f)&&!std::strcmp(line,"BEGIN\t3\t0\t0\t1\t1\t4\n"));
+    CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
+    CHECK(!std::fgets(line,sizeof(line),f));
+    DaytonaCameraReport paused_report;
+    CHECK(paused.Finish(&paused_report)&&paused_report.records==2);
+    paused.SetSuspended(true);paused.SetSuspended(false);paused.Begin();
+    CHECK(!paused.Active()&&paused.LastSealedParse()==3);
+    std::fclose(f);
     f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe terminal(f,0,1);
     terminal.Begin();terminal.Capture(obj,3,0,view,center,src);

@@ -91,6 +91,10 @@ public:
     void SetSize(DaytonaMenuSize size) noexcept {if(DaytonaValidMenuSize(size))size_=size;}
     void SetForegroundOpacity(DaytonaForegroundOpacity opacity) noexcept {if(DaytonaValidOpacity(opacity))opacity_=opacity;}
     bool IsOpen()const noexcept{return chain_&&view_;}
+    // Session/focus/event-loss boundaries retire released-image evidence
+    // without destroying the swapchain or changing user preferences.
+    // The next admitted menu must acquire, copy and release fresh pixels.
+    void InvalidateReleasedImage() noexcept {uploaded_=false;}
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},

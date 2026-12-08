@@ -300,6 +300,17 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // Runtime focus/session boundaries invalidate the released-image cache.
+    // Even unchanged settings and eye gap must be uploaded on re-entry,
+    // then stable frames may reuse the new image without another copy.
+    menu.InvalidateReleasedImage();menu.InvalidateReleasedImage();count=0;
+    CHECK(menu.IsOpen());
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::MenuOnly);
+    CHECK(quad_submitted&&count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+    count=0;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+    CHECK(count==4&&submitted==1);
     // The actual quad size and its current-value label update atomically
     // on one image transaction; an unchanged setting reuses the cache.
     for(auto size:{DaytonaMenuSize::Large,DaytonaMenuSize::Compact,DaytonaMenuSize::Standard}){
