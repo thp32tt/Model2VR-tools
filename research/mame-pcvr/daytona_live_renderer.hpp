@@ -29,6 +29,7 @@ public:
         const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         auto lease=mailbox_.AcquireLease(epoch,max_age_);
+        if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
         StereoPacket packet;
         const auto source_admitted=[&](){return mailbox_.Valid(lease);};
@@ -39,7 +40,9 @@ public:
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
         PreviewEyePair candidate;
-        const DaytonaRenderAdmission admit=[&](DaytonaRenderStage,unsigned){return !cancelled()&&mailbox_.Valid(lease);};
+        const DaytonaRenderAdmission admit=[&](DaytonaRenderStage,unsigned){
+            return !cancelled()&&mailbox_.Valid(lease)&&!cancelled();
+        };
         if(!renderer_.Render(packet,extents,candidate,composite_layers,admit,layers,opacity)){
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
             if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;

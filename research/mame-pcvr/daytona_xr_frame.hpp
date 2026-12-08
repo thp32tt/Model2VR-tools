@@ -342,6 +342,10 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     std::array<DaytonaEye,2> eyes{};
     for(unsigned e=0;e<2;++e)if(!XrCameraLocal(anchor,views[e],eyes[e]))return tracking_unavailable();
     if(cancelled())return end(false,DaytonaXrResult::Empty);
+    // The game renderer already rejects unsupported eye separation.
+    // Do not commit a new anchor from that same unusable stereo pair,
+    // including when F11 is the only layer. Keep recenter pending.
+    if(!DaytonaStereoBaselineValid(eyes))return tracking_unavailable();
     if(recenter_due){*recentered_anchor=anchor;recenter_pending->Commit(state.predictedDisplayTime);}
     // On a one-layer runtime prefer a visible F11 quad to game projection.
     // Recenter is still processed above. If the optional menu is unavailable,

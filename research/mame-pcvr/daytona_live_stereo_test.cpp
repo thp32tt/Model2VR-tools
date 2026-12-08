@@ -78,6 +78,29 @@ int main(){
         CHECK(committed);
         CHECK(!revocation_box.CommitLease(replacement_lease,[](){return false;}));
     }
+    // A stop requested while the final admission callback is in flight
+    // must not replace the preceding complete stereo packet.
+    {
+        auto newer=*source;newer.frame=100;
+        StereoPacket probe_packet;unsigned checks=0;
+        CHECK(BuildLiveStereo(newer,profile,eyes,probe_packet,&stop,[&](){++checks;return true;}));
+        CHECK(checks>1&&probe_packet.frame==100);
+        unsigned seen=0;
+        CHECK(!BuildLiveStereo(newer,profile,eyes,packet,&stop,[&](){
+            if(++seen==checks)stop.store(true);
+            return true;
+        }));
+        CHECK(seen==checks&&stop.load()&&packet.frame==20&&packet.triangles.size()==2);
+        stop.store(false);
+        CHECK(BuildLiveStereo(newer,profile,eyes,probe_packet,&stop)&&probe_packet.frame==100);
+    }
+    CHECK(DaytonaStereoBaselineValid(eyes));
+    auto bad_gap=eyes;bad_gap[1].position_m=bad_gap[0].position_m;
+    CHECK(!DaytonaStereoBaselineValid(bad_gap)&&!BuildLiveStereo(*source,profile,bad_gap,packet));
+    bad_gap[1].position_m[0]=.25;
+    CHECK(!DaytonaStereoBaselineValid(bad_gap)&&!BuildLiveStereo(*source,profile,bad_gap,packet));
+    bad_gap[1].position_m[0]=std::numeric_limits<double>::quiet_NaN();
+    CHECK(!DaytonaStereoBaselineValid(bad_gap)&&packet.frame==20);
     const auto v=packet.triangles[0].vertices[0];
     CHECK(std::abs(v.clip[0][0]+.468f)<1e-6f&&std::abs(v.clip[1][0]+.532f)<1e-6f);
     CHECK(v.clip[0][3]==1&&v.source_z==1&&packet.triangles[1].vertices[1].uv[0]==8);

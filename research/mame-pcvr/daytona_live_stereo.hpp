@@ -42,19 +42,27 @@ inline bool ProjectDaytonaEye(const DaytonaEye& e,const std::array<double,3>& p,
     for(unsigned i=0;i<4;++i){if(!Bounded(clip[i]))return false;result[i]=static_cast<float>(clip[i]);}
     return true;
 }
+// Shared game stereo admission, including recenter. This is the existing
+// renderer's supported separation range, not a physical IPD measurement.
+inline bool DaytonaStereoBaselineValid(const std::array<DaytonaEye,2>& eyes) noexcept {
+    double baseline2=0;
+    for(unsigned i=0;i<3;++i){const double d=eyes[0].position_m[i]-eyes[1].position_m[i];baseline2+=d*d;}
+    return std::isfinite(baseline2)&&baseline2>=.01*.01&&baseline2<=.12*.12;
+}
 // Source -> both eyes in a single temporary packet. Original bucket/window
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
 inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                             std::array<DaytonaEye,2> eyes,StereoPacket& out,
                             const std::atomic<bool>* stop_requested=nullptr,
                             const std::function<bool()>& admit={}){
-    const auto cancelled=[&](){return (stop_requested&&stop_requested->load())||(admit&&!admit());};
+    const auto stopped=[&](){return stop_requested&&stop_requested->load();};
+    // Admission may wait on the scene mailbox. Recheck stop after it
+    // returns, including the final check immediately before publishing.
+    const auto cancelled=[&](){return stopped()||(admit&&!admit())||stopped();};
     if(cancelled())return false;
     if(!ValidateView(p)||!NormalizeEye(eyes[0])||!NormalizeEye(eyes[1])||
        s.polygons.empty()||s.polygons.size()>32768||s.material.size()!=MaterialBytes)return false;
-    double baseline2=0;
-    for(unsigned i=0;i<3;++i){const double d=eyes[0].position_m[i]-eyes[1].position_m[i];baseline2+=d*d;}
-    if(baseline2<.01*.01||baseline2>.12*.12)return false;
+    if(!DaytonaStereoBaselineValid(eyes))return false;
     const auto& c=s.clip;
     if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
     StereoPacket next;

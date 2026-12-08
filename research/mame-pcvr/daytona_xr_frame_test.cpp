@@ -607,6 +607,22 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,active_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&active_anchor,&schedule)==DaytonaXrResult::Empty);
     CHECK(anchor_locates==2&&!schedule.Due(123)&&schedule.Due(124));
+    // The native recenter path must not commit an anchor for a pair
+    // that the actual game renderer cannot accept. A later valid pair
+    // may commit at the same scheduled display time.
+    DaytonaRecenterSchedule gap_schedule;gap_schedule.Request();
+    XrPosef gap_anchor=anchor;gap_anchor.position.y=2.0f;
+    for(float half_gap:{0.0f,.10f}){
+        eye_half_gap=half_gap;count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,gap_anchor,targets,live,c.Get(),epoch,profile,false,
+            space,&gap_anchor,&gap_schedule,nullptr,false,&observation)==DaytonaXrResult::Empty);
+        CHECK(count==4&&submitted==0&&gap_schedule.Due(123)&&gap_anchor.position.y==2.0f&&
+            observation==DaytonaSceneStatus::TrackingUnavailable);
+    }
+    eye_half_gap=.032f;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,gap_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&gap_anchor,&gap_schedule)==DaytonaXrResult::Empty);
+    CHECK(!gap_schedule.Due(123)&&gap_anchor.position.y==1.5f&&count==4&&submitted==0);
     // Revocation after both eye acquisitions: both waited images must be
     // released, no stale projection and no fatal runtime error.
     const auto restart_epoch=box.Subscribe();CHECK(restart_epoch&&fresh(1,restart_epoch));
