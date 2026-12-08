@@ -118,7 +118,7 @@ def patch_video(original):
         "\tmodel2vr_mame::RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse, [this](){return machine().time();});\n"
         "\traster->model2vr_geometry_ticket.Begin(daytona_parse_epoch);\n"
         "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0);\n"
-        "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin(machine().time().seconds());\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") { const auto t=machine().time(); model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds()); }\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
         "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"

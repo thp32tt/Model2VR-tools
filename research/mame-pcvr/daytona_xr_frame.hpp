@@ -389,6 +389,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             ok=xr.graphics_healthy(context);
             interrupted=cancelled();
             expired=!interrupted&&!live.Valid(lease);
+            // Valid() takes the mailbox mutex; cancellation may have
+            // arrived while waiting. Recheck before the atomic GPU pair.
+            interrupted=interrupted||cancelled();
         }
         if(ok&&!interrupted&&!expired){
             context->CopyResource(l,pair.colors[0].Get());context->CopyResource(r,pair.colors[1].Get());

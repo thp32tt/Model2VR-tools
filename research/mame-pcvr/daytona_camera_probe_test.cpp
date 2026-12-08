@@ -160,6 +160,21 @@ int main(){
     for(unsigned i=0;i<4;++i)CHECK(std::fgets(line,sizeof(line),f));
     CHECK(!std::fgets(line,sizeof(line),f));
     std::fclose(f);
+    // Exact native begin/complete timestamps: a rewind within a parse
+    // must not emit a camera marker even when it follows the last seal.
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe chronology(f,0,1);
+    chronology.Begin(2,100);chronology.Capture(obj,3,0,view,center,src);
+    CHECK(chronology.Seal(true,2,100)&&chronology.LastSealedParse()==1);
+    chronology.Begin(3,200);chronology.Capture(obj,3,0,view,center,src);
+    CHECK(!chronology.Seal(true,3,199)&&chronology.LastSealedParse()==1);
+    chronology.Begin(5,0);chronology.Capture(obj,3,0,view,center,src);
+    CHECK(!chronology.Seal(true,4,999999999999999999LL));
+    chronology.Begin(5,-1);CHECK(!chronology.Active());
+    chronology.Begin(5,1000000000000000000LL);CHECK(!chronology.Active());
+    chronology.Begin(5,1);chronology.Capture(obj,3,0,view,center,src);
+    CHECK(chronology.Seal(true,5,2)&&chronology.LastSealedParse()==4);
+    std::fclose(f);
     using Status=DaytonaCameraTerminal;
     DaytonaCameraProbe invalid(nullptr,-1,1);
     CHECK(invalid.Finish(&report)&&report.status==Status::InvalidOptions&&report.records==0&&report.last_parse==0);

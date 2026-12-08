@@ -60,7 +60,7 @@ class DaytonaCameraProbe {
     std::array<Group,64> groups_{};
     unsigned size_=0,polys_=0,records_=0;
     std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
-    std::int64_t epoch_=1,last_sec_=-1,last_atto_=0;
+    std::int64_t epoch_=1,last_sec_=-1,last_atto_=0,begin_sec_=0,begin_atto_=0;
     const int start_seconds_,sample_parses_;
     bool active_=false,stopped_=false,finished_=false,suspended_=false;
     DaytonaCameraTerminal failure_=DaytonaCameraTerminal::NoRecords;
@@ -108,15 +108,18 @@ public:
         if(stopped_||suspended_==suspended)return;
         suspended_=suspended;ResetSampling();
     }
-    void Begin(std::int64_t sec=0) noexcept {
+    void Begin(std::int64_t sec=0,std::int64_t atto=0) noexcept {
         Invalidate();
         if(!file_||stopped_||suspended_||records_>=600||start_seconds_<0||start_seconds_>86400||
-            sample_parses_<1||sample_parses_>60||sec<0)return;
+            sample_parses_<1||sample_parses_>60||sec<0||atto<0||atto>=1000000000000000000LL)return;
         if(parse_>=static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())){
             stopped_=true;failure_=DaytonaCameraTerminal::CounterLimit;return;
         }
         ++parse_;
         if(sec<start_seconds_)return;
+        // Capture the native parse start independently from its completion.
+        // A clock rewind within a parse must never create a linked marker.
+        begin_sec_=sec;begin_atto_=atto;
         active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
     }
     bool Active()const noexcept{return active_;}
@@ -162,6 +165,7 @@ public:
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
         if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL||
+           sec<begin_sec_||(sec==begin_sec_&&atto<begin_atto_)||
            sec<last_sec_||(sec==last_sec_&&atto<last_atto_)){
             Invalidate();return false;
         }
