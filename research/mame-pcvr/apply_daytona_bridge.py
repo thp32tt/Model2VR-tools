@@ -138,7 +138,8 @@ def patch_video(original):
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
         "#endif\n"
-        "\tconst auto daytona_geometry = m_raster->model2vr_geometry_ticket.TakeOutcome(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
+        "\tconst auto daytona_admission = m_raster->model2vr_geometry_ticket.TakeAdmission(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
+        "\tconst auto daytona_geometry = daytona_admission.outcome;\n"
         "\tconst bool daytona_geometry_ready = daytona_geometry == model2vr_mame::DaytonaGeometryOutcome::Ready;\n"
         "\tmodel2vr_mame::SceneFrame model2vr_trace(")
     # Test-mode and already-rendered branches bypass UsePreclip entirely.
@@ -146,7 +147,7 @@ def patch_video(original):
     s=replace_once(s,"\tmodel2vr_trace.Finish();",
         "\tm_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_trace.Finish();")
     return replace_once(s,"\tmodel2vr_trace.Finish();",
-        '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now());\n'
+        '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now(), daytona_admission.expires);\n'
         '\tif (std::string_view(machine().system().name) == "daytona") {\n'
         '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published, daytona_geometry);\n'
         '#ifdef _WIN32\n'

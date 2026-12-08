@@ -15,25 +15,39 @@ inline bool DaytonaPreclipEnabled() noexcept {
 // Both ordinary clipped geometry and optional preclip geometry belong to
 // the parse that created them, not to the later screen-update callback.
 // Consume at every screen boundary, including partial/test-mode updates.
-enum class DaytonaGeometryOutcome : unsigned { NoParse, Incomplete, NoAdmission, EpochMismatch, Ready };
+enum class DaytonaGeometryOutcome : unsigned { NoParse, Incomplete, NoAdmission, EpochMismatch, Ready, Expired };
+using DaytonaGeometryClock=std::chrono::steady_clock;
+struct DaytonaGeometryAdmission {
+    DaytonaGeometryOutcome outcome=DaytonaGeometryOutcome::NoParse;
+    DaytonaGeometryClock::time_point expires=DaytonaGeometryClock::time_point::max();
+};
 class DaytonaGeometryTicket {
     enum class State { Empty, Parsing, Incomplete, Complete };
     std::uint64_t epoch_=0;
     State state_=State::Empty;
+    DaytonaGeometryClock::time_point sealed_at_{};
 public:
-    void Invalidate() noexcept {epoch_=0;state_=State::Empty;}
+    using Clock=DaytonaGeometryClock;
+    void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};}
     void Begin(std::uint64_t epoch) noexcept {epoch_=epoch;state_=State::Parsing;}
-    void Seal(bool complete) noexcept {
-        // A repeated seal cannot revive an incomplete or consumed parse.
-        if(state_==State::Parsing)state_=complete?State::Complete:State::Incomplete;
+    void Seal(bool complete,Clock::time_point now=Clock::now()) noexcept {
+        // A repeated seal cannot revive an incomplete or consumed parse,
+        // nor renew the lifetime of a successfully completed parse.
+        if(state_==State::Parsing){
+            state_=complete?State::Complete:State::Incomplete;
+            sealed_at_=now;
+        }
     }
-    DaytonaGeometryOutcome TakeOutcome(std::uint64_t epoch) noexcept {
+    DaytonaGeometryAdmission TakeAdmission(std::uint64_t epoch,Clock::time_point now=Clock::now()) noexcept {
         using Outcome=DaytonaGeometryOutcome;
+        const auto expires=sealed_at_+std::chrono::milliseconds(100);
         const auto result=state_==State::Empty?Outcome::NoParse:
             state_!=State::Complete?Outcome::Incomplete:
-            !epoch_?Outcome::NoAdmission:epoch!=epoch_?Outcome::EpochMismatch:Outcome::Ready;
-        Invalidate();return result;
+            !epoch_?Outcome::NoAdmission:epoch!=epoch_?Outcome::EpochMismatch:
+            now<sealed_at_||now>=expires?Outcome::Expired:Outcome::Ready;
+        Invalidate();return {result,result==Outcome::Ready?expires:Clock::time_point::max()};
     }
+    DaytonaGeometryOutcome TakeOutcome(std::uint64_t epoch) noexcept {return TakeAdmission(epoch).outcome;}
     bool Take(std::uint64_t epoch) noexcept {return TakeOutcome(epoch)==DaytonaGeometryOutcome::Ready;}
 };
 // Per geometrizer parse, independent of the original raster list. Capture

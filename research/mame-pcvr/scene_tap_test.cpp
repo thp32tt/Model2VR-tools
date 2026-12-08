@@ -252,6 +252,28 @@ int main(){
     repeated.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
     repeated.PolygonBeforeProjection(p,2,1);repeated.Plane(Bitmap{true},true);
     if(!before_repeat||repeated.Finish()||mailbox.Acquire(epoch,std::chrono::seconds(5))!=before_repeat)return 36;
+    // Real caller carries the sealed parse deadline across capture and
+    // publication. A late screen completion cannot renew old geometry.
+    DaytonaGeometryTicket ticket;
+    using Ms=std::chrono::milliseconds;
+    ticket.Begin(epoch);ticket.Seal(true,SceneFrame::Clock::now()-Ms(100));
+    if(ticket.TakeAdmission(epoch).outcome!=DaytonaGeometryOutcome::Expired)return 37;
+    SceneFrame stale_geometry(69,0,0,0,0,1,1,true,true);
+    stale_geometry.Plane(Bitmap{},false);
+    stale_geometry.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    stale_geometry.PolygonBeforeProjection(p,2,1);stale_geometry.Plane(Bitmap{true},true);
+    if(stale_geometry.Finish(SceneFrame::Clock::now(),SceneFrame::Clock::now()-Ms(1)))return 38;
+    if(mailbox.Acquire(epoch,std::chrono::seconds(5))!=before_repeat)return 39;
+    SceneFrame renewed_geometry(70,0,0,0,0,1,1,true,true);
+    renewed_geometry.Plane(Bitmap{},false);
+    renewed_geometry.Materials(palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes);
+    renewed_geometry.PolygonBeforeProjection(p,2,1);renewed_geometry.Plane(Bitmap{true},true);
+    const auto parse_completed=SceneFrame::Clock::now()-Ms(5);
+    ticket.Begin(epoch);ticket.Seal(true,parse_completed);
+    auto admission=ticket.TakeAdmission(epoch);
+    if(admission.outcome!=DaytonaGeometryOutcome::Ready||!renewed_geometry.Finish(SceneFrame::Clock::now(),admission.expires))return 40;
+    auto limited=mailbox.AcquireLease(epoch,std::chrono::seconds(5));
+    if(!limited.scene||limited.scene->frame!=70||limited.expires!=parse_completed+Ms(100))return 41;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();

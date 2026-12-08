@@ -32,7 +32,7 @@ struct DaytonaClipCounts {
     unsigned full=0,partial=0,invalid=0,published=0;
     // Callback counts, not unique parses or frames. In desktop-only capture,
     // a complete parse can be observed without any active XR subscriber.
-    std::array<unsigned,5> geometry{};
+    std::array<unsigned,6> geometry{};
     std::uint64_t first_frame=0,last_frame=0;
     unsigned Total()const noexcept{return full+partial+invalid;}
 };
@@ -59,7 +59,8 @@ public:
             clip.right()>=clip.left()&&clip.bottom()>=clip.top())++current_.partial;
         else ++current_.invalid;
         if(published)++current_.published;
-        ++current_.geometry[static_cast<unsigned>(geometry)];
+        const auto index=static_cast<unsigned>(geometry);
+        if(index<current_.geometry.size())++current_.geometry[index];
         if(current_.Total()!=120)return false;
         report=current_;current_={};++reports_;return true;
     }
@@ -84,9 +85,9 @@ template<class Rect> void RecordDaytonaClipCadence(std::uint64_t frame,const Rec
             static_cast<unsigned long long>(report.first_frame),
             static_cast<unsigned long long>(report.last_frame),
             report.full,report.partial,report.invalid,report.published);
-        std::fprintf(stderr,"DaytonaVR geometry cadence: first=%llu last=%llu no_parse=%u incomplete=%u no_admission=%u epoch_mismatch=%u ready=%u\n",
+        std::fprintf(stderr,"DaytonaVR geometry cadence: first=%llu last=%llu no_parse=%u incomplete=%u no_admission=%u epoch_mismatch=%u ready=%u expired=%u\n",
             static_cast<unsigned long long>(report.first_frame),static_cast<unsigned long long>(report.last_frame),
-            report.geometry[0],report.geometry[1],report.geometry[2],report.geometry[3],report.geometry[4]);
+            report.geometry[0],report.geometry[1],report.geometry[2],report.geometry[3],report.geometry[4],report.geometry[5]);
     }
 }
 class SceneFrame {
@@ -208,7 +209,8 @@ public:
         }catch(...){InvalidatePolygon();}
     }
     using Clock=std::chrono::steady_clock;
-    bool Finish(Clock::time_point completed=Clock::time_point::min()) noexcept {
+    bool Finish(Clock::time_point completed=Clock::time_point::min(),
+        Clock::time_point geometry_expires=Clock::time_point::max()) noexcept {
         if(!Active())return false;
         // Finish is terminal even for incomplete frames: later calls cannot
         // fill missing buffers or revive a rejected frame.
@@ -223,9 +225,12 @@ public:
         // let a supplied future timestamp extend the source lease.
         const auto now=Clock::now();
         const bool explicit_completion=completed!=Clock::time_point::min();
-        const auto source_expires=live_&&(explicit_completion||(rows_&&count_))?
+        const auto screen_expires=live_&&(explicit_completion||(rows_&&count_))?
             (explicit_completion?std::min(completed,now):now)+std::chrono::milliseconds(100):
             Clock::time_point::max();
+        // The geometry parse may precede this callback (or its slow
+        // diagnostics). Never renew its original lease at screen completion.
+        const auto source_expires=std::min(screen_expires,geometry_expires);
         if(rows_&&count_)try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.

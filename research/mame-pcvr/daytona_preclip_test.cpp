@@ -38,11 +38,11 @@ int main(){
     CHECK(!details.Detail(invalid,visible));
     DaytonaClipCadence admission;
     for(unsigned i=0;i<120;++i)
-        CHECK(admission.Observe(i,visible,visible,false,report,static_cast<DaytonaGeometryOutcome>(i%5))==(i==119));
-    for(const auto count:report.geometry)CHECK(count==24);
+        CHECK(admission.Observe(i,visible,visible,false,report,static_cast<DaytonaGeometryOutcome>(i%6))==(i==119));
+    for(const auto count:report.geometry)CHECK(count==20);
     for(unsigned i=0;i<120;++i)
         CHECK(admission.Observe(120+i,visible,visible,false,report,DaytonaGeometryOutcome::NoAdmission)==(i==119));
-    CHECK(report.geometry[0]==0&&report.geometry[1]==0&&report.geometry[2]==120&&report.geometry[3]==0&&report.geometry[4]==0);
+    CHECK(report.geometry[0]==0&&report.geometry[1]==0&&report.geometry[2]==120&&report.geometry[3]==0&&report.geometry[4]==0&&report.geometry[5]==0);
     for(unsigned i=0;i<120;++i){
         const Rect clip=i%3==0?visible:i%3==1?Rect{0,0,495,191}:invalid;
         CHECK(cadence.Observe(i/2,clip,visible,i%3==0,report)==(i==119));
@@ -69,6 +69,20 @@ int main(){
     ticket.Begin(2);CHECK(ticket.TakeOutcome(2)==Outcome::Incomplete);
     ticket.Begin(2);ticket.Seal(true);CHECK(ticket.TakeOutcome(2)==Outcome::Ready);
     CHECK(ticket.TakeOutcome(2)==Outcome::NoParse);
+    const auto ts=DaytonaGeometryTicket::Clock::now();
+    using Ms=std::chrono::milliseconds;
+    ticket.Begin(3);ticket.Seal(true,ts);ticket.Seal(true,ts+Ms(99));
+    auto timely=ticket.TakeAdmission(3,ts+Ms(99));
+    CHECK(timely.outcome==Outcome::Ready&&timely.expires==ts+Ms(100));
+    ticket.Begin(3);ticket.Seal(true,ts);
+    CHECK(ticket.TakeAdmission(3,ts+Ms(100)).outcome==Outcome::Expired);
+    CHECK(ticket.TakeOutcome(3)==Outcome::NoParse);
+    ticket.Begin(3);ticket.Seal(true,ts);
+    CHECK(ticket.TakeAdmission(3,ts-Ms(1)).outcome==Outcome::Expired);
+    ticket.Begin(0);ticket.Seal(true,ts);
+    CHECK(ticket.TakeAdmission(3,ts+Ms(500)).outcome==Outcome::NoAdmission);
+    ticket.Begin(3);ticket.Seal(true,ts+Ms(100));
+    CHECK(ticket.TakeAdmission(3,ts+Ms(100)).outcome==Outcome::Ready);
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};
