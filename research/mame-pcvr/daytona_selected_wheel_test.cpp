@@ -572,6 +572,27 @@ int main(){
     CHECK(new_caps.sample.fresh&&new_caps.sample.generation==1&&new_caps.count==1);
     previous=0;generation=0;gear=3;
     CHECK(StepSelectedDaytonaGear(new_caps,0,gear,previous,generation)==0);
+    // Production capability changes must fence the whole first poll, even
+    // when all mapped axes/buttons are still present. Pending edges cannot
+    // be replaced by a held selector within the same callback.
+    SelectedWheelState changed_native(p);
+    CHECK(changed_native.PublishFromPoll(p.id,axes,13,0,7,t,t));
+    CHECK(changed_native.PublishFromPoll(p.id,axes,13,64,7,boundary,boundary));
+    const auto cap_start=boundary+std::chrono::milliseconds(1);
+    const auto cap_end=cap_start+std::chrono::milliseconds(1);
+    CHECK(!changed_native.PublishFromPoll(p.id,axes,15,64,8,cap_start,cap_end));
+    const auto cap_revoked=changed_native.ReadGear(false,cap_end);
+    CHECK(!cap_revoked.sample.fresh&&cap_revoked.count==0&&cap_revoked.sample.generation==1&&
+          cap_revoked.sample.cabinet.steering==128&&cap_revoked.sample.cabinet.gas==32&&cap_revoked.sample.cabinet.brake==32);
+    CHECK(!changed_native.PublishFromPoll(p.id,axes,15,64,8,cap_end,cap_end));
+    const auto cap_next=cap_end+std::chrono::milliseconds(1);
+    CHECK(changed_native.PublishFromPoll(p.id,axes,15,64,8,cap_next,cap_next));
+    previous=0;generation=0;gear=3;
+    CHECK(StepSelectedDaytonaGear(changed_native.ReadGear(true,cap_next),0,gear,previous,generation)==0);
+    // Button-count-only change also revokes with an empty gear journal.
+    const auto cap_again=cap_next+std::chrono::milliseconds(1);
+    CHECK(!changed_native.PublishFromPoll(p.id,axes,15,64,7,cap_again,cap_again));
+    CHECK(!changed_native.Read(cap_again).fresh);
     // Journal overflow and expired samples fail closed instead of replaying
     // stale or arbitrarily truncated shifts.
     SelectedWheelState overflow(p);

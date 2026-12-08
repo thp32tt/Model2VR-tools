@@ -426,7 +426,13 @@ public:
         // loss boundary. Do not silently discard its ordered edges and
         // admit a replacement gear level in the same provider callback.
         // A clean analog-only gap may still re-arm on a fresh poll.
-        if(GearExpired(admitted)||
+        // A capability change is a new device boundary even with the same ID.
+        // Do not publish its first sample or discard pending shifts and rearm
+        // in one callback. Require a strictly later poll, including any
+        // configured physical release/center/neutral checks.
+        const bool capability_changed=sample_.fresh&&
+            (available!=last_available_||button_count!=last_button_count_);
+        if(capability_changed||GearExpired(admitted)||
            (SampleExpired(admitted)&&!SampleExpired(started))){
             RevokeAt(boundary);return false;
         }
