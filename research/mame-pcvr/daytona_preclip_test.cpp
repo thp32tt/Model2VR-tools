@@ -44,6 +44,15 @@ int main(){
     for(unsigned i=0;i<120;++i)
         CHECK(cadence.Observe(60+i,visible,visible,false,report)==(i==119));
     CHECK(report.first_frame==60&&report.last_frame==179&&report.full==120&&!report.partial&&!report.invalid&&!report.published);
+    DaytonaGeometryTicket ticket;
+    CHECK(!ticket.Take(1));
+    ticket.Begin(1);CHECK(!ticket.Take(1));ticket.Seal(true);CHECK(!ticket.Take(1));
+    ticket.Begin(1);ticket.Seal(false);CHECK(!ticket.Take(1));
+    ticket.Begin(1);ticket.Seal(true);CHECK(!ticket.Take(2));CHECK(!ticket.Take(1));
+    ticket.Begin(1);ticket.Seal(true);ticket.Invalidate();CHECK(!ticket.Take(1));
+    ticket.Begin(1);ticket.Seal(true);ticket.Begin(2);CHECK(!ticket.Take(2));
+    ticket.Begin(2);ticket.Seal(true);CHECK(ticket.Take(2));CHECK(!ticket.Take(2));
+    ticket.Begin(0);ticket.Seal(true);CHECK(!ticket.Take(0));
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};
@@ -144,5 +153,22 @@ int main(){
     full.Plane(Bitmap{true},true);CHECK(full.Finish());
     live=box.Acquire(epoch,std::chrono::seconds(5));
     CHECK(live&&live->frame==36&&live->polygons[0].vertices[0].x==777);
+    // Ordinary clipped path must also reject a parse from an earlier
+    // subscriber, or a parse that hit the opcode limit without END.
+    ticket.Begin(epoch);ticket.Seal(true);box.Unsubscribe(epoch);
+    epoch=box.Subscribe();CHECK(epoch);
+    auto clipped_frame=[&](std::uint64_t id){
+        SceneFrame candidate(id,0,0,0,0,1,1,true,ticket.Take(epoch));
+        candidate.Plane(Bitmap{},false);
+        candidate.Materials(palette,colors,luma,gamma,sheet,SheetBytes,sheet,SheetBytes);
+        candidate.PolygonBeforeProjection(clipped,2,1);
+        candidate.Plane(Bitmap{true},true);return candidate.Finish();
+    };
+    CHECK(!clipped_frame(37));
+    ticket.Begin(epoch);ticket.Seal(false);CHECK(!clipped_frame(38));
+    CHECK(!box.Acquire(epoch,std::chrono::seconds(5)));
+    ticket.Begin(epoch);ticket.Seal(true);CHECK(clipped_frame(39));
+    CHECK(!clipped_frame(40));
+    live=box.Acquire(epoch,std::chrono::seconds(5));CHECK(live&&live->frame==39);
     box.Unsubscribe(epoch);return 0;
 }

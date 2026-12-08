@@ -91,25 +91,27 @@ def patch_video(original):
         "\t\t\traster->model2vr_preclip.Capture(object, NumVerts, float_to_zval(zvalue, raster->z_adjust),\n"
         "\t\t\t\traster->cur_window, raster->viewport, raster->center[raster->center_sel], raster->model2vr_active_source);")
     s=replace_once(s,"void model2_state::render_frame_start()\n{",
-        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) m_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n"
+        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) { m_raster->model2vr_preclip.Invalidate(); m_raster->model2vr_geometry_ticket.Invalidate(); }\n\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n"
         "#ifdef _WIN32\n\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().InvalidateTimeline();\n#endif\n}\n\n"
         "void model2_state::daytona_scene_pause(bool paused)\n{\n"
         "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().SetPaused(paused);\n#else\n\t(void)paused;\n#endif\n"
-        "\tif (m_raster) m_raster->model2vr_preclip.Invalidate();\n"
+        "\tif (m_raster) { m_raster->model2vr_preclip.Invalidate(); m_raster->model2vr_geometry_ticket.Invalidate(); }\n"
         "\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n}\n\n"
         "void model2_state::render_frame_start()\n{")
     s=replace_once(s,"\t/* reset the polygon list index */",
         "#ifdef _WIN32\n"
-        "\tif (std::string_view(machine().system().name) == \"daytona\" && model2vr_mame::DaytonaPreclipEnabled())\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().BeginCapture();\n"
         "#endif\n"
+        "\traster->model2vr_geometry_ticket.Begin(std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
         "\traster->model2vr_preclip.Begin(std::string_view(machine().system().name) == \"daytona\" &&\n"
         "\t\tmodel2vr_mame::DaytonaPreclipEnabled() ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0);\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") model2vr_mame::DaytonaCameraObservations().Begin(machine().time().seconds());\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
         "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"
+        "\tm_raster->model2vr_geometry_ticket.Seal(end_code);\n"
         "\tm_raster->model2vr_preclip.Seal(end_code);\n"
         "\tif (model2vr_mame::DaytonaCameraObservations().Active()) {\n"
         "\t\tconst auto t=machine().time();\n"
@@ -130,12 +132,13 @@ def patch_video(original):
     # Only complete visible screen updates may publish a live VR scene.
     # Partial updates still retain original desktop and optional trace behavior.
     s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
-        'std::string_view(machine().system().name) == "daytona" && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()));\n\tmodel2vr_trace.Plane(bitmap, false);')
+        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()));\n\tmodel2vr_trace.Plane(bitmap, false);')
     # Admission must precede SceneFrame construction; recheck at export.
     s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
         "#endif\n"
+        "\tconst bool daytona_geometry_ready = m_raster->model2vr_geometry_ticket.Take(model2vr_mame::DaytonaScenes().ProducerEpoch());\n"
         "\tmodel2vr_mame::SceneFrame model2vr_trace(")
     # Test-mode and already-rendered branches bypass UsePreclip entirely.
     # Consume the unowned stage at the real screen-update boundary as well.
@@ -154,7 +157,8 @@ def patch_header(original):
         '#include "model2vr_geometry_source.hpp"\n#include "daytona_preclip_stage.hpp"')
     s=replace_once(s,"\tmodel2vr_mame::GeometrySource model2vr_active_source{};",
         "\tmodel2vr_mame::GeometrySource model2vr_active_source{};\n"
-        "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;")
+        "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;\n"
+        "\tmodel2vr_mame::DaytonaGeometryTicket model2vr_geometry_ticket;")
     s=replace_once(s,"\tvoid render_frame_start();",
         "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();\n"
         "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_exit();\n\tvoid daytona_wheel_postload();")

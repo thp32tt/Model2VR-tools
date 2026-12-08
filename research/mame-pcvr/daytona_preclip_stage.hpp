@@ -12,6 +12,24 @@ inline bool DaytonaPreclipEnabled() noexcept {
     }();
     return enabled;
 }
+// Both ordinary clipped geometry and optional preclip geometry belong to
+// the parse that created them, not to the later screen-update callback.
+// Consume at every screen boundary, including partial/test-mode updates.
+class DaytonaGeometryTicket {
+    std::uint64_t epoch_=0;
+    bool sealed_=false;
+public:
+    void Invalidate() noexcept {epoch_=0;sealed_=false;}
+    void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;}
+    void Seal(bool complete) noexcept {
+        if(!complete||!epoch_){Invalidate();return;}
+        sealed_=true;
+    }
+    bool Take(std::uint64_t epoch) noexcept {
+        const bool ready=epoch&&epoch==epoch_&&sealed_;
+        Invalidate();return ready;
+    }
+};
 // Per geometrizer parse, independent of the original raster list. Capture
 // only polygons that passed original hardware culling, before its four
 // screen-plane clips. Never modify desktop geometry or ordering.
