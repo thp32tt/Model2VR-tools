@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")
+    assert b"capture_camera_markers\t2\ncapture_camera_marker\t4\t0\t1\ncapture_camera_marker\t8\t0\t1\n" in run(v4).replace(b"\r\n",b"\n")
     scoped = run(v4, args=("--camera-window", "4", "50"))
     assert b"camera_window\t4\t6\t7" in scoped
     rows = scoped.replace(b"\r\n", b"\n").split(b"row\tepoch\tsec\tatto\tevent\tchannel\tvalue\tsource\n")[1].splitlines()
