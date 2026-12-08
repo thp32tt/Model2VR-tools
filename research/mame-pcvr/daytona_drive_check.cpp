@@ -138,6 +138,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     if(version>=4){
         std::cout<<"camera_parse\trow\tepoch\tsec\tatto\n";
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
+        std::cout<<"capture_camera_markers\t"<<camera.size()<<'\n';
+        for(const auto& o:camera)std::cout<<"capture_camera_marker\t"<<o.channel<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
         std::cout<<"Camera marker links only within the same launch; missing markers do not imply missing geometry\n";
     }
     if(camera_parse){

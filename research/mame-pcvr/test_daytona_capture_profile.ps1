@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -275,6 +275,15 @@ try {
     if ((Compare-DaytonaCameraEvidence $cameraNative $cameraSummary) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial camera capture mislabeled' }
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaCameraTerminal $log 'complete')) { throw 'Malformed camera log admitted' }
+    $linkCamera=@("capture_records`t2","capture_native_epochs`t1","capture_parse`t1`t3`t4","capture_parse`t61`t0`t5")
+    $linkDrive=@("version`t4","capture_camera_markers`t2","capture_camera_marker`t1`t3`t4","capture_camera_marker`t61`t0`t5")
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'MATCHED_MARKERS') { throw 'Exact camera links rejected' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t61`t0`t5")) -cne 'PARTIAL_MARKERS') { throw 'Partial camera links mislabeled' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t0")) -cne 'NO_MARKERS') { throw 'Missing marker evidence mislabeled' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t61`t0`t6")) -cne 'MISMATCH') { throw 'Timestamp mismatch hidden' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t2`t3`t4")) -cne 'MISMATCH') { throw 'Unknown parse hidden' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("capture_camera_marker`t61`t0`t5"))) -cne 'UNKNOWN') { throw 'Duplicate marker admitted' }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera @()) -cne 'UNKNOWN') { throw 'Missing structural drive report admitted' }
     # Drive terminal report distinguishes a real early exit from a trace
     # with recorded rows. The native log alone never establishes integrity.
     $driveTerminal='Daytona drive timeline: EXIT_BEFORE_START, rows=0 (raw evidence; no torque)'

@@ -149,6 +149,43 @@ function Compare-DaytonaCameraEvidence($Native,[object[]]$Report) {
     if ($Native.Status -ceq 'SEALED_PREFIX') { return 'AGREES_SEALED_METADATA' }
     return 'AGREES_PARTIAL_PREFIX_ONLY'
 }
+# Compare separately validated structural records from this launch.
+# Camera and drive epochs are distinct; compare exact parse ID and timestamps.
+function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
+    $counts=@($Camera | Where-Object { $_.ToString().StartsWith("capture_records`t",[StringComparison]::Ordinal) })
+    $epochs=@($Camera | Where-Object { $_.ToString().StartsWith("capture_native_epochs`t",[StringComparison]::Ordinal) })
+    $versions=@($Drive | Where-Object { $_.ToString().StartsWith("version`t",[StringComparison]::Ordinal) })
+    $markers=@($Drive | Where-Object { $_.ToString().StartsWith("capture_camera_markers`t",[StringComparison]::Ordinal) })
+    if ($counts.Count -ne 1 -or $epochs.Count -ne 1 -or $epochs[0] -cne "capture_native_epochs`t1" -or
+        $versions.Count -ne 1 -or $versions[0] -cne "version`t4" -or $markers.Count -ne 1) { return 'UNKNOWN' }
+    $c=[regex]::Match($counts[0],'\Acapture_records\t([1-9][0-9]{0,2})\z')
+    $d=[regex]::Match($markers[0],'\Acapture_camera_markers\t(0|[1-9][0-9]{0,2})\z')
+    if (!$c.Success -or !$d.Success) { return 'UNKNOWN' }
+    $n=[int]$c.Groups[1].Value; $m=[int]$d.Groups[1].Value
+    if ($n -gt 600 -or $m -gt 600) { return 'UNKNOWN' }
+    $index=@{}; $seen=@{}
+    foreach ($pair in @(@{Lines=$Camera;Prefix='capture_parse';Expected=$n;Map=$index},
+                        @{Lines=$Drive;Prefix='capture_camera_marker';Expected=$m;Map=$seen})) {
+        $prefix=$pair.Prefix
+        $rows=@($pair.Lines | Where-Object { $_.ToString().StartsWith(($prefix+"`t"),[StringComparison]::Ordinal) })
+        if ($rows.Count -ne $pair.Expected) { return 'UNKNOWN' }
+        $prior=[long]0
+        foreach ($row in $rows) {
+            $match=[regex]::Match($row,('\A'+$prefix+'\t([1-9][0-9]{0,18})\t(0|[1-9][0-9]{0,18})\t(0|[1-9][0-9]{0,17})\z'))
+            if (!$match.Success) { return 'UNKNOWN' }
+            try { $id=[long]$match.Groups[1].Value; $sec=[long]$match.Groups[2].Value } catch { return 'UNKNOWN' }
+            if ($id -le $prior) { return 'UNKNOWN' }
+            $prior=$id
+            $pair.Map.Add($id,($match.Groups[2].Value+"`t"+$match.Groups[3].Value))
+        }
+    }
+    foreach ($id in $seen.Keys) {
+        if (!$index.ContainsKey($id) -or $index[$id] -cne $seen[$id]) { return 'MISMATCH' }
+    }
+    if ($m -eq 0) { return 'NO_MARKERS' }
+    if ($m -eq $n) { return 'MATCHED_MARKERS' }
+    return 'PARTIAL_MARKERS'
+}
 # Native drive status is distinct from structural trace validation. A missing
 # or malformed report is UNKNOWN; an early exit is not a successful capture.
 function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
@@ -626,6 +663,7 @@ try {
             }
         } catch { Write-Warning "Drive terminal report unavailable: $_" }
         $driveAgreement='UNKNOWN'
+        $validatedDriveReport=@()
         $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
         if (Test-Path -LiteralPath $timeline -PathType Leaf) {
             $previousPreference=$ErrorActionPreference
@@ -638,6 +676,7 @@ try {
                     $driveReport | ForEach-Object { $_.ToString() } |
                         Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
                     $driveAgreement=Compare-DaytonaDriveEvidence $driveTerminal $driveReport
+                    $validatedDriveReport=$driveReport
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
                     Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
                 } else {
@@ -692,6 +731,12 @@ try {
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt') -Encoding UTF8 -ErrorAction Stop
             if ($cameraAgreement -ceq 'MISMATCH') { Write-Warning 'Native camera report disagrees with structural trace; preserve both.' }
         } catch { Write-Warning "Camera agreement report unavailable: $_" }
+        try {
+            $linkStatus=Compare-DaytonaCameraDriveLinks $cameraReport $validatedDriveReport
+            @("status=$linkStatus",'scope=same_launch_structural_parse_and_timestamp_only_not_hardware_pass') |
+                Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt') -Encoding UTF8 -ErrorAction Stop
+            if ($linkStatus -ceq 'MISMATCH') { Write-Warning 'Camera and drive marker timestamps or parse IDs disagree; preserve both.' }
+        } catch { Write-Warning "Camera-drive link report unavailable: $_" }
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
