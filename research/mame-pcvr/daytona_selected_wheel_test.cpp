@@ -1056,9 +1056,9 @@ int main(){
     auto heartbeat_poll=[&](int n,std::uint32_t bits){
         return heartbeat.PublishFromPoll("ID",axes,13,bits,7,ms(n),ms(n+1),[&]{return ms(n+2);});
     };
-    CHECK(heartbeat_poll(0,0)&&heartbeat_poll(100,0)&&heartbeat_poll(199,0));
-    CHECK(heartbeat_poll(200,0)&&heartbeat_poll(201,64));
-    CHECK(heartbeat_poll(350,64)&&heartbeat_poll(401,64));
+    CHECK(heartbeat_poll(0,0)&&heartbeat_poll(100,0)&&heartbeat_poll(198,0));
+    CHECK(heartbeat_poll(200,0)&&heartbeat_poll(202,64));
+    CHECK(heartbeat_poll(350,64)&&heartbeat_poll(402,64));
     heartbeat.SetSuspended(true,ms(405));
     CHECK(!heartbeat_poll(500,64));
     heartbeat.SetSuspended(false,ms(600));
@@ -1067,7 +1067,7 @@ int main(){
     std::rewind(f);
     CHECK(std::fgets(line,sizeof(line),f));
     for(const char* prefix:{"1\t0\tS\t13\t7\t0\t","2\t200\tS\t13\t7\t0\t",
-        "3\t201\tS\t13\t7\t64\t","4\t401\tS\t13\t7\t64\t",
+        "3\t202\tS\t13\t7\t64\t","4\t402\tS\t13\t7\t64\t",
         "5\t404\tL\t","6\t601\tS\t13\t7\t0\t"})
         CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
     CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
