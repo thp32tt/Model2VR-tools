@@ -31,6 +31,9 @@ class DaytonaGeometryTicket {
 public:
     using Clock=DaytonaGeometryClock;
     void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};camera_parse_=0;}
+    // A successfully written sample must have exactly one terminal disposition:
+    // screen callback, or explicit retirement by a newer parse/lifecycle boundary.
+    std::uint64_t RetireCameraParse() noexcept {const auto id=camera_parse_;Invalidate();return id;}
     void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;state_=State::Parsing;}
     void Seal(bool complete,Clock::time_point now=Clock::now()) noexcept {
         // A repeated seal cannot revive an incomplete or consumed parse,

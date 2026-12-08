@@ -107,6 +107,35 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),link_file)&&std::strcmp(line,"DaytonaVR camera screen: parse=10 frame=21 sec=4 atto=5 geometry=2 full=1 published=0 forwarded=0\n")==0);
     CHECK(std::fgets(line,sizeof(line),link_file)&&std::strcmp(line,"DaytonaVR camera screen: parse=15 frame=22 sec=4 atto=6 geometry=5 full=0 published=0 forwarded=0\n")==0);
     CHECK(!std::fgets(line,sizeof(line),link_file));std::fclose(link_file);
+    // A camera sample overwritten before screen_update has one terminal
+    // retirement, never a link on the next parse or another lifecycle event.
+    using Retire=DaytonaCameraRetireReason;
+    ticket.Begin(0);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(16));
+    CHECK(ticket.RetireCameraParse()==16&&!ticket.RetireCameraParse());
+    CHECK(ticket.TakeAdmission(0,ts).outcome==Outcome::NoParse);
+    ticket.Begin(3);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(17));
+    CHECK(ticket.TakeAdmission(3,ts).camera_parse==17&&!ticket.RetireCameraParse());
+    ticket.Begin(3);ticket.Seal(false,ts);CHECK(!ticket.AttachCameraParse(18));
+    CHECK(!ticket.RetireCameraParse());
+    std::FILE* retire_file=std::tmpfile();CHECK(retire_file);
+    CHECK(!WriteDaytonaCameraRetirement(retire_file,0,Retire::NewParse,4,7));
+    CHECK(!WriteDaytonaCameraRetirement(retire_file,19,static_cast<Retire>(9),4,7));
+    CHECK(WriteDaytonaCameraRetirement(retire_file,16,Retire::NewParse,4,7));
+    CHECK(WriteDaytonaCameraRetirement(retire_file,18,Retire::ResetOrLoad,4,8));
+    CHECK(WriteDaytonaCameraRetirement(retire_file,19,Retire::PauseBoundary,4,9));
+    std::rewind(retire_file);
+    CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=16 sec=4 atto=7 reason=new_parse\n")==0);
+    CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=18 sec=4 atto=8 reason=reset_or_load\n")==0);
+    CHECK(std::fgets(line,sizeof(line),retire_file)&&std::strcmp(line,"DaytonaVR camera retire: parse=19 sec=4 atto=9 reason=pause_boundary\n")==0);
+    CHECK(!std::fgets(line,sizeof(line),retire_file));std::fclose(retire_file);
+    struct FakeTime{int seconds()const{return 4;}int attoseconds()const{return 10;}};
+    unsigned reads=0;
+    RetireDaytonaGeometry(ticket,Retire::NewParse,[&](){++reads;return FakeTime{};});
+    CHECK(!reads);
+    ticket.Begin(0);ticket.Seal(true,ts);CHECK(ticket.AttachCameraParse(20));
+    RetireDaytonaGeometry(ticket,Retire::PauseBoundary,[&](){++reads;return FakeTime{};});
+    RetireDaytonaGeometry(ticket,Retire::ResetOrLoad,[&](){++reads;return FakeTime{};});
+    CHECK(reads==1&&!ticket.TakeAdmission(0,ts).camera_parse);
     DaytonaPreclipStage stage;
     Object o;int viewport[4]{0,0,496,384},center[2]{248,192};
     float m[12]{1,0,0,0,1,0,0,0,1,0,0,0};

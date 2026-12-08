@@ -101,6 +101,9 @@ jobs:
           grep -F 'model2vr_geometry_ticket.Seal(end_code)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_geometry_ticket.TakeAdmission(daytona_screen_epoch)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_geometry_ticket.Begin(daytona_parse_epoch)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::ResetOrLoad' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
+          grep -F 'RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch)' /tmp/daytona-mame/src/mame/sega/model2_v.cpp
           grep -F 'model2vr_geometry_ticket.AttachCameraParse(camera.LastSealedParse())' /tmp/daytona-mame/src/mame/sega/model2_v.cpp

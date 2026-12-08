@@ -102,6 +102,27 @@ inline bool WriteDaytonaCameraScreenLink(std::FILE* file,const DaytonaGeometryAd
         static_cast<long long>(sec),static_cast<long long>(atto),unsigned(admission.outcome),
         unsigned(full),unsigned(published),unsigned(forwarded))>=0;
 }
+enum class DaytonaCameraRetireReason { NewParse, ResetOrLoad, PauseBoundary };
+inline bool WriteDaytonaCameraRetirement(std::FILE* file,std::uint64_t id,
+    DaytonaCameraRetireReason reason,std::int64_t sec,std::int64_t atto) noexcept {
+    if(!file||!id)return false;
+    const char* why=nullptr;
+    switch(reason){
+    case DaytonaCameraRetireReason::NewParse: why="new_parse";break;
+    case DaytonaCameraRetireReason::ResetOrLoad: why="reset_or_load";break;
+    case DaytonaCameraRetireReason::PauseBoundary: why="pause_boundary";break;
+    }
+    if(!why)return false;
+    return std::fprintf(file,"DaytonaVR camera retire: parse=%llu sec=%lld atto=%lld reason=%s\n",
+        static_cast<unsigned long long>(id),static_cast<long long>(sec),static_cast<long long>(atto),why)>=0;
+}
+// The clock callback is lazy: no time sampling or output in ordinary operation
+// without a pending successfully written camera record. Retire before mutation.
+template<class Time> void RetireDaytonaGeometry(DaytonaGeometryTicket& ticket,
+    DaytonaCameraRetireReason reason,Time&& now) noexcept {
+    const auto id=ticket.RetireCameraParse();
+    if(id){const auto t=now();WriteDaytonaCameraRetirement(stderr,id,reason,t.seconds(),t.attoseconds());}
+}
 class SceneFrame {
 public:
     SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false,
