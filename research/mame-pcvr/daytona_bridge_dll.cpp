@@ -19,7 +19,18 @@ std::atomic<bool> stop_requested{false};
 void Run(std::optional<DaytonaViewProfile> profile) noexcept {
     try{
         DaytonaXrRuntime runtime(box);
-        if(!(profile?runtime.Open(*profile):runtime.OpenMenuOnly())){status.store(DAYTONA_BRIDGE_ERROR);return;}
+        if(!(profile?runtime.Open(*profile,&stop_requested):runtime.OpenMenuOnly(&stop_requested))){
+            if(runtime.StartupCancelled()){
+                std::cerr<<"DaytonaVR: XR startup cancelled before session begin\n";
+                status.store(DAYTONA_BRIDGE_STOPPED);
+            }else status.store(DAYTONA_BRIDGE_ERROR);
+            return;
+        }
+        // A stop after the last Open checkpoint still precedes settings I/O
+        // and any READY handling. No running session needs draining yet.
+        if(stop_requested.load()){
+            runtime.Close();status.store(DAYTONA_BRIDGE_STOPPED);return;
+        }
         // Remain STARTING until the first actual READY/begin-session and
         // scene ownership. Do not make MAME capture scenes for an idle XR.
         bool exiting=false;

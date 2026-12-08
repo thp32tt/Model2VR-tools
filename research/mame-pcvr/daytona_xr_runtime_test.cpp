@@ -42,6 +42,18 @@ int main(){
     boundary.Dispatch(true,flat,visible,controls);if(!visible)return 7;
     boundary.Invalidate();boundary.Dispatch(false,flat,visible,controls);
     if(visible||denied!=2)return 8;
+    std::atomic<bool> stop{false};
+    if(!DaytonaMayBeginSession(false,nullptr)||!DaytonaMayBeginSession(false,&stop)||
+       DaytonaMayBeginSession(true,&stop))return 11;
+    stop.store(true);
+    if(DaytonaMayBeginSession(false,&stop))return 12;
+    // A pre-cancelled real Open must return before contacting a runtime.
+    DaytonaSceneMailbox cancelled_box;
+    DaytonaXrRuntime cancelled(cancelled_box);
+    if(cancelled.OpenMenuOnly(&stop)||!cancelled.StartupCancelled()||cancelled.SceneReady()||
+       cancelled.MenuReady()||cancelled_box.ProducerEpoch())return 13;
+    stop.store(false);
+    if(cancelled.OpenMenuOnly()||cancelled.SceneReady()||cancelled.MenuReady())return 14;
     DaytonaSceneMailbox mailbox;
     DaytonaXrRuntime runtime(mailbox);
     if(runtime.Open(DaytonaViewProfile{})||runtime.SceneReady()||runtime.MenuReady()||runtime.MenuAvailable()||runtime.Focused()||runtime.RequestRecenter()||

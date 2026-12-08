@@ -3,6 +3,7 @@
 #include "daytona_xr_frame.hpp"
 #include <dxgi1_2.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <memory>
 #include <iostream>
@@ -60,6 +61,10 @@ public:
 inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exiting,std::uint64_t epoch,bool menu_only=false) noexcept {
     return !menu_only&&running&&!events_pending&&!exiting&&!epoch;
 }
+// READY is not permission to start a session once cancellation was observed.
+inline bool DaytonaMayBeginSession(bool exiting,const std::atomic<bool>* stop_requested) noexcept {
+    return !exiting&&!(stop_requested&&stop_requested->load());
+}
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
     std::thread::id owner_=std::this_thread::get_id();
@@ -69,7 +74,7 @@ class DaytonaXrRuntime {
     XrSpace local_=XR_NULL_HANDLE,view_=XR_NULL_HANDLE;
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
-    bool menu_only_=false,exclusive_menu_=false,last_menu_submitted_=false;
+    bool menu_only_=false,exclusive_menu_=false,last_menu_submitted_=false,startup_cancelled_=false;
     DaytonaFlatLayers flat_layers_=DaytonaFlatLayers::Both;
     DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
@@ -160,7 +165,7 @@ class DaytonaXrRuntime {
         // incompatible, aliased or wrong-device runtime eye images.
         return DaytonaXrTargetPairValid(targets_,device_.Get());
     }
-    bool Poll(){
+    bool Poll(const std::atomic<bool>* stop_requested){
         // Never submit using stale lifecycle/space state if a bounded poll
         // pass stops before the runtime reports an empty event queue.
         events_pending_=true;
@@ -196,7 +201,9 @@ class DaytonaXrRuntime {
             case DaytonaSessionAction::Begin:{
                 // A late READY after an explicit shutdown must never create
                 // a new producer epoch. The session is not running here.
-                if(exit_requested_){RevokeScene();exit_=true;return true;}
+                if(!DaytonaMayBeginSession(exit_requested_||exit_,stop_requested)){
+                    RevokeScene();exit_requested_=true;exit_=true;return true;
+                }
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
@@ -226,8 +233,15 @@ public:
     DaytonaXrRuntime& operator=(const DaytonaXrRuntime&)=delete;
     ~DaytonaXrRuntime(){Close();}
 private:
-    bool OpenInternal(const DaytonaViewProfile* p){
+    // Cancellation is not an XR failure. Destroy partial startup resources
+    // on the same owner; do not begin a session just to drain it.
+    bool CancelStartup(const std::atomic<bool>* stop_requested){
+        if(DaytonaMayBeginSession(false,stop_requested))return false;
+        startup_cancelled_=true;Close();return true;
+    }
+    bool OpenInternal(const DaytonaViewProfile* p,const std::atomic<bool>* stop_requested){
         if(!Owner()||instance_||error_||exit_||(p&&!ValidateView(*p)))return false;
+        if(CancelStartup(stop_requested))return false;
         menu_only_=p==nullptr;
         if(p)profile_=*p;
         try{
@@ -247,7 +261,9 @@ private:
             ii.applicationInfo.applicationVersion=1;ii.applicationInfo.engineVersion=1;
             ii.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
             ii.enabledExtensionCount=1;ii.enabledExtensionNames=extensions;
+            if(CancelStartup(stop_requested))return false;
             if(XR_FAILED(xrCreateInstance(&ii,&instance_)))return Fail();
+            if(CancelStartup(stop_requested))return false;
             XrSystemGetInfo si{XR_TYPE_SYSTEM_GET_INFO};si.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
             if(XR_FAILED(xrGetSystem(instance_,&si,&system_)))return Fail();
             if(XR_FAILED(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&n,nullptr))||!n||n>64)return Fail();
@@ -255,18 +271,22 @@ private:
             if(XR_FAILED(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,n,&n,modes.data()))||n>modes.size())return Fail();
             modes.resize(n);
             if(std::find(modes.begin(),modes.end(),XR_ENVIRONMENT_BLEND_MODE_OPAQUE)==modes.end()||!CreateGraphics())return Fail();
+            if(CancelStartup(stop_requested))return false;
             XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};binding.device=device_.Get();
             XrSessionCreateInfo ci{XR_TYPE_SESSION_CREATE_INFO};ci.next=&binding;ci.systemId=system_;
             if(XR_FAILED(xrCreateSession(instance_,&ci,&session_)))return Fail();
+            if(CancelStartup(stop_requested))return false;
             XrReferenceSpaceCreateInfo ref{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
             ref.poseInReferenceSpace.orientation.w=1;
             ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL;
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&local_)))return Fail();
             ref.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
             if(XR_FAILED(xrCreateReferenceSpace(session_,&ref,&view_)))return Fail();
+            if(CancelStartup(stop_requested))return false;
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
                !(menu_only_?SelectColorFormat(props.graphicsProperties):CreateTargets(props.graphicsProperties)))return Fail();
+            if(CancelStartup(stop_requested))return false;
             // Single-layer runtimes can still present F11 by temporarily
             // replacing the game projection with the settings quad.
             exclusive_menu_=!menu_only_&&props.graphicsProperties.maxLayerCount==1;
@@ -282,6 +302,7 @@ private:
                 if(!renderer_->Initialize())return Fail();
                 live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
             }
+            if(CancelStartup(stop_requested))return false;
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
             if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
                 std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName
@@ -304,8 +325,9 @@ private:
         }catch(...){return Fail();}
     }
 public:
-    bool Open(const DaytonaViewProfile& p){return OpenInternal(&p);}
-    bool OpenMenuOnly(){return OpenInternal(nullptr);}
+    bool Open(const DaytonaViewProfile& p,const std::atomic<bool>* stop_requested=nullptr){return OpenInternal(&p,stop_requested);}
+    bool OpenMenuOnly(const std::atomic<bool>* stop_requested=nullptr){return OpenInternal(nullptr,stop_requested);}
+    bool StartupCancelled()const noexcept{return Owner()&&startup_cancelled_;}
     // Instance/session creation alone is not readiness. Only a running
     // game session with an owned scene epoch may request live producer work.
     bool SceneReady()const{return !menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_&&epoch_!=0;}
@@ -338,7 +360,7 @@ public:
     DaytonaRuntimeTick Tick(bool flat_tiles=false,bool show_menu=false,const DaytonaFrameControls& controls={},
         const std::atomic<bool>* stop_requested=nullptr){
         if(!Owner()||!instance_||(!menu_only_&&!live_)||error_)return DaytonaRuntimeTick::Error;
-        if(!Poll())return DaytonaRuntimeTick::Error;
+        if(!exit_&&!Poll(stop_requested))return DaytonaRuntimeTick::Error;
         // No fresh producer epoch on a lost device, including idle/menu-only sessions.
         if(!exit_&&!DaytonaXrGraphicsHealthy(context_.Get())){Fail();return DaytonaRuntimeTick::Error;}
         if(stop_requested&&stop_requested->load()&&!exit_&&!exit_requested_){
