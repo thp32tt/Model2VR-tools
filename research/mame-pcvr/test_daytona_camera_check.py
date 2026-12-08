@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as tmp:
     def cli(*args, expected=0):
         p = subprocess.run([str(exe), *map(str, args)], capture_output=True)
         assert p.returncode == expected, (args, p.returncode, p.stdout, p.stderr)
-        return p.stdout
+        # MSVC CRT writes CRLF on stdout; normalize only line endings, not fields.
+        return p.stdout.replace(b"\r\n", b"\n")
     assert b"LEGACY_DEPTH_ONLY\tNA\tNA\tNA\tNA\t-1\t8" in cli("--bounds", trace)
     v2 = raw.replace("M2CAMERA1", "M2CAMERA2").replace("\t-1\t8\n", "\t-1\t8\t-480\t240\t-500\t750\n").replace("\t-1\t5\n", "\t-1\t5\t-4\t3\t-6\t7\n")
     trace.write_bytes(v2.encode())
