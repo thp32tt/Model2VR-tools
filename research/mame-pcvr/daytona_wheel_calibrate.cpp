@@ -160,13 +160,19 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
     constexpr std::array<bool SelectedWheelProfile::*,4> flags{{
         &SelectedWheelProfile::steering_center_rearm,&SelectedWheelProfile::pedals_release_rearm,
         &SelectedWheelProfile::shifter_neutral_rearm,&SelectedWheelProfile::paddle_release_rearm}};
-    std::array<unsigned,4> blocked{};
+    std::array<unsigned,4> blocked{},segment_blocked{};
+    std::ostringstream segment_details;
+    segment_details.imbue(std::locale::classic());
     const auto flush=[&](){
         if(!live)return;
         std::cout<<segment<<'\t'<<live<<'\t'<<eligible<<'\t'<<first<<'\t'
             <<(eligible?"ELIGIBLE_OBSERVED":"NO_ELIGIBLE_OBSERVATION")<<'\n';
         total_unmapped+=live-mapped;
         total_interlocked+=mapped-eligible;
+        segment_details<<segment<<'\t'<<live-mapped<<'\t'<<mapped-eligible;
+        for(const auto n:segment_blocked)segment_details<<'\t'<<n;
+        segment_details<<'\n';
+        segment_blocked={};
         ++total;live=eligible=first=mapped=0;
     };
     for(std::size_t i=0;i<t.rows.size();++i){
@@ -182,7 +188,7 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
             ++mapped;
             for(std::size_t k=0;k<flags.size();++k)if(profile.*flags[k]){
                 auto single=mapping;single.*flags[k]=true;
-                if(!RearmObservation(t,r,single))++blocked[k];
+                if(!RearmObservation(t,r,single)){++blocked[k];++segment_blocked[k];}
             }
         }
     }
@@ -193,7 +199,9 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<"rearm_steering_blocked_rows\t"<<blocked[0]<<'\n'
         <<"rearm_pedals_blocked_rows\t"<<blocked[1]<<'\n'
         <<"rearm_shifter_blocked_rows\t"<<blocked[2]<<'\n'
-        <<"rearm_paddles_blocked_rows\t"<<blocked[3]<<'\n';
+        <<"rearm_paddles_blocked_rows\t"<<blocked[3]<<'\n'
+        <<"segment_rejections\tprofile_mapping\tinterlock\tsteering\tpedals\tshifter\tpaddles\n"
+        <<segment_details.str();
     Require(bool(std::cout),"rearm observation report write failed");
 }
 double Deadzone(const std::string& text){

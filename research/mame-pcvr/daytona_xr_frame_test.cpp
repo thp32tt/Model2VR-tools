@@ -35,6 +35,7 @@ static bool tracked=true,fail_right=false,anchor_tracked=true,flip_fov=false;
 static unsigned anchor_locates=0;
 static float eye_half_gap=.032f;
 static bool invalid_view_pose=false,fail_locate=false;
+static bool malformed_view_type=false,malformed_view_state=false,malformed_anchor_type=false;
 static unsigned locate_view_count=2;
 static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true,fail_end=false;
@@ -52,6 +53,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpa
     ++anchor_locates;
     if(cancel_on_call==14)cancel_frame.store(true);
     if(t!=123)return XR_ERROR_VALIDATION_FAILURE;
+    if(malformed_anchor_type)l->type=XR_TYPE_UNKNOWN;
     l->locationFlags=anchor_tracked?15:3;
     l->pose={{0,0,0,1},{0,1.5f,0}};
     return XR_SUCCESS;
@@ -73,6 +75,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i
     if(lose_graphics_on_call==3)graphics_lost=true;
     if(fail_locate||i->displayTime!=123||i->space!=space||cap!=2)return XR_ERROR_VALIDATION_FAILURE;
     *n=locate_view_count;s->viewStateFlags=tracked?15:3;
+    if(malformed_view_state)s->type=XR_TYPE_UNKNOWN;
+    if(malformed_view_type)v[1].type=XR_TYPE_UNKNOWN;
     for(unsigned e=0;e<2;++e){
         v[e].pose.orientation.w=invalid_view_pose?0.0f:1.0f;
         v[e].pose.position={e==0?-eye_half_gap:eye_half_gap,1.5f,0};
@@ -491,6 +495,13 @@ int main(){
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
     locate_view_count=2;
+    for(auto* malformed:{&malformed_view_type,&malformed_view_state}){
+        *malformed=true;count=0;quad_submitted=true;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+            DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::SessionError);
+        CHECK(count==4&&submitted==0&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
+        *malformed=false;
+    }
     cancel_frame.store(false);cancel_on_call=3;count=0;quad_submitted=true;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),true,true,&cancel_frame,&menu_tracking,
         DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::Empty);
@@ -607,10 +618,18 @@ int main(){
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(lost_schedule.Due(123)&&count==7&&submitted==1);
     eye_half_gap=.032f;invalid_view_pose=true;count=0;
+    const auto before_bad_view=anchor_locates;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
-    CHECK(lost_schedule.Due(123)&&count==7&&submitted==1);
+    CHECK(lost_schedule.Due(123)&&count==7&&submitted==1&&anchor_locates==before_bad_view);
     invalid_view_pose=false;
+    for(auto* malformed:{&malformed_view_type,&malformed_view_state,&malformed_anchor_type}){
+        *malformed=true;anchor_tracked=true;count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+            space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::SessionError);
+        CHECK(count==4&&submitted==0&&lost_schedule.Due(123));
+        *malformed=false;
+    }
     // Valid tracking flags with a stereo separation outside the existing
     // game renderer's admission range must expose a distinct actual F11
     // reason. Do not commit recenter or acquire either game eye.

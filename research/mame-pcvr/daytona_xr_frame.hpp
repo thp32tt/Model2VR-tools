@@ -133,6 +133,9 @@ inline DaytonaMenuTracking DaytonaObservedEyeGap(const std::array<DaytonaEye,2>&
 }
 // The same raw runtime observation is used in both game and menu-only
 // frames. It does not depend on a valid or committed game anchor.
+inline bool DaytonaLocatedViewsValid(const XrViewState& state,const std::array<XrView,2>& views) noexcept {
+    return state.type==XR_TYPE_VIEW_STATE&&views[0].type==XR_TYPE_VIEW&&views[1].type==XR_TYPE_VIEW;
+}
 inline DaytonaMenuTracking DaytonaRawViewGap(const std::array<XrView,2>& views){
     const XrPosef identity{{0,0,0,1},{0,0,0}};
     std::array<DaytonaEye,2> eyes{};
@@ -152,7 +155,8 @@ inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession sessio
     XrViewState vs{XR_TYPE_VIEW_STATE};std::array<XrView,2> views{};
     for(auto& v:views)v.type=XR_TYPE_VIEW;
     std::uint32_t n=0;
-    if(xr.locate(session,&li,&vs,2,&n,views.data())!=XR_SUCCESS||n!=2)return false;
+    if(xr.locate(session,&li,&vs,2,&n,views.data())!=XR_SUCCESS||n!=2||
+       !DaytonaLocatedViewsValid(vs,views))return false;
     observation.status=DaytonaMenuTrackingStatus::Unavailable;
     constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
         XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
@@ -341,7 +345,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     if(xr.locate(session,&li,&vs,2,&n,views.data())!=XR_SUCCESS)return end(false,DaytonaXrResult::SessionError);
     constexpr XrViewStateFlags required=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT|
         XR_VIEW_STATE_POSITION_TRACKED_BIT|XR_VIEW_STATE_ORIENTATION_TRACKED_BIT;
-    if(n!=2)return end(false,DaytonaXrResult::SessionError);
+    if(n!=2||!DaytonaLocatedViewsValid(vs,views))return end(false,DaytonaXrResult::SessionError);
     // Stop may arrive inside LocateViews. Do not start another runtime
     // locate or mutate recenter state after the owner has been cancelled.
     if(cancelled())return end(false,DaytonaXrResult::Empty);
@@ -353,7 +357,11 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // Valid runtime eyes remain observable even if the VIEW-space anchor
     // locate fails its tracking flags. Keep projection/recenter admission
     // separate from the read-only F11 runtime eye-origin observation.
-    if(show_menu)tracking=DaytonaRawViewGap(views);
+    // Validate the original LOCAL poses and signed FOV before calling a
+    // second native locate. Camera-local subtraction must not hide an
+    // invalid raw pose, or commit recenter from an unusable observation.
+    tracking=DaytonaRawViewGap(views);
+    if(tracking.status!=DaytonaMenuTrackingStatus::Tracked)return tracking_unavailable();
     XrPosef anchor=camera_anchor;
     const bool recenter_due=recenter_pending&&recenter_pending->Due(state.predictedDisplayTime);
     if(recenter_due){
@@ -366,6 +374,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
             return end(false,DaytonaXrResult::SessionError);
         if(cancelled())return end(false,DaytonaXrResult::Empty);
         if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
+        if(location.type!=XR_TYPE_SPACE_LOCATION)return end(false,DaytonaXrResult::SessionError);
         if((location.locationFlags&required_space)!=required_space)return tracking_unavailable();
         anchor=location.pose;
     }
