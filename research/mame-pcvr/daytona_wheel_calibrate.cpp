@@ -261,6 +261,17 @@ template<class Char> int Run(int argc,Char** argv){
             Preview(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
+        // The capture launcher must bind FFB evidence to the exact native
+        // parser result, not a second interpretation of the profile grammar.
+        if(argc==3&&std::filesystem::path(argv[1])=="--describe-selected"){
+            const auto profile=SelectedWheelProfile::Read(std::filesystem::path(argv[2]));
+            Require(profile.mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");
+            const auto hex=DaytonaWheelIdHex(profile.id);
+            Require(!hex.empty(),"invalid selected wheel identity");
+            std::cout<<"DAYTONA_SELECTED1\t"<<hex<<'\t'<<profile.axes[0]<<'\n';
+            Require(bool(std::cout),"selected profile description write failed");
+            return 0;
+        }
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
@@ -329,7 +340,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=36,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] (native creation also accepts both saturation options)");
+        Require(argc>=18&&argc<=36,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] (native creation also accepts both saturation options)");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false,pedals_release_rearm=false,shifter_neutral_rearm=false,steering_center_rearm=false,paddle_release_rearm=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
         std::optional<std::array<double,2>> saturation,steering_saturation;

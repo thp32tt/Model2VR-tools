@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -144,9 +144,28 @@ try {
     # The actual immutable selected steering index is optional for old
     # logs/probe-only devices. When present it must agree with THIS block.
     $selected='DaytonaVR FFB selected steering: index=0 actuator_status=declared'
+    $binding=Convert-DaytonaSelectedBinding @("DAYTONA_SELECTED1`t4578616374204944`t0")
+    if ($binding.Id -cne 'Exact ID' -or $binding.SteeringAxis -ne 0) { throw 'Native selected binding changed' }
+    $unicodeBinding=Convert-DaytonaSelectedBinding @("DAYTONA_SELECTED1`t2020eab0802020`t7")
+    if ($unicodeBinding.Id -cne ('  '+[char]0xAC00+'  ') -or $unicodeBinding.SteeringAxis -ne 7) { throw 'Unicode native binding changed' }
+    foreach ($badBinding in @(
+        @("DAYTONA_SELECTED1`t4578616374204944`t8"),
+        @("DAYTONA_SELECTED1`tff`t0"),
+        @("DAYTONA_SELECTED1`t4578616374204944`t00"),
+        @("DAYTONA_SELECTED1`t4578616374204944`t0 extra"),
+        @("DAYTONA_SELECTED1`t4578616374204944`t0",'unexpected row')
+    )) {
+        $rejected=$false
+        try { $null=Convert-DaytonaSelectedBinding @($badBinding) } catch { $rejected=$true }
+        if (!$rejected) { throw 'Invalid native binding admitted' }
+    }
     @($header,$axis,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
-    $mapped=@(Get-DaytonaFfbObservation $log 'Exact ID')
+    $mapped=@(Get-DaytonaFfbObservation $log $binding.Id $binding.SteeringAxis)
     if ($mapped.Count -ne 11 -or $mapped[4] -cne $selected) { throw 'Selected steering declaration lost' }
+    if (@(Get-DaytonaFfbObservation $log 'Exact ID' 1).Count -ne 0) { throw 'Wrong profile steering slot admitted' }
+    @($header,$axis)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+    if (@(Get-DaytonaFfbObservation $log 'Exact ID' 0).Count -ne 0 -or
+        @(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 10) { throw 'Missing selected slot admitted or probe-only compatibility lost' }
     foreach ($pair in @(
         @{Axis=$axis.Replace('actuator=1','actuator=0'); Selected=$selected.Replace('status=declared','status=not_declared')},
         @{Axis='DaytonaVR FFB axis: index=0 query_failed=0x80004005'; Selected=$selected.Replace('status=declared','status=query_failed')},

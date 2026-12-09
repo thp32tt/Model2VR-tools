@@ -28,6 +28,16 @@ with tempfile.TemporaryDirectory() as tmp:
     expected = ["Measured Device ID", "0 1 2", "-30000 0 30000 1 60000 -60000 -60000 60000", "-1 0 1 -1 -1 -1 -1"]
     assert [s.rstrip() for s in out.read_text().splitlines()] == expected
     run("--validate", out)
+    assert run("--describe-selected", out) == "DAYTONA_SELECTED1\t" + expected[0].encode().hex() + "\t0\n"
+    descriptor_profile = root / "descriptor profile.txt"
+    descriptor_id = "  MOZA R3 \uac00 e\u0301  "
+    descriptor_lines = [descriptor_id, "2 0 1", *expected[2:]]
+    descriptor_profile.write_bytes(("\r\n".join(descriptor_lines)+"\r\n").encode())
+    assert run("--describe-selected", descriptor_profile) == "DAYTONA_SELECTED1\t" + descriptor_id.encode().hex() + "\t2\n"
+    descriptor_profile.write_bytes(("\n".join([descriptor_id, "2 2 1", *expected[2:]])+"\n").encode())
+    assert not run("--describe-selected", descriptor_profile, ok=False)
+    descriptor_profile.write_bytes(b"\xff\n" + ("\n".join(expected[1:])+"\n").encode())
+    assert not run("--describe-selected", descriptor_profile, ok=False)
     preview = run("--preview", trace, out)
     assert "Mapped observations only" in preview
     assert "1\t50\t0\tMAPPED\t32\t32\t32\t0" in preview

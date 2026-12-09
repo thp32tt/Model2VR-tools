@@ -393,6 +393,7 @@ $managed=@(
 )
 $saved=@{}
 $captureProfileHashes=@{}
+$selectedBinding=$null
 # Static profiles used for a capture are copied before starting the game.
 # Never silently report against a later edit of the operator's original.
 function Copy-CaptureProfile([string]$Source,[string]$Name) {
@@ -482,9 +483,21 @@ function Get-SelectedCaptureId([string]$Path) {
     if ($id -match '[\x00-\x1f\x7f]') { throw 'Invalid selected profile identity.' }
     return $id
 }
+# Decode a single native descriptor emitted by the production profile parser.
+# All fields are ASCII, including the exact UTF-8 identity bytes.
+function Convert-DaytonaSelectedBinding([object[]]$Report) {
+    if ($Report.Count -ne 1) { throw 'Missing or ambiguous native selected profile description.' }
+    $match=[regex]::Match($Report[0].ToString(),'\ADAYTONA_SELECTED1\t((?:[0-9a-f]{2}){1,1024})\t([0-7])\z')
+    if (!$match.Success) { throw 'Invalid native selected profile description.' }
+    $id=Convert-DaytonaWheelIdHex $match.Groups[1].Value
+    return [pscustomobject]@{Id=$id; SteeringAxis=[int]$match.Groups[2].Value}
+}
 # Extract only complete read-only observations of the exact requested
 # wheel from this launch's verbose log. No driver/motor inference.
-function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
+# A selected profile requires its exact native steering slot, including
+# explicit missing/failed declarations; probe-only and legacy logs do not.
+function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId,[int]$ExpectedSteeringAxis=-1) {
+    if ($ExpectedSteeringAxis -lt -1 -or $ExpectedSteeringAxis -gt 7) { throw 'Invalid expected steering slot.' }
     $item=Get-Item -LiteralPath $Log -ErrorAction Stop
     if ($item.PSIsContainer -or $item.Length -gt 67108864) { throw 'FFB observation log exceeds report scope.' }
     $idBytes=[Text.UTF8Encoding]::new($false,$true).GetBytes($ExpectedId)
@@ -520,6 +533,8 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
             if (($advertised -and $effects.Count -ne 5) -or (!$advertised -and $effects.Count -ne 0)) { continue }
             # The native selected steering row is an exact immutable profile
             # slot, and must agree with the raw axis declaration in this block.
+            if ($ExpectedSteeringAxis -ge 0 -and
+                ($null -eq $selectedAxis -or [int]$selectedAxis -ne $ExpectedSteeringAxis)) { continue }
             if ($null -ne $selectedAxis) {
                 $expectedActuator='missing'
                 if ($axes.ContainsKey($selectedAxis)) { $expectedActuator=$axes[$selectedAxis] }
@@ -594,8 +609,11 @@ try {
         if ($WheelProfile) {
             $WheelProfile=Copy-CaptureProfile $WheelProfile 'wheel-profile-used.txt'
             $global:LASTEXITCODE=$null
-            & $calibrator --validate $WheelProfile
-            if ((Get-DaytonaNativeExit 'copied wheel validation') -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+            $bindingReport=@(& $calibrator --describe-selected $WheelProfile)
+            if ((Get-DaytonaNativeExit 'copied wheel description') -ne 0) { throw 'Copied selected wheel profile failed validation. No game or VR session started.' }
+            $selectedBinding=Convert-DaytonaSelectedBinding $bindingReport
+            if (![string]::Equals($selectedBinding.Id,(Get-SelectedCaptureId $WheelProfile),[StringComparison]::Ordinal) -or
+                !(Test-CaptureProfile $WheelProfile)) { throw 'Copied selected wheel binding changed. No game or VR session started.' }
         }
         if ($NativeInputProfile) {
             $NativeInputProfile=Copy-CaptureProfile $NativeInputProfile 'native-input-profile-used.txt'
@@ -776,25 +794,33 @@ try {
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
         }
-        function Write-FfbCaptureReport([string]$Id,[string]$Name) {
+        function Write-FfbCaptureReport([string]$Id,[string]$Name,[int]$ExpectedSteeringAxis=-1) {
             if ($verboseLog.Status -cne 'complete') { return }
             try {
-                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $Id)
+                $ffbRows=@(Get-DaytonaFfbObservation (Join-Path $CaptureDirectory 'game-verbose.log') $Id $ExpectedSteeringAxis)
                 if ($ffbRows.Count -gt 0) {
                     $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory $Name) -Encoding UTF8 -ErrorAction Stop
                 } else { Write-Warning "No complete read-only FFB capability observation for $Name." }
             } catch { Write-Warning "FFB capability report failed: $_" }
         }
         $selectedId=$null
-        if ($WheelProfile -and (Test-CaptureProfile $WheelProfile)) {
-            try {
-                $selectedId=Get-SelectedCaptureId $WheelProfile
-                if (!$WheelProbeId -or ![string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) {
-                    Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt'
-                }
-            } catch { Write-Warning "Selected-device FFB observation unavailable: $_" }
+        $probeIsSelected=$null -ne $selectedBinding -and $WheelProbeId -and
+            [string]::Equals($selectedBinding.Id,$WheelProbeId,[StringComparison]::Ordinal)
+        if ($WheelProfile -and $null -ne $selectedBinding -and (Test-CaptureProfile $WheelProfile)) {
+            $selectedId=$selectedBinding.Id
+            if (!$probeIsSelected) {
+                Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt' $selectedBinding.SteeringAxis
+            }
+        } elseif ($WheelProfile) {
+            Write-Warning 'Selected profile binding not intact; selected-device FFB report skipped.'
         }
-        if ($WheelProbeId) { Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt' }
+        if ($WheelProbeId) {
+            if (!$probeIsSelected) {
+                Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt'
+            } elseif ($selectedId) {
+                Write-FfbCaptureReport $WheelProbeId 'ffb-capabilities.txt' $selectedBinding.SteeringAxis
+            }
+        }
         if ($WheelProbeId -or $WheelProfile) {
             $wheelTrace=Join-Path $CaptureDirectory 'wheel.tsv'
             $terminal=$null
