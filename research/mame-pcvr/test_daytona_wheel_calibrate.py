@@ -7,8 +7,8 @@ import tempfile
 
 exe = str(pathlib.Path(sys.argv[1]).resolve())
 
-def row(seq, axes, buttons=0, count=4, event="S", mask=7):
-    return "\t".join(map(str, (seq, seq * 50, event, mask, count, buttons, *axes, 0, 0, 0, 0, 0))) + "\n"
+def row(seq, axes, buttons=0, count=4, event="S", mask=7, ms=None):
+    return "\t".join(map(str, (seq, seq * 50 if ms is None else ms, event, mask, count, buttons, *axes, 0, 0, 0, 0, 0))) + "\n"
 
 samples = [row(1, (30000, 60000, -60000)), row(2, (0, 60000, -60000)),
            row(3, (-30000, 60000, -60000)), row(4, (0, -60000, -60000), 1),
@@ -57,6 +57,26 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "0\t5\t3\t1\tELIGIBLE_OBSERVED\n" in rearm_report
     assert "live_segments\t1\n" in rearm_report
     assert "0\t5\t5\t1\tELIGIBLE_OBSERVED\n" in run("--check-rearm", trace, out)
+    # A missing loss marker must not allow calibration across an unobserved
+    # provider interval. Exact 250ms remains in the same segment.
+    gap = root / "gap.tsv"
+    gap_profile = root / "gap-profile.txt"
+    gap.write_text(header + "".join(samples[:3] + [
+        row(4,(0,-60000,-60000),1,ms=400),
+        row(5,(0,60000,60000),2,ms=450)]))
+    run(gap, gap_profile, *args)
+    run("--validate", gap_profile)
+    gap_profile.unlink()
+    gap.write_text(header + "".join(samples[:3] + [
+        row(4,(0,-60000,-60000),1,ms=401),
+        row(5,(0,60000,60000),2,ms=451)]))
+    run(gap, gap_profile, *args, ok=False)
+    assert not gap_profile.exists()
+    assert "4\t401\t1\tMAPPED\t128\t224\t32\t2" in run("--preview", gap, out)
+    gap_report = run("--check-rearm", gap, rearm)
+    assert "0\t3\t3\t1\tELIGIBLE_OBSERVED\n" in gap_report
+    assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in gap_report
+    assert "capture_rows\t5\ncapture_live_rows\t5\n" in run("--inspect", gap)
     reconnect = root / "reconnect.tsv"
     reconnect.write_text(header + "".join(samples + [
         row(6,(0,0,0),0,0,"L",0),

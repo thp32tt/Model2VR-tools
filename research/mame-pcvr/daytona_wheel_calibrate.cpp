@@ -67,9 +67,13 @@ Trace ReadTrace(const std::filesystem::path& path){
         Require(DaytonaValidWheelPollPayload(payload,static_cast<std::uint8_t>(row.available),
             row.buttons,row.count),"invalid production wheel poll payload");
         if(!row.live){Require(!row.available&&!row.count&&!row.buttons&&row.axes==std::array<int,8>{},"invalid loss record");++segment;}
-        // Older v1 traces may lack an explicit loss marker on capability changes.
+        // The actual probe emits a loss marker on a provider gap >250 ms
+        // or a capability change. Older/incomplete v1 traces can omit it.
+        // Conservatively split the measured observations without inventing
+        // a raw loss row or modifying the captured evidence/counts.
         if(row.live&&!t.rows.empty()&&t.rows.back().live&&
-            (row.available!=t.rows.back().available||row.count!=t.rows.back().count))++segment;
+            (row.available!=t.rows.back().available||row.count!=t.rows.back().count||
+             row.ms-t.rows.back().ms>250))++segment;
         row.segment=segment;t.rows.push_back(row);
     }
     Require(in.eof()&&!in.bad()&&!t.rows.empty(),"missing or unreadable trace samples");return t;
