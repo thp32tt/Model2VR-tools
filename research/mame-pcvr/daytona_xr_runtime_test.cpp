@@ -78,6 +78,25 @@ int main(){
     boundary.Invalidate();boundary.Dispatch(false,flat,visible,controls);
     if(visible||denied!=2)return 8;
     std::atomic<bool> stop{false};
+    // Actual owner dispatch must never re-grant F11 focus when a loss
+    // reset callback requests stop. Preserve the pending reset until the
+    // terminal denied callback; also reject a pre-cancelled focus grant.
+    DaytonaControlBoundary stopping_boundary;
+    unsigned focused_calls=0,denied_calls=0;
+    const DaytonaFrameControls stop_during_reset=[&](bool focused,bool&,bool&){
+        if(focused)++focused_calls;
+        else{++denied_calls;stop.store(true);}
+    };
+    stopping_boundary.Invalidate();
+    if(stopping_boundary.Dispatch(true,flat,visible,stop_during_reset,&stop)||
+       focused_calls||denied_calls!=1)return 27;
+    if(stopping_boundary.Dispatch(true,flat,visible,stop_during_reset,&stop)||
+       focused_calls||denied_calls!=1)return 28;
+    if(!stopping_boundary.Dispatch(false,flat,visible,stop_during_reset,&stop)||
+       focused_calls||denied_calls!=2)return 29;
+    stop.store(false);
+    if(!stopping_boundary.Dispatch(true,flat,visible,stop_during_reset,&stop)||
+       focused_calls!=1||denied_calls!=2)return 30;
     if(!DaytonaMayBeginSession(false,nullptr)||!DaytonaMayBeginSession(false,&stop)||
        DaytonaMayBeginSession(true,&stop))return 11;
     stop.store(true);

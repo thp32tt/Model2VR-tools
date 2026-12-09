@@ -66,11 +66,20 @@ public:
     void Observe(XrSessionState state) noexcept {
         if(state!=XR_SESSION_STATE_FOCUSED)Invalidate();
     }
-    void Dispatch(bool focused,bool& flat,bool& visible,const DaytonaFrameControls& controls){
-        if(!controls)return;
-        if(reset_pending_&&focused)controls(false,flat,visible);
+    bool Dispatch(bool focused,bool& flat,bool& visible,const DaytonaFrameControls& controls,
+                  const std::atomic<bool>* stop_requested=nullptr){
+        const auto cancelled=[&](){return focused&&stop_requested&&stop_requested->load();};
+        if(cancelled())return false;
+        if(!controls)return true;
+        if(reset_pending_&&focused){
+            controls(false,flat,visible);
+            // The boundary callback can block on the external settings
+            // owner. A stop during that call must not grant focus again.
+            if(cancelled())return false;
+        }
         reset_pending_=false;
         controls(focused,flat,visible);
+        return !cancelled();
     }
 };
 // A READY event alone is not enough: drain the entire bounded event queue
@@ -508,7 +517,8 @@ public:
         // settings or recenter controls after that cancellation boundary.
         if(stop_requested&&stop_requested->load())
             return StopTick(flat_tiles,show_menu,controls);
-        controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
+        if(!controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls,stop_requested))
+            return StopTick(flat_tiles,show_menu,controls);
         // The preceding controls consumed only the previous successful quad.
         // Every new frame starts without admission, including hidden/empty frames.
         ClearMenuEvidence();
