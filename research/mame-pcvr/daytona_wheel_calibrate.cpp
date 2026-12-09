@@ -304,6 +304,33 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     std::istringstream check(profile);check.imbue(std::locale::classic());
     const auto parsed=SelectedWheelProfile::Parse(check);
     Require(parsed.mode==SelectedWheelMode::Explicit,"measured samples do not form a valid production profile");
+    // Even without optional neutral rearm, the actual gameplay mapper
+    // converts conflicting physical direct switches to neutral. Mere bit
+    // assertions are not proof that a configured gear is reachable. Check
+    // each mapped direct position using the actual independent poll mapper,
+    // disabling only startup interlocks (joint rearm is checked below).
+    auto direct_mapping=parsed;
+    direct_mapping.steering_center_rearm=direct_mapping.pedals_release_rearm=
+        direct_mapping.shifter_neutral_rearm=direct_mapping.paddle_release_rearm=false;
+    unsigned required_direct=0,observed_direct=0;
+    std::uint32_t direct_mask=0;
+    for(unsigned g=0;g<5;++g)if(buttons[g]>=0){
+        required_direct|=1u<<g;
+        direct_mask|=std::uint32_t(1)<<buttons[g];
+    }
+    if(required_direct)for(const auto& r:t.rows){
+        if(!r.live||r.segment!=sample[0]->segment)continue;
+        const auto raw_direct=r.buttons&direct_mask;
+        if(!raw_direct||(raw_direct&(raw_direct-1)))continue;
+        SelectedWheelState state(direct_mapping);
+        std::array<std::int32_t,8> raw{};std::copy(r.axes.begin(),r.axes.end(),raw.begin());
+        const auto now=SelectedWheelState::Clock::time_point{};
+        if(!state.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now))continue;
+        const auto bits=state.Read(now).gear_bits&0x1fu;
+        for(unsigned g=0;g<5;++g)if(buttons[g]>=0&&raw_direct==(std::uint32_t(1)<<buttons[g])&&bits==(1u<<g))
+            observed_direct|=1u<<g;
+    }
+    Require(observed_direct==required_direct,"each mapped direct gear requires one exclusive usable observation in the calibration segment");
     if(pedals_release_rearm||shifter_neutral_rearm||steering_center_rearm||paddle_release_rearm){
         // Prove only that a labelled calibration segment contains an
         // observation that can pass the production rearm predicate.

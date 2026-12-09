@@ -128,6 +128,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run(htrace, shifter, *hargs, "--shifter-neutral-rearm", ok=False)
     run(htrace, shifter, *hargs, "--hpattern-release-neutral", "--shifter-neutral-rearm", "--shifter-neutral-rearm", ok=False)
     assert not shifter.exists()
+    # Even with no optional neutral rearm, chord-only direct gear inputs
+    # are converted to neutral by the real mapper and must not form a profile.
+    chord_gears = samples[:3] + [row(4,(0,-60000,-60000),3), row(5,(0,60000,60000),3),
+                                row(6,(0,60000,-60000),4), row(7,(0,60000,-60000),8)]
+    htrace.write_text(header + "".join(chord_gears))
+    run(htrace, shifter, *hargs, ok=False)
+    assert not shifter.exists()
+    htrace.write_text(header + "".join(chord_gears + [row(8,(0,60000,-60000),1), row(9,(0,60000,-60000),2)]))
+    run(htrace, shifter, *hargs)
+    run("--validate", shifter)
+    shifter.unlink()
     # Every gear and neutral is observed, but neutral always has a pedal held.
     joint_missing = [row(1,(30000,60000,-60000),1), row(2,(0,60000,-60000),2),
                      row(3,(-30000,60000,-60000),4), row(4,(0,-60000,-60000),0),
