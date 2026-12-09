@@ -230,6 +230,11 @@ public:
     bool Matches(std::string_view id)const noexcept {
         return profile_.mode==SelectedWheelMode::Explicit&&id==profile_.id;
     }
+    // The existing provider may query the immutable selected steering slot
+    // for the exact device only. This is input mapping, not motor discovery.
+    int SelectedSteeringAxis(std::string_view id)const noexcept {
+        return Matches(id)&&profile_.axes[0]>=0&&profile_.axes[0]<8?profile_.axes[0]:-1;
+    }
     void Lost(std::string_view id,Clock::time_point now=Clock::time_point::min()){
         if(!Matches(id))return;
         std::lock_guard<std::mutex> lock(mutex_);

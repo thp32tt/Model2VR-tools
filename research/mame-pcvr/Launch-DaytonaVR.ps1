@@ -497,6 +497,8 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
     $axes=@{}
     $effects=@{}
     $advertised=$false
+    $selectedAxis=$null
+    $selectedActuator=$null
     $reader=[IO.StreamReader]::new($item.FullName)
     try {
       while ($null -ne ($line=$reader.ReadLine())) {
@@ -505,6 +507,8 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
             $block.Clear()
             $axes.Clear()
             $effects.Clear()
+            $selectedAxis=$null
+            $selectedActuator=$null
             $advertised=$header.Groups[2].Value -eq '1'
             $active=[string]::Equals($header.Groups[1].Value,$expectedHex,[StringComparison]::Ordinal)
             if ($active) { $block.Add($line) }
@@ -514,20 +518,35 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId) {
         if ($line -ceq 'DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED') {
             $active=$false
             if (($advertised -and $effects.Count -ne 5) -or (!$advertised -and $effects.Count -ne 0)) { continue }
+            # The native selected steering row is an exact immutable profile
+            # slot, and must agree with the raw axis declaration in this block.
+            if ($null -ne $selectedAxis) {
+                $expectedActuator='missing'
+                if ($axes.ContainsKey($selectedAxis)) { $expectedActuator=$axes[$selectedAxis] }
+                if ($selectedActuator -cne $expectedActuator) { continue }
+            }
             $block.Add($line)
             $complete+=1
             if ($complete -gt 16) { throw 'Too many FFB capability observations.' }
             foreach ($row in $block) { $rows.Add($row) }
             continue
         }
-        $axis=[regex]::Match($line,'^DaytonaVR FFB axis: index=([0-7]) (?:format_offset=[0-9]+ actuator=[01] object_type=0x[0-9A-Fa-f]{8} flags=0x[0-9A-Fa-f]{8} force_resolution_raw=[0-9]+|query_failed=0x[0-9A-Fa-f]{8})$')
+        $axis=[regex]::Match($line,'^DaytonaVR FFB axis: index=([0-7]) (?:format_offset=[0-9]+ actuator=([01]) object_type=0x[0-9A-Fa-f]{8} flags=0x[0-9A-Fa-f]{8} force_resolution_raw=[0-9]+|query_failed=0x[0-9A-Fa-f]{8})$')
         $effect=[regex]::Match($line,'^DaytonaVR FFB effect: kind=(constant|spring|damper|friction|sine) (?:advertised=1 type=0x[0-9A-Fa-f]{8} static=0x[0-9A-Fa-f]{8} dynamic=0x[0-9A-Fa-f]{8}|query_failed=0x[0-9A-Fa-f]{8})$')
-        if ($axis.Success -or $effect.Success) {
-            if ($block.Count -ge 14 -or $line.Length -gt 512) { throw 'Invalid FFB capability observation size.' }
+        $steering=[regex]::Match($line,'^DaytonaVR FFB selected steering: index=([0-7]) actuator_status=(declared|not_declared|query_failed|missing)$')
+        if ($axis.Success -or $effect.Success -or $steering.Success) {
+            if ($block.Count -ge 15 -or $line.Length -gt 512) { throw 'Invalid FFB capability observation size.' }
             if ($axis.Success) {
                 $key=$axis.Groups[1].Value
                 if ($axes.ContainsKey($key)) { $active=$false; continue }
-                $axes[$key]=$true
+                $axes[$key]='query_failed'
+                if ($axis.Groups[2].Success) {
+                    $axes[$key]=if ($axis.Groups[2].Value -ceq '1') { 'declared' } else { 'not_declared' }
+                }
+            } elseif ($steering.Success) {
+                if ($null -ne $selectedAxis) { $active=$false; continue }
+                $selectedAxis=$steering.Groups[1].Value
+                $selectedActuator=$steering.Groups[2].Value
             } else {
                 $key=$effect.Groups[1].Value
                 if (!$advertised -or $effects.ContainsKey($key)) { $active=$false; continue }

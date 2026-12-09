@@ -141,6 +141,31 @@ try {
         throw 'Wrong identity, incomplete block or raw FFB rows admitted'
     }
     if (@(Get-DaytonaFfbObservation $log 'exact id').Count -ne 0) { throw 'Case-mismatched wheel identity admitted' }
+    # The actual immutable selected steering index is optional for old
+    # logs/probe-only devices. When present it must agree with THIS block.
+    $selected='DaytonaVR FFB selected steering: index=0 actuator_status=declared'
+    @($header,$axis,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+    $mapped=@(Get-DaytonaFfbObservation $log 'Exact ID')
+    if ($mapped.Count -ne 11 -or $mapped[4] -cne $selected) { throw 'Selected steering declaration lost' }
+    foreach ($pair in @(
+        @{Axis=$axis.Replace('actuator=1','actuator=0'); Selected=$selected.Replace('status=declared','status=not_declared')},
+        @{Axis='DaytonaVR FFB axis: index=0 query_failed=0x80004005'; Selected=$selected.Replace('status=declared','status=query_failed')},
+        @{Axis=$axis; Selected=$selected.Replace('index=0 actuator_status=declared','index=7 actuator_status=missing')}
+    )) {
+        @($header,$pair.Axis,$pair.Selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 11) { throw 'Selected steering evidence state rejected' }
+    }
+    foreach ($badSelected in @(
+        $selected.Replace('status=declared','status=not_declared'),
+        $selected.Replace('index=0','index=7'),
+        $selected.Replace('index=0','index=8'),
+        $selected.Replace('status=declared','status=missing')
+    )) {
+        @($header,$axis,$badSelected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Contradictory selected steering evidence admitted' }
+    }
+    @($header,$axis,$selected,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+    if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Duplicate selected steering row admitted' }
     # Canonically equivalent or ignorable Unicode characters are not
     # interchangeable with a native byte-exact device identity.
     $composed='wheel '+[char]0x00E9

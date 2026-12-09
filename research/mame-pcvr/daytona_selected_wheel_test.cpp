@@ -242,6 +242,13 @@ int main(){
     auto p=Parse("MOZA R3 exact ID\r\n0 2 3 -60000 0 60000 0 60000 -60000 -60000 60000 0 1 2 3 4 5 6");
     CHECK(p.mode==SelectedWheelMode::Explicit&&p.GearOverride());
     SelectedWheelState s(p);auto now=SelectedWheelState::Clock::now();
+    CHECK(s.SelectedSteeringAxis(p.id)==0&&s.SelectedSteeringAxis("Other device")==-1);
+    CHECK(s.SelectedSteeringAxis("moza R3 exact ID")==-1);
+    SelectedWheelState steering_axis_native;
+    CHECK(steering_axis_native.SelectedSteeringAxis(p.id)==-1);
+    auto alternate_steering_profile=p;alternate_steering_profile.axes={3,0,2};
+    SelectedWheelState other_steering_slot(alternate_steering_profile);
+    CHECK(other_steering_slot.SelectedSteeringAxis(p.id)==3);
     CHECK(s.Read(now).mode==SelectedWheelMode::Explicit&&!s.Read(now).fresh);
     std::array<std::int32_t,8> axes{};axes[0]=-60000;axes[2]=-60000;axes[3]=60000;
     CHECK(!s.Publish("Other device",axes,13,2,7,now)&&!s.Read(now).fresh);
