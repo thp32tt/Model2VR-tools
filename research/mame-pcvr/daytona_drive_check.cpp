@@ -57,6 +57,26 @@ struct CommandIntervalSummary {
         if(n)++with_callbacks;else ++without_callbacks;
     }
 };
+// Exact normalized emulated-time offsets, not host latency. Keep
+// seconds and attoseconds separate to avoid multiplication overflow.
+using EmulatedOffset=std::pair<std::int64_t,std::int64_t>;
+EmulatedOffset Offset(const Observation& from,const Observation& to){
+    Require(from.epoch==to.epoch&&to.id>=from.id&&
+            (to.sec>from.sec||(to.sec==from.sec&&to.atto>=from.atto)),
+            "invalid command callback offset");
+    auto sec=to.sec-from.sec,atto=to.atto-from.atto;
+    if(atto<0){--sec;atto+=1000000000000000000LL;}
+    return {sec,atto};
+}
+struct CommandFirstObservation {
+    std::uint64_t intervals=0;
+    EmulatedOffset minimum{},maximum{};
+    void Add(EmulatedOffset offset){
+        if(!intervals){minimum=offset;maximum=offset;}
+        else{minimum=std::min(minimum,offset);maximum=std::max(maximum,offset);}
+        ++intervals;
+    }
+};
 struct CameraCallbackState {
     unsigned parse;
     std::uint64_t marker_row;
@@ -110,9 +130,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::map<std::pair<unsigned,CallbackKey>,CommandCallbackRange> command_callbacks;
     std::map<std::pair<unsigned,char>,CommandIntervalSummary> command_intervals;
     std::uint64_t interval_callbacks=0;
+    Observation command_start{};
+    // At most one first observation per callback key per occurrence;
+    // group only by byte, key and close reason (including censored EOF).
+    std::map<CallbackKey,EmulatedOffset> first_offsets;
+    std::map<std::pair<std::pair<unsigned,char>,CallbackKey>,CommandFirstObservation> command_first;
     auto close_command=[&](char reason){
-        if(current_command!=unknown_command)
+        if(current_command!=unknown_command){
             command_intervals[{current_command,reason}].Add(interval_callbacks);
+            for(const auto& entry:first_offsets)
+                command_first[{{current_command,reason},entry.first}].Add(entry.second);
+        }
+        first_offsets.clear();
         current_command=unknown_command;interval_callbacks=0;
     };
 
@@ -154,10 +183,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
         if(kind=='L')close_command('L');
-        else if(kind=='C'){close_command('C');current_command=value;++command_counts[value];}
+        else if(kind=='C'){
+            close_command('C');current_command=value;command_start=observation;++command_counts[value];
+        }
         else if(kind=='P'||kind=='O'||kind=='T'){
             command_callbacks[{current_command,{kind,channel}}].Add(observation);
-            if(current_command!=unknown_command)++interval_callbacks;
+            if(current_command!=unknown_command){
+                ++interval_callbacks;
+                first_offsets.try_emplace({kind,channel},Offset(command_start,observation));
+            }
         }
         ++counts[{kind,channel}];
         if(camera_parse){
@@ -210,6 +244,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<v.intervals<<'\t'<<v.with_callbacks<<'\t'<<v.without_callbacks<<'\t'<<v.callbacks<<'\n';
     }
     std::cout<<"Command intervals end at next command, lifecycle or trace end; TRACE_END is right-censored, no response or torque inferred\n";
+    std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
+    for(const auto& entry:command_first){
+        const auto& group=entry.first.first;
+        const auto& key=entry.first.second;
+        const auto& v=entry.second;
+        std::cout<<"command_first_offset\t"<<group.first<<'\t'
+                 <<(group.second=='C'?"NEXT_COMMAND":group.second=='L'?"LIFECYCLE":"TRACE_END")
+                 <<'\t'<<key.first<<'\t'<<key.second<<'\t'<<v.intervals
+                 <<'\t'<<v.minimum.first<<'\t'<<v.minimum.second
+                 <<'\t'<<v.maximum.first<<'\t'<<v.maximum.second<<'\n';
+    }
+    std::cout<<"Offsets are first observed callback per key after a command in recorded emulated time; no causality, response latency or torque inferred\n";
     std::cout<<"command_callback_range\tcommand_byte\tkind\tchannel\tobservations\tmin\tmax\tfirst_row\tlast_row\n";
     for(const auto& entry:command_callbacks){
         const auto command=entry.first.first;

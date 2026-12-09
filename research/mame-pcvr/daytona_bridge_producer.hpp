@@ -73,6 +73,11 @@ public:
         if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
         const uint64_t second=epoch_read();
         if(second>remote_high_water_)remote_high_water_=second;
+        // The second token read can itself overlap shutdown. Observe
+        // status once more before granting local ownership; an observed
+        // terminal state takes precedence over a token mismatch.
+        status=status_read();
+        if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
         if(!first||first!=second){Suspend();return false;}
         return AdmitSession(status,second);
     }

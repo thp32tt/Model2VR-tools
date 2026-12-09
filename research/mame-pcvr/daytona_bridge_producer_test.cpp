@@ -101,7 +101,7 @@ int main(){
     int observed=0;unsigned status_reads=0,epoch_reads=0;
     auto running=[&](){++status_reads;return DAYTONA_BRIDGE_RUNNING;};
     auto stable=[&](){++epoch_reads;return uint64_t(1);};
-    if(!gate.ObserveSession(running,stable,observed)||status_reads!=2||epoch_reads!=2)return 53;
+    if(!gate.ObserveSession(running,stable,observed)||status_reads!=3||epoch_reads!=2)return 53;
     const auto stable_capture=gate.CaptureEpoch();
     epoch_reads=0;
     auto changing=[&](){return uint64_t(++epoch_reads+1);};
@@ -125,5 +125,18 @@ int main(){
     auto starting=[&](){++status_reads;return DAYTONA_BRIDGE_STARTING;};
     if(gate.ObserveSession(starting,stable,observed)||!gate.Armed()||
        status_reads!=1||epoch_reads||box.active)return 57;
+    // A status transition inside the second token read must not grant
+    // a capture, even when both tokens match. STARTING is recoverable;
+    // a terminal final sample disarms and revokes.
+    status_reads=epoch_reads=0;
+    auto last_starting=[&](){return ++status_reads==3?DAYTONA_BRIDGE_STARTING:DAYTONA_BRIDGE_RUNNING;};
+    if(gate.ObserveSession(last_starting,stable,observed)||!gate.Armed()||
+       status_reads!=3||epoch_reads!=2||box.active)return 61;
+    if(!gate.ObserveSession(running,stable,observed))return 62;
+    const auto before_final=gate.CaptureEpoch();
+    status_reads=epoch_reads=0;
+    auto last_error=[&](){return ++status_reads==3?DAYTONA_BRIDGE_ERROR:DAYTONA_BRIDGE_RUNNING;};
+    if(gate.ObserveSession(last_error,changing,observed)||gate.Armed()||
+       observed!=DAYTONA_BRIDGE_ERROR||gate.MatchesCapture(before_final)||box.active)return 63;
     return 0;
 }

@@ -111,6 +111,26 @@ with tempfile.TemporaryDirectory() as tmp:
     terminal = run(intervals + "11\t1\t0\tL\t4\t0\t0\n").replace(b"\r\n", b"\n")
     assert b"command_interval\t42\tLIFECYCLE\t2\t0\t2\t0\n" in terminal
     assert b"command_interval\t42\tTRACE_END" not in terminal
+    # First observation per key per repeated occurrence, not every callback.
+    # Exact attosecond borrow, same-tick ordering, lifecycle rewind and
+    # censored EOF must remain separate. Raw bus W/R is not a callback.
+    offsets = ("M2DRIVETIMELINE4\tdaytona\n"
+               "1\t1\t999999999999999999\tC\t0\t42\t0\n"
+               "2\t2\t0\tW\t64\t8\t0\n3\t2\t1\tO\t64\t8\t0\n"
+               "4\t2\t9\tO\t64\t9\t0\n5\t2\t9\tC\t0\t42\t0\n"
+               "6\t2\t9\tO\t64\t7\t0\n7\t3\t0\tP\t0\t2\t0\n"
+               "8\t3\t0\tC\t0\t42\t0\n9\t0\t0\tL\t3\t0\t0\n"
+               "10\t0\t0\tO\t64\t1\t0\n11\t0\t1\tC\t0\t42\t0\n"
+               "12\t1\t0\tO\t64\t6\t0\n")
+    timing = run(offsets).replace(b"\r\n", b"\n")
+    assert b"command_first_offset\t42\tNEXT_COMMAND\tO\t64\t2\t0\t0\t0\t2\n" in timing
+    assert b"command_first_offset\t42\tNEXT_COMMAND\tP\t0\t1\t0\t999999999999999991\t0\t999999999999999991\n" in timing
+    assert b"command_first_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing
+    assert b"command_first_offset\t42\tLIFECYCLE" not in timing
+    assert b"command_first_offset\t42\tNEXT_COMMAND\tW" not in timing
+    huge = ("M2DRIVETIMELINE4\tdaytona\n1\t0\t0\tC\t0\t7\t0\n"
+            "2\t9223372036854775807\t999999999999999999\tO\t64\t1\t0\n")
+    assert b"command_first_offset\t7\tTRACE_END\tO\t64\t1\t9223372036854775807\t999999999999999999\t9223372036854775807\t999999999999999999" in run(huge)
     assert b"capture_camera_state\t1\t10\t4\n" in evidence
     assert b"capture_camera_value\t1\tC\t0\t4\t1\t1\t0\t42\t0\n" in evidence
     assert b"capture_camera_value\t1\tP\t0\t5\t1\t1\t0\t6\t0\n" in evidence
