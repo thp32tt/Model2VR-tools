@@ -61,12 +61,18 @@ public:
     // publication must still enforce the exact remote token.
     template<class Status,class Epoch>
     bool ObserveSession(Status&& status_read,Epoch&& epoch_read,int& status){
+        if(!armed_)return false;
         status=status_read();
         if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
         const uint64_t first=epoch_read();
+        // A nonzero token is from this explicitly armed DLL lifetime,
+        // even when the surrounding RUNNING samples disagree. Never
+        // permit a lower token to reappear after a torn observation.
+        if(first>remote_high_water_)remote_high_water_=first;
         status=status_read();
         if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
         const uint64_t second=epoch_read();
+        if(second>remote_high_water_)remote_high_water_=second;
         if(!first||first!=second){Suspend();return false;}
         return AdmitSession(status,second);
     }

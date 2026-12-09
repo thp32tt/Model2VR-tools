@@ -107,7 +107,16 @@ int main(){
     auto changing=[&](){return uint64_t(++epoch_reads+1);};
     if(gate.ObserveSession(running,changing,observed)||gate.CaptureEpoch()||
        gate.MatchesCapture(stable_capture)||!gate.Armed())return 54;
-    if(!gate.ObserveSession(running,stable,observed)||gate.MatchesCapture(stable_capture))return 55;
+    if(gate.ObserveSession(running,stable,observed)||gate.CaptureEpoch())return 55;
+    auto recovered=[&](){++epoch_reads;return uint64_t(3);};
+    if(!gate.ObserveSession(running,recovered,observed)||gate.MatchesCapture(stable_capture))return 58;
+    const auto recovered_capture=gate.CaptureEpoch();
+    epoch_reads=0;
+    auto zero_after_new=[&](){return ++epoch_reads==1?uint64_t(4):uint64_t(0);};
+    if(gate.ObserveSession(running,zero_after_new,observed)||gate.MatchesCapture(recovered_capture)||
+       gate.ObserveSession(running,recovered,observed)||gate.CaptureEpoch())return 59;
+    auto latest=[&](){return uint64_t(4);};
+    if(!gate.ObserveSession(running,latest,observed))return 60;
     status_reads=epoch_reads=0;
     auto ending_status=[&](){return ++status_reads==1?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STOPPED;};
     if(gate.ObserveSession(ending_status,stable,observed)||gate.Armed()||
