@@ -147,12 +147,21 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<"\nrearm_shifter_neutral\t"<<unsigned(profile.shifter_neutral_rearm)
         <<"\nrearm_paddles_released\t"<<unsigned(profile.paddle_release_rearm)
         <<"\nsegment\tlive_rows\teligible_rows\tfirst_eligible_seq\tstatus\n";
-    unsigned live=0,eligible=0,segment=0,first=0,total=0;
+    // A profile can be structurally unusable on the new capability set,
+    // even when all physical rearm controls are released. Evaluate the
+    // actual same mapper with only the optional interlocks removed.
+    auto mapping=profile;
+    mapping.steering_center_rearm=mapping.pedals_release_rearm=
+        mapping.shifter_neutral_rearm=mapping.paddle_release_rearm=false;
+    unsigned live=0,eligible=0,segment=0,first=0,total=0,mapped=0;
+    unsigned total_unmapped=0,total_interlocked=0;
     const auto flush=[&](){
         if(!live)return;
         std::cout<<segment<<'\t'<<live<<'\t'<<eligible<<'\t'<<first<<'\t'
             <<(eligible?"ELIGIBLE_OBSERVED":"NO_ELIGIBLE_OBSERVATION")<<'\n';
-        ++total;live=eligible=first=0;
+        total_unmapped+=live-mapped;
+        total_interlocked+=mapped-eligible;
+        ++total;live=eligible=first=mapped=0;
     };
     for(std::size_t i=0;i<t.rows.size();++i){
         const auto& r=t.rows[i];
@@ -160,12 +169,17 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         if(!r.live)continue;
         ++live;
         if(RearmObservation(t,r,profile)){
+            ++mapped;
             if(!eligible)first=static_cast<unsigned>(i+1);
             ++eligible;
+        }else if(RearmObservation(t,r,mapping)){
+            ++mapped;
         }
     }
     flush();
-    std::cout<<"live_segments\t"<<total<<'\n';
+    std::cout<<"live_segments\t"<<total<<'\n'
+        <<"profile_mapping_rejected_rows\t"<<total_unmapped<<'\n'
+        <<"rearm_interlock_rejected_rows\t"<<total_interlocked<<'\n';
     Require(bool(std::cout),"rearm observation report write failed");
 }
 double Deadzone(const std::string& text){

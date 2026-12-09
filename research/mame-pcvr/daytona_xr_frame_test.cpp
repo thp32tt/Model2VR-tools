@@ -143,6 +143,17 @@ static XRAPI_ATTR XrResult XRAPI_CALL MenuDestroy(XrSwapchain c){
     ++menu_destroys;return c==menu_chain?XR_SUCCESS:XR_ERROR_VALIDATION_FAILURE;
 }
 int main(){
+    // The same ownership admission used by the actual runtime's instance,
+    // session, LOCAL/VIEW space and eye swapchain creation.
+    auto created_space=space;
+    CHECK(DaytonaXrCreatedHandle(XR_SUCCESS,created_space));
+    CHECK(!DaytonaXrCreatedHandle(XR_SUCCESS,created_space,space)&&!created_space);
+    CHECK(!DaytonaXrCreatedHandle(XR_SUCCESS,created_space));
+    created_space=space;
+    CHECK(!DaytonaXrCreatedHandle(XR_SESSION_LOSS_PENDING,created_space,space)&&!created_space);
+    auto created_eye=left;
+    CHECK(!DaytonaXrCreatedHandle(XR_SESSION_LOSS_PENDING,created_eye,right)&&created_eye==left);
+    CHECK(DaytonaXrCreatedHandle(XR_SUCCESS,created_eye,right));
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM);
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R8G8B8A8_TYPELESS})==DXGI_FORMAT_UNKNOWN);

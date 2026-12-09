@@ -69,6 +69,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in reconnect_report
     assert "2\t2\t2\t9\tELIGIBLE_OBSERVED\n" in reconnect_report
     assert "live_segments\t3\n" in reconnect_report
+    assert "profile_mapping_rejected_rows\t0\n" in reconnect_report
+    assert "rearm_interlock_rejected_rows\t4\n" in reconnect_report
+    # A capability loss cannot be repaired by releasing the pedals.
+    reconnect.write_text(header + "".join(samples + [
+        row(6,(0,0,0),0,0,"L",0),
+        row(7,(0,0,-60000),0,4,"S",5),
+        row(8,(0,60000,-60000),0,1)]))
+    capability_report = run("--check-rearm", reconnect, rearm)
+    assert "profile_mapping_rejected_rows\t2\n" in capability_report
+    assert "rearm_interlock_rejected_rows\t2\n" in capability_report
     reconnect.write_text(header.replace("Measured Device ID","Other Device") + "".join(samples))
     assert not run("--check-rearm", reconnect, rearm, ok=False)
     reconnect.write_text(header + row(1,(0,0,0),0,0,"L",0))

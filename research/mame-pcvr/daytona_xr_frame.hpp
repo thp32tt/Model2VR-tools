@@ -14,6 +14,13 @@ inline bool DaytonaXrGraphicsHealthy(ID3D11DeviceContext* context){
     ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
     return device&&SUCCEEDED(device->GetDeviceRemovedReason());
 }
+// A positive non-success result is not creation admission. A returned
+// alias is borrowed and must never become a second teardown owner.
+template<class Handle>
+inline bool DaytonaXrCreatedHandle(XrResult result,Handle& handle,Handle borrowed={}) noexcept {
+    if(handle&&handle==borrowed){handle={};return false;}
+    return result==XR_SUCCESS&&handle!=Handle{};
+}
 struct DaytonaXrCalls {
     PFN_xrWaitFrame wait_frame=xrWaitFrame;
     PFN_xrBeginFrame begin_frame=xrBeginFrame;
