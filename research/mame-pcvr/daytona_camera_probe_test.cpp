@@ -115,6 +115,24 @@ int main(){
     CHECK(std::fgets(line,sizeof(line),f)&&std::fgets(line,sizeof(line),f));
     CHECK(!std::fgets(line,sizeof(line),f));
     std::fclose(f);
+    // The actual camera callback must admit the same source metadata as
+    // the live scene producer. Reject an entire parse, not just one group.
+    f=std::tmpfile();CHECK(f);
+    DaytonaCameraProbe contract(f,0,1);
+    auto zero_focus=src;zero_focus.focus_x=0;
+    auto direct_focus=GeometrySource::Direct();direct_focus.focus_y=1;
+    auto invalid_matrix=src;invalid_matrix.matrix[0]=std::numeric_limits<float>::infinity();
+    auto direct_matrix=GeometrySource::Direct();direct_matrix.matrix[0]=1;
+    for(const auto& invalid:{zero_focus,direct_focus,invalid_matrix,direct_matrix}){
+        contract.Begin();contract.Capture(obj,3,0,view,center,src);
+        contract.Capture(obj,3,1,view,center,invalid);
+        CHECK(!contract.Active()&&!contract.Seal(true,0,0)&&!contract.LastSealedParse());
+    }
+    contract.Begin();contract.Capture(obj,3,0,view,center,src);
+    CHECK(contract.Seal(true,0,0)&&contract.LastSealedParse()==5);
+    DaytonaCameraReport contract_report;
+    CHECK(contract.Finish(&contract_report)&&contract_report.records==1);
+    std::fclose(f);
     // The actual pause/resume notifier calls SetSuspended. No redraw or
     // reset/postload during pause may create a camera/drive marker.
     f=std::tmpfile();CHECK(f);

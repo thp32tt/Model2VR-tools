@@ -134,8 +134,7 @@ public:
                  const Center& center,const GeometrySource& source) noexcept {
         if(!active_)return;
         if(corners<3||corners>4||window<0||window>255||polys_>=32768||
-           static_cast<unsigned>(source.kind)>static_cast<unsigned>(GeometryKind::Direct)||
-           !std::isfinite(source.focus_x)||!std::isfinite(source.focus_y)){Invalidate();return;}
+           !DaytonaGeometrySourceValid(source)){Invalidate();return;}
         // Match the packaged reader's signed 12-bit Window Data contract
         // before narrowing or sealing. One unrepresentable group must
         // discard only this parse, never poison the earlier capture.

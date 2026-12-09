@@ -75,6 +75,7 @@ class DaytonaXrRuntime {
     XrSessionState state_=XR_SESSION_STATE_UNKNOWN;
     bool running_=false,exit_=false,exit_requested_=false,error_=false,events_pending_=false;
     bool menu_only_=false,exclusive_menu_=false,last_menu_submitted_=false,startup_cancelled_=false;
+    DaytonaSceneLease last_menu_scene_{};
     DaytonaFlatLayers flat_layers_=DaytonaFlatLayers::Both;
     DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
@@ -92,7 +93,8 @@ class DaytonaXrRuntime {
     std::unique_ptr<DiagnosticD3D11Renderer> renderer_;
     std::unique_ptr<DaytonaLiveRenderer> live_;
     bool Owner()const{return std::this_thread::get_id()==owner_;}
-    void RevokeScene(){if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
+    void ClearMenuEvidence(){last_menu_submitted_=false;last_menu_scene_={};}
+    void RevokeScene(){ClearMenuEvidence();if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
     bool Fail(){error_=true;last_menu_submitted_=false;RevokeScene();return false;}
     bool CreateGraphics(){
         PFN_xrGetD3D11GraphicsRequirementsKHR requirements=nullptr;
@@ -197,7 +199,7 @@ class DaytonaXrRuntime {
             state_=e.state;
             controls_boundary_.Observe(state_);
             if(state_!=XR_SESSION_STATE_FOCUSED){
-                last_menu_submitted_=false;menu_.InvalidateReleasedImage();
+                ClearMenuEvidence();menu_.InvalidateReleasedImage();
             }
             switch(SessionAction(state_,running_)){
             case DaytonaSessionAction::Begin:{
@@ -344,7 +346,13 @@ public:
     void SetMenuSize(DaytonaMenuSize size) noexcept {if(Owner())menu_.SetSize(size);}
     bool MenuAvailable()const noexcept{return Owner()&&menu_.IsOpen();}
     // Software end-frame evidence only; never a physical headset PASS.
-    bool MenuSubmitted()const noexcept{return Focused()&&last_menu_submitted_;}
+    bool MenuSubmitted()const{
+        // The machine may reset after EndFrame returned but before F11
+        // consumes that prior-frame evidence. A newer scene must not
+        // renew the original quad's lease. Menu-only quads remain usable.
+        return Focused()&&last_menu_submitted_&&
+            (!last_menu_scene_.scene||mailbox_.Valid(last_menu_scene_));
+    }
     void SetForegroundOpacity(DaytonaForegroundOpacity opacity) noexcept {
         if(Owner()&&DaytonaValidOpacity(opacity)){foreground_opacity_=opacity;menu_.SetForegroundOpacity(opacity);}
     }
@@ -381,7 +389,7 @@ public:
             if(!RequestExit())return DaytonaRuntimeTick::Error;
         }
         if(exit_||events_pending_||!running_||exit_requested_){
-            last_menu_submitted_=false;
+            ClearMenuEvidence();
             controls_boundary_.Dispatch(false,flat_tiles,show_menu,controls);
             last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
         }
@@ -411,7 +419,7 @@ public:
         controls_boundary_.Dispatch(Focused(),flat_tiles,show_menu,controls);
         // The preceding controls consumed only the previous successful quad.
         // Every new frame starts without admission, including hidden/empty frames.
-        last_menu_submitted_=false;
+        ClearMenuEvidence();
         // A settings save or foreground query can block. Honour a stop before
         // starting another game frame or allowing new producer work.
         if(stop_requested&&stop_requested->load())
@@ -423,7 +431,7 @@ public:
                 flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_,&last_menu_submitted_):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_);
+                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_,&last_menu_scene_);
         // xrEndFrame may have blocked while the bridge requested stop.
         // Revoke the producer and control admission on this owner tick,
         // before logging or returning a newly usable frame to the caller.

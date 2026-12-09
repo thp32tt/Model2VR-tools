@@ -205,8 +205,9 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
     const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false,
     DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
-    bool* menu_submitted=nullptr){
+    bool* menu_submitted=nullptr,DaytonaSceneLease* menu_scene=nullptr){
     if(menu_submitted)*menu_submitted=false;
+    if(menu_scene)*menu_scene={};
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
     if(observation)*observation=DaytonaSceneStatus::NotEvaluated;
     if(!session||!space||!xr.graphics_healthy||!xr.graphics_healthy(context)||!epoch||!targets[0].chain||!targets[1].chain||
@@ -283,7 +284,13 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         const bool stopped_after_end=cancelled();
         if(stopped_after_end&&observation)*observation=DaytonaSceneStatus::NotEvaluated;
         else if(expired_after_end&&observation)*observation=DaytonaSceneStatus::Expired;
-        if(menu_submitted&&quad_included&&result!=DaytonaXrResult::SessionError&&!stopped_after_end&&!expired_after_end)*menu_submitted=true;
+        if(quad_included&&result!=DaytonaXrResult::SessionError&&!stopped_after_end&&!expired_after_end){
+            if(menu_submitted)*menu_submitted=true;
+            // A Ready quad describes this exact projection lease. Keep its
+            // original deadline for the next owner's control admission.
+            // Independent menu-only quads do not depend on game geometry.
+            if(menu_scene&&result==DaytonaXrResult::Submitted)*menu_scene=lease;
+        }
         // A ready render is not a usable projection after a fatal XR
         // acquire/release/end error. Do not log Ready on that failed frame.
         if(result==DaytonaXrResult::SessionError&&observation&&

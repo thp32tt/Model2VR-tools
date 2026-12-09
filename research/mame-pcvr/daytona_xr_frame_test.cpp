@@ -799,6 +799,22 @@ int main(){
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
         DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
     CHECK(submitted==2&&quad_submitted&&observation==DaytonaSceneStatus::Ready);
+    // The owner consumes the previous Ready quad on its next Tick.
+    // Its source lease must survive EndFrame but not a later reset.
+    DaytonaSceneLease menu_source;
+    count=0;quad_submitted=false;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted,&menu_source)==DaytonaXrResult::Submitted);
+    CHECK(quad_submitted&&menu_source.scene&&menu_source.scene->frame==1&&box.Valid(menu_source));
+    CHECK(fresh(2,resumed_epoch)&&box.Valid(menu_source));
+    box.InvalidateTimeline();CHECK(!box.Valid(menu_source));
+    count=0;quad_submitted=false;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,&quad_submitted,&menu_source)==DaytonaXrResult::MenuOnly);
+    CHECK(quad_submitted&&!menu_source.scene&&observation==DaytonaSceneStatus::NoSnapshot);
+    CHECK(fresh(1,resumed_epoch));
     // A graphics loss during native End is terminal for both owner paths,
     // even when the native runtime has already accepted their layers.
     lose_graphics_on_call=10;count=0;quad_submitted=true;
