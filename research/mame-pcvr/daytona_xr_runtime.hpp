@@ -113,6 +113,16 @@ inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exit
 inline bool DaytonaMayBeginSession(bool exiting,const std::atomic<bool>* stop_requested) noexcept {
     return !exiting&&!(stop_requested&&stop_requested->load());
 }
+// The native READY handler must check the graphics owner before calling
+// xrBeginSession, not only after the entire event queue has been drained.
+// A stop arriving during the device query still cancels the begin.
+enum class DaytonaXrBeginAdmission {Ready,Cancelled,GraphicsLost};
+template<class Healthy>
+inline DaytonaXrBeginAdmission DaytonaXrAdmitBegin(bool exiting,const std::atomic<bool>* stop_requested,Healthy healthy){
+    if(!DaytonaMayBeginSession(exiting,stop_requested))return DaytonaXrBeginAdmission::Cancelled;
+    if(!healthy())return DaytonaXrBeginAdmission::GraphicsLost;
+    return DaytonaMayBeginSession(exiting,stop_requested)?DaytonaXrBeginAdmission::Ready:DaytonaXrBeginAdmission::Cancelled;
+}
 // Fixed-size runtime text is untrusted metadata. Never scan past the
 // OpenXR array even when a malformed runtime omits its terminator.
 template<std::size_t N> inline bool DaytonaXrText(const char (&text)[N],std::string_view& out) noexcept {
@@ -307,7 +317,10 @@ class DaytonaXrRuntime {
             case DaytonaSessionAction::Begin:{
                 // A late READY after an explicit shutdown must never create
                 // a new producer epoch. The session is not running here.
-                if(!DaytonaMayBeginSession(exit_requested_||exit_,stop_requested)){
+                const auto admission=DaytonaXrAdmitBegin(exit_requested_||exit_,stop_requested,
+                    [&](){return DaytonaXrGraphicsHealthy(context_.Get());});
+                if(admission==DaytonaXrBeginAdmission::GraphicsLost)return Fail();
+                if(admission==DaytonaXrBeginAdmission::Cancelled){
                     RevokeScene();exit_requested_=true;exit_=true;return true;
                 }
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};

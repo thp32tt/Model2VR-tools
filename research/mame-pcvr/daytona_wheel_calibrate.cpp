@@ -207,11 +207,19 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
     // structurally mapped observations but never substitute default ADC
     // values for an unmappable row or combine across a loss boundary.
     std::array<unsigned,3> adc_min{{255,255,255}},adc_max{};
-    const auto observe_adc=[&](const DaytonaCabinetInput& input){
+    std::array<int,3> raw_min{{65536,65536,65536}},raw_max{{-65536,-65536,-65536}};
+    std::ostringstream raw_details;
+    raw_details.imbue(std::locale::classic());
+    // Compare normalized physical travel with mapped ADC travel in the
+    // same segment. Do not report absent axes or substitute zero for loss.
+    const auto observe_adc=[&](const DaytonaCabinetInput& input,const Row& row){
         const std::array<unsigned,3> values{{input.steering,input.gas,input.brake}};
         for(std::size_t k=0;k<values.size();++k){
             adc_min[k]=std::min(adc_min[k],values[k]);
             adc_max[k]=std::max(adc_max[k],values[k]);
+            const auto raw=row.axes[profile.axes[k]];
+            raw_min[k]=std::min(raw_min[k],raw);
+            raw_max[k]=std::max(raw_max[k],raw);
         }
     };
     const auto flush=[&](){
@@ -230,6 +238,13 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
             else adc_details<<"\tNA\tNA";
         }
         adc_details<<'\n';
+        raw_details<<segment<<'\t'<<mapped;
+        for(std::size_t k=0;k<raw_min.size();++k){
+            if(mapped)raw_details<<'\t'<<raw_min[k]<<'\t'<<raw_max[k];
+            else raw_details<<"\tNA\tNA";
+        }
+        raw_details<<'\n';
+        raw_min={{65536,65536,65536}};raw_max={{-65536,-65536,-65536}};
         time_details<<segment<<'\t'<<first_live_ms<<'\t'<<last_live_ms;
         if(eligible)time_details<<'\t'<<first_eligible_ms<<'\t'<<last_eligible_ms;
         else time_details<<"\tNA\tNA";
@@ -255,7 +270,7 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         // For gear evidence use the structural mapper on every row, so
         // enabled startup interlocks do not hide measured switch conflicts.
         if(RearmObservation(t,r,mapping,&cabinet,&gear_bits)){
-            ++mapped;observe_adc(cabinet);observe_gear(r,gear_bits);
+            ++mapped;observe_adc(cabinet,r);observe_gear(r,gear_bits);
         }else continue;
         if(RearmObservation(t,r,profile)){
             if(!eligible){first=static_cast<unsigned>(i+1);first_eligible_ms=r.ms;}
@@ -278,6 +293,8 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<"rearm_paddles_blocked_rows\t"<<blocked[3]<<'\n'
         <<"segment_adc_range\tmapped_rows\tsteering_min\tsteering_max\tgas_min\tgas_max\tbrake_min\tbrake_max\n"
         <<adc_details.str()
+        <<"segment_raw_axis_range\tmapped_rows\tsteering_min\tsteering_max\tgas_min\tgas_max\tbrake_min\tbrake_max\n"
+        <<raw_details.str()
         <<"segment_observation_ms\tfirst_live\tlast_live\tfirst_eligible\tlast_eligible\n"
         <<time_details.str()
         <<"segment_gear_observations\tdirect_seen_mask\tpaddle_seen_mask\trelease_neutral_rows\tdirect_conflict_rows\tpaddle_chord_rows\tmixed_rows\n"

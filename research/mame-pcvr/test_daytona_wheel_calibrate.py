@@ -64,6 +64,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert gear_header + "0\t6\t0\t0\t0\t0\t0\n" in rearm_report
     capabilities = "segment_capabilities\taxis_mask\tbutton_count\tmapped_paddle_released_rows\n"
     assert capabilities + "0\t7\t4\t0\n" in rearm_report
+    raw_header = "segment_raw_axis_range\tmapped_rows\tsteering_min\tsteering_max\tgas_min\tgas_max\tbrake_min\tbrake_max\n"
+    assert raw_header + "0\t5\t-30000\t30000\t-60000\t60000\t-60000\t60000\n" in rearm_report
     gear_conflict = root / "gear-conflict.tsv"
     gear_conflict.write_text(header + "".join(samples + [row(6,(0,60000,-60000),3),
         row(7,(0,0,0),0,0,"L",0),row(8,(0,60000,-60000),3)]))

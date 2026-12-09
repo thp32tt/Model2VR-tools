@@ -116,6 +116,16 @@ int main(){
        DaytonaMayBeginSession(true,&stop))return 11;
     stop.store(true);
     if(DaytonaMayBeginSession(false,&stop))return 12;
+    // READY admission uses the actual owner graphics check and rechecks
+    // cancellation after it. A pre-cancelled begin must not query the device.
+    unsigned health_queries=0;
+    const auto healthy=[&](){++health_queries;return true;};
+    if(DaytonaXrAdmitBegin(false,&stop,healthy)!=DaytonaXrBeginAdmission::Cancelled||health_queries)return 36;
+    stop.store(false);
+    if(DaytonaXrAdmitBegin(true,&stop,healthy)!=DaytonaXrBeginAdmission::Cancelled||health_queries)return 37;
+    if(DaytonaXrAdmitBegin(false,&stop,healthy)!=DaytonaXrBeginAdmission::Ready||health_queries!=1)return 38;
+    if(DaytonaXrAdmitBegin(false,&stop,[]{return false;})!=DaytonaXrBeginAdmission::GraphicsLost)return 39;
+    if(DaytonaXrAdmitBegin(false,&stop,[&](){stop.store(true);return true;})!=DaytonaXrBeginAdmission::Cancelled)return 40;
     // A pre-cancelled real Open must return before contacting a runtime.
     DaytonaSceneMailbox cancelled_box;
     DaytonaXrRuntime cancelled(cancelled_box);
