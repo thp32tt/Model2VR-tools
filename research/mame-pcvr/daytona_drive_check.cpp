@@ -133,15 +133,20 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     Observation command_start{};
     // At most one first observation per callback key per occurrence;
     // group only by byte, key and close reason (including censored EOF).
-    std::map<CallbackKey,EmulatedOffset> first_offsets;
-    std::map<std::pair<std::pair<unsigned,char>,CallbackKey>,CommandFirstObservation> command_first;
+    struct OffsetSpan {EmulatedOffset first,last;};
+    std::map<CallbackKey,OffsetSpan> observed_offsets;
+    using CommandKey=std::pair<std::pair<unsigned,char>,CallbackKey>;
+    std::map<CommandKey,CommandFirstObservation> command_first,command_last;
     auto close_command=[&](char reason){
         if(current_command!=unknown_command){
             command_intervals[{current_command,reason}].Add(interval_callbacks);
-            for(const auto& entry:first_offsets)
-                command_first[{{current_command,reason},entry.first}].Add(entry.second);
+            for(const auto& entry:observed_offsets){
+                const CommandKey key{{current_command,reason},entry.first};
+                command_first[key].Add(entry.second.first);
+                command_last[key].Add(entry.second.last);
+            }
         }
-        first_offsets.clear();
+        observed_offsets.clear();
         current_command=unknown_command;interval_callbacks=0;
     };
 
@@ -190,7 +195,9 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             command_callbacks[{current_command,{kind,channel}}].Add(observation);
             if(current_command!=unknown_command){
                 ++interval_callbacks;
-                first_offsets.try_emplace({kind,channel},Offset(command_start,observation));
+                const auto offset=Offset(command_start,observation);
+                auto it=observed_offsets.try_emplace({kind,channel},OffsetSpan{offset,offset}).first;
+                it->second.last=offset;
             }
         }
         ++counts[{kind,channel}];
@@ -255,7 +262,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<v.minimum.first<<'\t'<<v.minimum.second
                  <<'\t'<<v.maximum.first<<'\t'<<v.maximum.second<<'\n';
     }
-    std::cout<<"Offsets are first observed callback per key after a command in recorded emulated time; no causality, response latency or torque inferred\n";
+    std::cout<<"command_last_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
+    for(const auto& entry:command_last){
+        const auto& group=entry.first.first;
+        const auto& key=entry.first.second;
+        const auto& v=entry.second;
+        std::cout<<"command_last_offset\t"<<group.first<<'\t'
+                 <<(group.second=='C'?"NEXT_COMMAND":group.second=='L'?"LIFECYCLE":"TRACE_END")
+                 <<'\t'<<key.first<<'\t'<<key.second<<'\t'<<v.intervals
+                 <<'\t'<<v.minimum.first<<'\t'<<v.minimum.second
+                 <<'\t'<<v.maximum.first<<'\t'<<v.maximum.second<<'\n';
+    }
+    std::cout<<"Offsets are first and last observed callback per key after a command in recorded emulated time; no causality, response latency or torque inferred\n";
     std::cout<<"command_callback_range\tcommand_byte\tkind\tchannel\tobservations\tmin\tmax\tfirst_row\tlast_row\n";
     for(const auto& entry:command_callbacks){
         const auto command=entry.first.first;

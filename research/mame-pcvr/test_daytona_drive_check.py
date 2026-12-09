@@ -128,6 +128,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_first_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing
     assert b"command_first_offset\t42\tLIFECYCLE" not in timing
     assert b"command_first_offset\t42\tNEXT_COMMAND\tW" not in timing
+    assert b"command_last_offset\t42\tNEXT_COMMAND\tO\t64\t2\t0\t0\t0\t10\n" in timing
+    assert b"command_last_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing
+    assert b"command_last_offset\t42\tLIFECYCLE" not in timing
+    assert b"command_last_offset\t42\tNEXT_COMMAND\tW" not in timing
     huge = ("M2DRIVETIMELINE4\tdaytona\n1\t0\t0\tC\t0\t7\t0\n"
             "2\t9223372036854775807\t999999999999999999\tO\t64\t1\t0\n")
     assert b"command_first_offset\t7\tTRACE_END\tO\t64\t1\t9223372036854775807\t999999999999999999\t9223372036854775807\t999999999999999999" in run(huge)

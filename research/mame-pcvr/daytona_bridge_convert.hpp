@@ -120,11 +120,15 @@ inline BridgeClock::time_point DecodeBridgeDeadline(BridgeClock::time_point now,
 }
 template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMailbox& source,
     const DaytonaSceneLease& lease,uint64_t frame,uint64_t remote,Sample sample,
-    DaytonaBridgePublishDeadline publish){
+    DaytonaBridgePublishDeadline publish,const BridgeAdmission& confirm={}){
     if(!remote||!publish||!lease.scene||lease.scene->frame!=frame||!source.Valid(lease))return false;
     return ExportBridgeFrameWith(*lease.scene,[&](const DaytonaBridgeFrame* f){
         if(!source.Valid(lease))return 0;
         const auto counter=sample();
+        // Conversion and QPC sampling may overlap an XR session change.
+        // Confirm the original capture owner, never adopt a newer token.
+        // No mailbox lock is held across this callback.
+        if(!ValidBridgeClock(counter)||!source.Valid(lease)||(confirm&&!confirm()))return 0;
         const auto deadline=EncodeBridgeDeadline(counter,BridgeClock::now(),lease.expires);
         return deadline&&source.Valid(lease)?publish(f,remote,deadline):0;
     },[&](){return source.Valid(lease);});

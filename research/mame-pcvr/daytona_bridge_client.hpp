@@ -130,12 +130,17 @@ public:
         if(!BeginCapture()||!published_this_update||!producer_.MatchesCapture(capture_epoch))return false;
         auto& source=DaytonaScenes();
         const auto lease=source.AcquireLease(producer_.Epoch());
+        const auto remote=producer_.RemoteEpoch();
         return ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch(),[](){
             LARGE_INTEGER ticks{},frequency{};
             if(!QueryPerformanceFrequency(&frequency)||!QueryPerformanceCounter(&ticks)||
                ticks.QuadPart<=0||frequency.QuadPart<=0)return BridgeClockSample{};
             return BridgeClockSample{static_cast<uint64_t>(ticks.QuadPart),static_cast<uint64_t>(frequency.QuadPart)};
-        },publish_);
+        },publish_,[&](){
+            // Observe status/epoch after the expensive conversion. A new
+            // session may subscribe, but the old capture must not follow it.
+            return BeginCapture()==capture_epoch&&producer_.RemoteEpoch()==remote;
+        });
     }
     // Called by the same MAME owner as Forward, never concurrently with
     // export of a scene. Reset the source epoch and revoke DLL-side leases.

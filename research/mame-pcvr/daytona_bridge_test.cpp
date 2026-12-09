@@ -121,12 +121,26 @@ int main(){
     if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){return sample;},AcceptDeadline)||
        received_epoch!=44||received_deadline!=11000000)return 46;
     if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[](){return BridgeClockSample{};},AcceptDeadline))return 47;
+    // The real caller's final owner fence runs after QPC and before the ABI.
+    unsigned owner_checks=0;bool sampled=false;received_deadline=0;
+    if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){
+        sampled=true;return sample;
+    },AcceptDeadline,[&](){++owner_checks;return !sampled;})||owner_checks!=1||received_deadline)return 59;
+    if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){return sample;},
+        AcceptDeadline,[&](){++owner_checks;return true;})||owner_checks!=2||!received_deadline)return 60;
+    received_deadline=0;
+    if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[](){return BridgeClockSample{};},
+        AcceptDeadline,[&](){++owner_checks;return true;})||owner_checks!=2||received_deadline)return 61;
     // The real exporter must recheck after sampling QPC as well: the
     // source timeline may have changed while obtaining the clock sample.
     received_deadline=0;
     if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){
         destination.InvalidateTimeline();return sample;
     },AcceptDeadline)||received_deadline)return 48;
+    if(!destination.Publish(new_start,std::make_unique<LiveScene>(s),now+std::chrono::seconds(4)))return 62;
+    const auto final_lease=destination.AcquireLease(new_start,std::chrono::seconds(10));
+    if(ExportBridgeLeaseWithDeadline(destination,final_lease,s.frame,44,[&](){return sample;},
+        AcceptDeadline,[&](){destination.InvalidateTimeline();return true;})||received_deadline)return 63;
     // Abort conversion before invoking the ABI, and abort import after
     // its material copy without exposing a partially owned scene.
     unsigned checks=0;
