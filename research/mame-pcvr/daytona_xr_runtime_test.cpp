@@ -2,6 +2,32 @@
 #include "daytona_xr_runtime.hpp"
 using namespace model2vr_mame;
 int main(){
+    // Exercise the exact startup metadata helpers used before creating
+    // an instance or either eye. Unterminated fields never reach strcmp.
+    XrExtensionProperties extension{XR_TYPE_EXTENSION_PROPERTIES};
+    std::strcpy(extension.extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME);
+    if(!DaytonaXrD3D11Extension({extension}))return 15;
+    auto malformed=extension;malformed.type=XR_TYPE_UNKNOWN;
+    if(DaytonaXrD3D11Extension({extension,malformed}))return 16;
+    malformed=extension;std::memset(malformed.extensionName,'A',sizeof(malformed.extensionName));
+    if(DaytonaXrD3D11Extension({extension,malformed}))return 17;
+    std::string_view name;
+    if(DaytonaXrText(malformed.extensionName,name)||!name.empty())return 18;
+    XrViewConfigurationView eye{XR_TYPE_VIEW_CONFIGURATION_VIEW};
+    eye.recommendedImageRectWidth=160;eye.maxImageRectWidth=256;
+    eye.recommendedImageRectHeight=96;eye.maxImageRectHeight=128;
+    eye.recommendedSwapchainSampleCount=eye.maxSwapchainSampleCount=1;
+    XrSystemGraphicsProperties limits{};limits.maxSwapchainImageWidth=128;limits.maxSwapchainImageHeight=128;
+    unsigned w=0,h=0;
+    if(!DaytonaXrEyeExtent(eye,limits,w,h)||w!=128||h!=96)return 19;
+    auto bad=eye;bad.type=XR_TYPE_UNKNOWN;
+    if(DaytonaXrEyeExtent(bad,limits,w,h)||w||h)return 20;
+    bad=eye;bad.recommendedImageRectWidth=257;
+    if(DaytonaXrEyeExtent(bad,limits,w,h))return 21;
+    bad=eye;bad.maxSwapchainSampleCount=0;
+    if(DaytonaXrEyeExtent(bad,limits,w,h))return 22;
+    bad=eye;bad.recommendedSwapchainSampleCount=0;
+    if(DaytonaXrEyeExtent(bad,limits,w,h))return 23;
     if(std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_FOCUSED),"FOCUSED")||
        std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_VISIBLE),"VISIBLE")||
        std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_UNKNOWN),"UNKNOWN"))return 9;

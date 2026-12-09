@@ -9,6 +9,7 @@
 #include <iostream>
 #include <thread>
 #include <functional>
+#include <string_view>
 
 namespace model2vr_mame {
 // Pure transition policy is shared with the headless test. Session methods
@@ -65,6 +66,34 @@ inline bool DaytonaMayGrantSceneEpoch(bool running,bool events_pending,bool exit
 inline bool DaytonaMayBeginSession(bool exiting,const std::atomic<bool>* stop_requested) noexcept {
     return !exiting&&!(stop_requested&&stop_requested->load());
 }
+// Fixed-size runtime text is untrusted metadata. Never scan past the
+// OpenXR array even when a malformed runtime omits its terminator.
+template<std::size_t N> inline bool DaytonaXrText(const char (&text)[N],std::string_view& out) noexcept {
+    const auto* end=static_cast<const char*>(std::memchr(text,0,N));
+    if(!end||end==text){out={};return false;}
+    out=std::string_view(text,static_cast<std::size_t>(end-text));return true;
+}
+inline bool DaytonaXrD3D11Extension(const std::vector<XrExtensionProperties>& ext) noexcept {
+    bool found=false;
+    for(const auto& e:ext){
+        std::string_view name;
+        if(e.type!=XR_TYPE_EXTENSION_PROPERTIES||!DaytonaXrText(e.extensionName,name))return false;
+        if(name==XR_KHR_D3D11_ENABLE_EXTENSION_NAME)found=true;
+    }
+    return found;
+}
+inline bool DaytonaXrEyeExtent(const XrViewConfigurationView& v,const XrSystemGraphicsProperties& limits,
+                               unsigned& w,unsigned& h) noexcept {
+    w=h=0;
+    if(v.type!=XR_TYPE_VIEW_CONFIGURATION_VIEW||!v.recommendedImageRectWidth||!v.recommendedImageRectHeight||
+       v.recommendedImageRectWidth>v.maxImageRectWidth||v.recommendedImageRectHeight>v.maxImageRectHeight||
+       !v.recommendedSwapchainSampleCount||v.recommendedSwapchainSampleCount>v.maxSwapchainSampleCount)return false;
+    // Single-sample D3D11 copy path remains unchanged; never assume a
+    // larger recommendation is supported by the runtime or renderer.
+    w=std::min({v.recommendedImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
+    h=std::min({v.recommendedImageRectHeight,limits.maxSwapchainImageHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
+    return w&&h;
+}
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
     std::thread::id owner_=std::this_thread::get_id();
@@ -103,7 +132,8 @@ class DaytonaXrRuntime {
         if(xrGetInstanceProcAddr(instance_,"xrGetD3D11GraphicsRequirementsKHR",
                reinterpret_cast<PFN_xrVoidFunction*>(&requirements))!=XR_SUCCESS||!requirements)return false;
         XrGraphicsRequirementsD3D11KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
-        if(!proceed()||requirements(instance_,system_,&req)!=XR_SUCCESS||!proceed())return false;
+        if(!proceed()||requirements(instance_,system_,&req)!=XR_SUCCESS||!proceed()||
+           req.type!=XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR)return false;
         ComPtr<IDXGIFactory1> factory;
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return false;
         ComPtr<IDXGIAdapter1> adapter;
@@ -152,14 +182,14 @@ class DaytonaXrRuntime {
         std::array<XrViewConfigurationView,2> views{};
         for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
         if(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data())!=XR_SUCCESS||count!=2)return false;
-        // Preserve the recommended extent independently for each eye.
+        // Validate both eyes before allocating either swapchain.
+        std::array<unsigned,2> widths{},heights{};
+        for(unsigned e=0;e<2;++e)if(!DaytonaXrEyeExtent(views[e],limits,widths[e],heights[e]))return false;
         if(!SelectColorFormat(limits,stop_requested))return false;
         for(unsigned e=0;e<2;++e){
             if(!proceed())return false;
-            auto& t=targets_[e];const auto& v=views[e];
-            const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
-            const auto h=std::min({v.recommendedImageRectHeight,v.maxImageRectHeight,limits.maxSwapchainImageHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
-            if(!w||!h)return false;
+            auto& t=targets_[e];
+            const auto w=widths[e],h=heights[e];
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
             ci.format=color_format_;ci.sampleCount=1;ci.width=w;ci.height=h;
@@ -267,13 +297,13 @@ private:
         try{
             std::uint32_t n=0;
             if(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr)!=XR_SUCCESS||!n||n>4096)return Fail();
+            if(CancelStartup(stop_requested))return false;
             std::vector<XrExtensionProperties> ext(n);
             for(auto& e:ext)e.type=XR_TYPE_EXTENSION_PROPERTIES;
             if(xrEnumerateInstanceExtensionProperties(nullptr,n,&n,ext.data())!=XR_SUCCESS||n>ext.size())return Fail();
+            if(CancelStartup(stop_requested))return false;
             ext.resize(n);
-            if(std::none_of(ext.begin(),ext.end(),[](const auto& e){
-                return std::strcmp(e.extensionName,XR_KHR_D3D11_ENABLE_EXTENSION_NAME)==0;
-            }))return Fail();
+            if(!DaytonaXrD3D11Extension(ext))return Fail();
             const char* extensions[]={XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
             XrInstanceCreateInfo ii{XR_TYPE_INSTANCE_CREATE_INFO};
             std::strcpy(ii.applicationInfo.applicationName,"DaytonaVR");
@@ -289,6 +319,7 @@ private:
             if(xrGetSystem(instance_,&si,&system_)!=XR_SUCCESS||system_==XR_NULL_SYSTEM_ID)return Fail();
             if(CancelStartup(stop_requested))return false;
             if(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&n,nullptr)!=XR_SUCCESS||!n||n>64)return Fail();
+            if(CancelStartup(stop_requested))return false;
             std::vector<XrEnvironmentBlendMode> modes(n);
             if(xrEnumerateEnvironmentBlendModes(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,n,&n,modes.data())!=XR_SUCCESS||n>modes.size())return Fail();
             modes.resize(n);
@@ -316,6 +347,7 @@ private:
             if(CancelStartup(stop_requested))return false;
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
+               props.type!=XR_TYPE_SYSTEM_PROPERTIES||props.systemId!=system_||
                !(menu_only_?SelectColorFormat(props.graphicsProperties,stop_requested):CreateTargets(props.graphicsProperties,stop_requested))){
                 if(CancelStartup(stop_requested))return false;
                 return Fail();
@@ -342,12 +374,15 @@ private:
             }
             if(CancelStartup(stop_requested))return false;
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
-            if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS)
-                std::cerr<<"DaytonaVR: OpenXR runtime="<<instance_props.runtimeName
+            std::string_view runtime_name,system_name;
+            if(xrGetInstanceProperties(instance_,&instance_props)==XR_SUCCESS&&
+               instance_props.type==XR_TYPE_INSTANCE_PROPERTIES&&DaytonaXrText(instance_props.runtimeName,runtime_name))
+                std::cerr<<"DaytonaVR: OpenXR runtime="<<runtime_name
                          <<"; runtime version="<<XR_VERSION_MAJOR(instance_props.runtimeVersion)
                          <<'.'<<XR_VERSION_MINOR(instance_props.runtimeVersion)
                          <<'.'<<XR_VERSION_PATCH(instance_props.runtimeVersion)<<"\n";
-            std::cerr<<"DaytonaVR: OpenXR system="<<props.systemName
+            if(!DaytonaXrText(props.systemName,system_name))system_name="unknown";
+            std::cerr<<"DaytonaVR: OpenXR system="<<system_name
                      <<"; max layers="<<props.graphicsProperties.maxLayerCount
                      <<"; max swapchain="<<props.graphicsProperties.maxSwapchainImageWidth
                      <<"x"<<props.graphicsProperties.maxSwapchainImageHeight<<"\n";
