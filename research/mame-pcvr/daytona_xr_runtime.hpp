@@ -154,7 +154,11 @@ class DaytonaXrRuntime {
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
             ci.format=color_format_;ci.sampleCount=1;ci.width=w;ci.height=h;
             ci.faceCount=1;ci.arraySize=1;ci.mipCount=1;
-            if(XR_FAILED(xrCreateSwapchain(session_,&ci,&t.chain)))return false;
+            const auto created=xrCreateSwapchain(session_,&ci,&t.chain);
+            // A repeated handle has only one owner. Reject before enumeration
+            // and leave teardown to the original eye, not both targets.
+            if(e&&t.chain&&t.chain==targets_[0].chain){t.chain=XR_NULL_HANDLE;return false;}
+            if(created!=XR_SUCCESS||!t.chain)return false;
             t.width=w;t.height=h;t.format=color_format_;
             if(XR_FAILED(xrEnumerateSwapchainImages(t.chain,0,&count,nullptr))||!count||count>64)return false;
             t.images.resize(count);
@@ -298,7 +302,9 @@ private:
             const bool menu_supported=props.graphicsProperties.maxLayerCount>=1u&&
                props.graphicsProperties.maxSwapchainImageWidth>=DaytonaMenuWidth&&
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
-            if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_)){
+            const std::array<DaytonaMenuExcludedTarget,2> excluded{{
+                {targets_[0].chain,&targets_[0].images},{targets_[1].chain,&targets_[1].images}}};
+            if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_,excluded)){
                 if(menu_only_)return Fail();
                 std::cerr<<"DaytonaVR: F11 compositor menu unavailable; game projection retained\n";
             }

@@ -58,6 +58,8 @@ static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpa
 }
 static ID3D11Texture2D* menu_texture=nullptr;
 static XrSwapchain menu_chain=reinterpret_cast<XrSwapchain>(std::uintptr_t(5));
+static XrSwapchain menu_created_chain=menu_chain;
+static unsigned menu_destroys=0;
 static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
@@ -126,7 +128,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
 static XRAPI_ATTR XrResult XRAPI_CALL MenuCreate(XrSession,const XrSwapchainCreateInfo* i,XrSwapchain* c){
     if(i->width!=DaytonaMenuWidth||i->height!=DaytonaMenuHeight||i->format!=expected_menu_format)
         return XR_ERROR_VALIDATION_FAILURE;
-    *c=menu_chain;return XR_SUCCESS;
+    *c=menu_created_chain;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL MenuEnum(XrSwapchain c,uint32_t capacity,uint32_t* n,XrSwapchainImageBaseHeader* images){
     if(c!=menu_chain)return XR_ERROR_VALIDATION_FAILURE;
@@ -137,7 +139,9 @@ static XRAPI_ATTR XrResult XRAPI_CALL MenuEnum(XrSwapchain c,uint32_t capacity,u
         image->texture=menu_texture;
     }return XR_SUCCESS;
 }
-static XRAPI_ATTR XrResult XRAPI_CALL MenuDestroy(XrSwapchain c){return c==menu_chain?XR_SUCCESS:XR_ERROR_VALIDATION_FAILURE;}
+static XRAPI_ATTR XrResult XRAPI_CALL MenuDestroy(XrSwapchain c){
+    ++menu_destroys;return c==menu_chain?XR_SUCCESS:XR_ERROR_VALIDATION_FAILURE;
+}
 int main(){
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM);
@@ -334,6 +338,28 @@ int main(){
     menu_texture=tex[0].Get(); // correct device, wrong extent
     CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     menu_texture=menu_gpu.Get();
+    const std::array<DaytonaMenuExcludedTarget,2> game_exclusions{{
+        {targets[0].chain,&targets[0].images},{targets[1].chain,&targets[1].images}}};
+    const auto prior_destroys=menu_destroys;
+    for(auto eye_chain:{left,right}){
+        menu_created_chain=eye_chain;
+        CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy},
+            DXGI_FORMAT_R8G8B8A8_UNORM,game_exclusions));
+        CHECK(!menu.IsOpen()&&menu_destroys==prior_destroys);
+    }
+    menu_created_chain=menu_chain;
+    // Same-size alias can evade descriptor checks; only a distinct texture
+    // is admissible. Destroy just the new menu handle, never an eye handle.
+    auto aliased_images=targets[0].images;
+    aliased_images[0].texture=menu_gpu.Get();
+    const std::array<DaytonaMenuExcludedTarget,2> alias_exclusions{{
+        {left,&aliased_images},{right,&targets[1].images}}};
+    CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy},
+        DXGI_FORMAT_R8G8B8A8_UNORM,alias_exclusions));
+    CHECK(!menu.IsOpen()&&menu_destroys==prior_destroys+1);
+    CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy},
+        DXGI_FORMAT_R8G8B8A8_UNORM,game_exclusions));
+    menu.Close();CHECK(menu_destroys==prior_destroys+2);
     // The real camera-free settings path observes tracked LOCAL views,
     // but never acquires game eye images or submits a projection.
     CHECK(menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));

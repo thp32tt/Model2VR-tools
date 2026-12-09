@@ -56,6 +56,12 @@ inline bool DaytonaWaitImage(XrSwapchain chain,PFN_xrWaitSwapchainImage wait){
     }
     return false; // caller must terminate the session, not acquire again
 }
+// Borrowed game swapchain metadata is used only during menu creation.
+// The menu must never own an eye handle or write into an eye texture.
+struct DaytonaMenuExcludedTarget {
+    XrSwapchain chain=XR_NULL_HANDLE;
+    const std::vector<XrSwapchainImageD3D11KHR>* images=nullptr;
+};
 enum class DaytonaMenuFrameResult { Unavailable, Ready, SessionError };
 // Separate head-locked settings layer. Only the XR owner accesses this object.
 class DaytonaXrMenu {
@@ -99,7 +105,8 @@ public:
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},
-              DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM){
+              DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM,
+              const std::array<DaytonaMenuExcludedTarget,2>& excluded={}){
         if(chain_||!session||!view||!device||FAILED(device->GetDeviceRemovedReason())||
            !calls.create||!calls.enumerate||!calls.destroy||!DaytonaXrColorFormat(format))return false;
         calls_=calls;format_=format;
@@ -109,7 +116,13 @@ public:
             ci.format=format_;ci.sampleCount=1;
             ci.width=DaytonaMenuWidth;ci.height=DaytonaMenuHeight;
             ci.faceCount=ci.arraySize=ci.mipCount=1;
-            if(calls_.create(session,&ci,&chain_)!=XR_SUCCESS||!chain_){Close();return false;}
+            const auto created=calls_.create(session,&ci,&chain_);
+            // A broken runtime can return an existing game handle. It is
+            // borrowed, not ours to destroy, even on a failed create.
+            for(const auto& target:excluded)if(chain_&&chain_==target.chain){
+                chain_=XR_NULL_HANDLE;Close();return false;
+            }
+            if(created!=XR_SUCCESS||!chain_){Close();return false;}
             std::uint32_t n=0;
             if(calls_.enumerate(chain_,0,&n,nullptr)!=XR_SUCCESS||!n||n>64){Close();return false;}
             images_.resize(n);for(auto& i:images_)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
@@ -123,6 +136,12 @@ public:
                     Close();return false;
                 }
                 for(std::size_t j=0;j<i;++j)if(images_[j].texture==image.texture){Close();return false;}
+                // Distinct handles are insufficient: do not let a menu copy
+                // overwrite an image already owned by either projection eye.
+                for(const auto& target:excluded)if(target.images)
+                    for(const auto& eye:*target.images)if(image.texture==eye.texture){
+                        Close();return false;
+                    }
             }
             graphics_device_=device;view_=view;return true;
         }catch(...){Close();return false;}
