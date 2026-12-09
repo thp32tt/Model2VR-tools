@@ -151,9 +151,19 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::map<CallbackKey,unsigned> previous_values;
     std::map<TransitionKey,std::uint64_t> occurrence_transitions;
     std::map<std::pair<std::pair<unsigned,char>,TransitionKey>,CallbackTransition> command_transitions;
-    auto close_command=[&](char reason){
+    // A bounded row index links each occurrence to original trace rows.
+    // No lifecycle clock arithmetic: reset may rewind emulated time.
+    struct CommandOccurrence {
+        Observation start;
+        char reason;
+        std::uint64_t close_row,first_callback,last_callback,callbacks;
+    };
+    std::vector<CommandOccurrence> command_occurrences;
+    std::uint64_t first_callback=0,last_callback=0;
+    auto close_command=[&](char reason,std::uint64_t close_row){
         if(current_command!=unknown_command){
             command_intervals[{current_command,reason}].Add(interval_callbacks);
+            command_occurrences.push_back({command_start,reason,close_row,first_callback,last_callback,interval_callbacks});
             for(const auto& entry:observed_offsets){
                 const CommandKey key{{current_command,reason},entry.first};
                 command_first[key].Add(entry.second.first);
@@ -168,7 +178,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             }
         }
         observed_offsets.clear();previous_values.clear();occurrence_transitions.clear();
-        current_command=unknown_command;interval_callbacks=0;
+        current_command=unknown_command;interval_callbacks=0;first_callback=last_callback=0;
     };
 
     // Snapshot only observations preceding the requested V marker.
@@ -208,14 +218,16 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
-        if(kind=='L')close_command('L');
+        if(kind=='L')close_command('L',id);
         else if(kind=='C'){
-            close_command('C');current_command=value;command_start=observation;++command_counts[value];
+            close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
         }
         else if(kind=='P'||kind=='O'||kind=='T'){
             command_callbacks[{current_command,{kind,channel}}].Add(observation);
             if(current_command!=unknown_command){
                 ++interval_callbacks;
+                if(!first_callback)first_callback=id;
+                last_callback=id;
                 const auto offset=Offset(command_start,observation);
                 auto it=observed_offsets.try_emplace({kind,channel},OffsetSpan{offset,offset,value,value}).first;
                 it->second.last=offset;it->second.last_value=value;
@@ -240,7 +252,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         exit=kind=='L'&&channel==4;
     }
     Require(in.eof()&&!in.bad()&&count>0,"empty or unreadable timeline");
-    close_command('E');
+    close_command('E',0);
     Require(!first||(last<=count&&window.size()==last-first+1),"window exceeds recorded rows");
     if(camera_parse){
         const auto marker=std::find_if(camera.begin(),camera.end(),[&](const Observation& o){return o.channel==camera_parse;});
@@ -276,6 +288,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<v.intervals<<'\t'<<v.with_callbacks<<'\t'<<v.without_callbacks<<'\t'<<v.callbacks<<'\n';
     }
     std::cout<<"Command intervals end at next command, lifecycle or trace end; TRACE_END is right-censored, no response or torque inferred\n";
+    std::cout<<"command_occurrence_index\tcommand_row\tepoch\tsec\tatto\tcommand_byte\tclosed_by\tclose_row\tfirst_callback_row\tlast_callback_row\tcallbacks\n";
+    for(const auto& occurrence:command_occurrences){
+        const auto& start=occurrence.start;
+        std::cout<<"command_occurrence\t"<<start.id<<'\t'<<start.epoch<<'\t'<<start.sec<<'\t'<<start.atto<<'\t'<<start.value<<'\t'
+                 <<(occurrence.reason=='C'?"NEXT_COMMAND":occurrence.reason=='L'?"LIFECYCLE":"TRACE_END")<<'\t';
+        if(occurrence.close_row)std::cout<<occurrence.close_row;else std::cout<<'-';
+        std::cout<<'\t';
+        if(occurrence.first_callback)std::cout<<occurrence.first_callback<<'\t'<<occurrence.last_callback;
+        else std::cout<<"-\t-";
+        std::cout<<'\t'<<occurrence.callbacks<<'\n';
+    }
+    std::cout<<"Occurrence row index refers to original trace rows; missing endpoints are unobserved, TRACE_END has no closing event, no causal inference\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;

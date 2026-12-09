@@ -122,11 +122,13 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             ++next.selected;
         }
         if(!next.selected||cancelled())return false;
-        next.material=s.material;
-        if(cancelled())return false;
-        next.background=s.background;
-        if(cancelled())return false;
-        next.foreground=s.foreground;
+        // The source lease may expire during a multi-megabyte CPU copy.
+        // Preserve the previous complete packet until all three buffers and
+        // both eyes are admitted. Reuse the receiving ABI copy contract.
+        const auto copy_admitted=[&](){return !cancelled();};
+        if(!CopyDaytonaSceneBytes(next.material,s.material.data(),s.material.size(),copy_admitted)||
+           !CopyDaytonaSceneBytes(next.background,s.background.data(),s.background.size(),copy_admitted)||
+           !CopyDaytonaSceneBytes(next.foreground,s.foreground.data(),s.foreground.size(),copy_admitted))return false;
     }catch(...){return false;}
     if(cancelled())return false;
     out=std::move(next);return true;

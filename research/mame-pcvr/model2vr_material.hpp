@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <vector>
 #include <array>
+#include <algorithm>
 namespace model2vr_mame {
 // Canonical little-endian words, not host memory layout. First 1 MiB
 // per sheet is the addressable 2048x1024 4-bit texture space.
@@ -12,6 +13,23 @@ inline constexpr std::size_t PaletteBytes=0x4000, ColorBytes=0xc000,
 inline constexpr std::size_t ColorOffset=PaletteBytes,LumaOffset=ColorOffset+ColorBytes,
     GammaOffset=LumaOffset+LumaBytes,SheetOffset=GammaOffset+GammaBytes,
     MaterialBytes=SheetOffset+2*SheetBytes;
+// Immutable scene bytes are copied into a private, initially empty candidate.
+// Both ABI import and live stereo packet construction use this same bounded
+// cancellation granularity. The caller owns the candidate and discards it
+// on failure; this is not a published or reusable output buffer.
+template<class Admit> inline bool CopyDaytonaSceneBytes(std::vector<std::uint8_t>& out,
+    const std::uint8_t* data,std::size_t size,Admit&& admit){
+    constexpr std::size_t block=64u*1024u;
+    if(!out.empty()||!admit()||(size&&!data))return false;
+    out.reserve(size);
+    for(std::size_t offset=0;offset<size;){
+        if(!admit())return false;
+        const auto n=std::min(block,size-offset);
+        out.insert(out.end(),data+offset,data+offset+n);
+        offset+=n;
+    }
+    return admit();
+}
 inline bool CaptureMaterial(std::vector<std::uint8_t>& out,
     const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
     const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,

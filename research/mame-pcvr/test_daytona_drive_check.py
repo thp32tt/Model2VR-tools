@@ -108,9 +108,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_interval\t42\tNEXT_COMMAND\t2\t1\t1\t2\n" in coverage
     assert b"command_interval\t42\tLIFECYCLE\t1\t0\t1\t0\n" in coverage
     assert b"command_interval\t42\tTRACE_END\t1\t0\t1\t0\n" in coverage
+    assert b"command_occurrence\t1\t1\t1\t0\t42\tNEXT_COMMAND\t3\t-\t-\t0\n" in coverage
+    assert b"command_occurrence\t3\t1\t1\t0\t42\tNEXT_COMMAND\t6\t4\t5\t2\n" in coverage
+    assert b"command_occurrence\t6\t1\t1\t0\t42\tLIFECYCLE\t7\t-\t-\t0\n" in coverage
+    assert b"command_occurrence\t10\t1\t1\t0\t42\tTRACE_END\t-\t-\t-\t0\n" in coverage
     terminal = run(intervals + "11\t1\t0\tL\t4\t0\t0\n").replace(b"\r\n", b"\n")
     assert b"command_interval\t42\tLIFECYCLE\t2\t0\t2\t0\n" in terminal
     assert b"command_interval\t42\tTRACE_END" not in terminal
+    assert b"command_occurrence\t10\t1\t1\t0\t42\tLIFECYCLE\t11\t-\t-\t0\n" in terminal
     # First observation per key per repeated occurrence, not every callback.
     # Exact attosecond borrow, same-tick ordering, lifecycle rewind and
     # censored EOF must remain separate. Raw bus W/R is not a callback.
@@ -123,6 +128,8 @@ with tempfile.TemporaryDirectory() as tmp:
                "10\t0\t0\tO\t64\t1\t0\n11\t0\t1\tC\t0\t42\t0\n"
                "12\t1\t0\tO\t64\t6\t0\n")
     timing = run(offsets).replace(b"\r\n", b"\n")
+    assert b"command_occurrence\t8\t1\t3\t0\t42\tLIFECYCLE\t9\t-\t-\t0\n" in timing
+    assert b"command_occurrence\t11\t2\t0\t1\t42\tTRACE_END\t-\t12\t12\t1\n" in timing
     assert b"command_first_offset\t42\tNEXT_COMMAND\tO\t64\t2\t0\t0\t0\t2\n" in timing
     assert b"command_first_offset\t42\tNEXT_COMMAND\tP\t0\t1\t0\t999999999999999991\t0\t999999999999999991\n" in timing
     assert b"command_first_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing

@@ -94,6 +94,21 @@ int main(){
         stop.store(false);
         CHECK(BuildLiveStereo(newer,profile,eyes,probe_packet,&stop)&&probe_packet.frame==100);
     }
+    // The sixth check is inside material copying (after initial shape,
+    // alpha, polygon, selection and pre-reserve admission). Cancel later
+    // blocks as well and verify that no partial new packet escapes.
+    {
+        auto changed=*source;changed.frame=101;
+        changed.material[65535]=17;changed.material[65536]=29;changed.material.back()=43;
+        const auto old_material=packet.material;
+        unsigned checks=0;
+        CHECK(!BuildLiveStereo(changed,profile,eyes,packet,nullptr,[&](){return ++checks<8;}));
+        CHECK(checks==8&&packet.frame==20&&packet.material==old_material&&packet.triangles.size()==2);
+        StereoPacket complete;
+        CHECK(BuildLiveStereo(changed,profile,eyes,complete));
+        CHECK(complete.frame==101&&complete.material==changed.material&&
+              complete.background==changed.background&&complete.foreground==changed.foreground);
+    }
     CHECK(DaytonaStereoBaselineValid(eyes));
     auto bad_gap=eyes;bad_gap[1].position_m=bad_gap[0].position_m;
     CHECK(!DaytonaStereoBaselineValid(bad_gap)&&!BuildLiveStereo(*source,profile,bad_gap,packet));
