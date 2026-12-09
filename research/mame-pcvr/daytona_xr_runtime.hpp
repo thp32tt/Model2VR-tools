@@ -37,6 +37,22 @@ inline constexpr const char* DaytonaXrSessionStateLabel(XrSessionState state) no
     default:return "UNKNOWN";
     }
 }
+// UNKNOWN is the owner's initial state, not a usable session-state
+// transition. Unrecognized session states must not retain a running epoch.
+inline constexpr bool DaytonaXrSessionEventValid(XrSessionState state) noexcept {
+    switch(state){
+    case XR_SESSION_STATE_IDLE:case XR_SESSION_STATE_READY:
+    case XR_SESSION_STATE_SYNCHRONIZED:case XR_SESSION_STATE_VISIBLE:
+    case XR_SESSION_STATE_FOCUSED:case XR_SESSION_STATE_STOPPING:
+    case XR_SESSION_STATE_LOSS_PENDING:case XR_SESSION_STATE_EXITING:return true;
+    default:return false;
+    }
+}
+inline constexpr bool DaytonaXrEventEnvelopeValid(XrStructureType type) noexcept {
+    // A successful poll must replace the input buffer tag. Unknown future
+    // event types can still be ignored by the owner as before.
+    return type!=XR_TYPE_EVENT_DATA_BUFFER&&type!=XR_TYPE_UNKNOWN;
+}
 enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
 // Invoked on the XR owner only AFTER event polling. The caller may update
 // settings and request recenter using the freshly observed focus state.
@@ -220,7 +236,7 @@ class DaytonaXrRuntime {
             XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
             const auto r=xrPollEvent(instance_,&event);
             if(r==XR_EVENT_UNAVAILABLE){events_pending_=false;return true;}
-            if(r!=XR_SUCCESS)return Fail();
+            if(r!=XR_SUCCESS||!DaytonaXrEventEnvelopeValid(event.type))return Fail();
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING){
                 std::cerr<<"DaytonaVR: OpenXR instance loss pending\n";return Fail();
             }
@@ -238,6 +254,10 @@ class DaytonaXrRuntime {
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             if(e.session!=session_)continue;
+            if(!DaytonaXrSessionEventValid(e.state)){
+                controls_boundary_.Invalidate();menu_.InvalidateReleasedImage();
+                return Fail();
+            }
             if(state_!=e.state)
                 std::cerr<<"DaytonaVR: XR session state "<<DaytonaXrSessionStateLabel(state_)
                          <<" -> "<<DaytonaXrSessionStateLabel(e.state)<<"; software evidence only\n";
