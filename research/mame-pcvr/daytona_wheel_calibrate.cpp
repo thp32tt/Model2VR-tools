@@ -182,6 +182,9 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         (g<5?direct_mask:paddle_mask)|=std::uint32_t(1)<<profile.buttons[g];
     unsigned direct_seen=0,direct_conflicts=0,paddle_chords=0,mixed_rows=0;
     unsigned paddle_seen=0,neutral_gaps=0;
+    unsigned paddle_released=0,segment_axis_mask=0,segment_button_count=0;
+    std::ostringstream capability_details;
+    capability_details.imbue(std::locale::classic());
     const auto observe_gear=[&](const Row& r,std::uint8_t bits){
         const auto direct=r.buttons&direct_mask,paddles=r.buttons&paddle_mask;
         if(direct&&(direct&(direct-1)))++direct_conflicts;
@@ -190,6 +193,7 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
                 direct==(std::uint32_t(1)<<profile.buttons[g])&&(bits&0x1f)==(1u<<g))
                 direct_seen|=1u<<g;
         }else if(profile.hpattern_release_neutral&&(bits&0x1f)==1u)++neutral_gaps;
+        if(paddle_mask&&!paddles&&!(bits&0x60))++paddle_released;
         if(paddles&&(paddles&(paddles-1)))++paddle_chords;
         if(direct&&paddles)++mixed_rows;
         if(!direct)for(unsigned g=5;g<7;++g)if(profile.buttons[g]>=0&&
@@ -232,6 +236,9 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         time_details<<'\n';
         gear_details<<segment<<'\t'<<direct_seen<<'\t'<<paddle_seen<<'\t'
             <<neutral_gaps<<'\t'<<direct_conflicts<<'\t'<<paddle_chords<<'\t'<<mixed_rows<<'\n';
+        capability_details<<segment<<'\t'<<segment_axis_mask<<'\t'<<segment_button_count<<'\t'
+            <<paddle_released<<'\n';
+        paddle_released=0;
         direct_seen=paddle_seen=neutral_gaps=direct_conflicts=paddle_chords=mixed_rows=0;
         adc_min={{255,255,255}};adc_max={};
         ++total;live=eligible=first=mapped=0;
@@ -240,7 +247,7 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         const auto& r=t.rows[i];
         if(!r.live||r.segment!=segment){flush();segment=r.segment;}
         if(!r.live)continue;
-        if(!live)first_live_ms=r.ms;
+        if(!live){first_live_ms=r.ms;segment_axis_mask=r.available;segment_button_count=r.count;}
         last_live_ms=r.ms;
         ++live;
         DaytonaCabinetInput cabinet;
@@ -275,6 +282,8 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<time_details.str()
         <<"segment_gear_observations\tdirect_seen_mask\tpaddle_seen_mask\trelease_neutral_rows\tdirect_conflict_rows\tpaddle_chord_rows\tmixed_rows\n"
         <<gear_details.str()
+        <<"segment_capabilities\taxis_mask\tbutton_count\tmapped_paddle_released_rows\n"
+        <<capability_details.str()
         <<"segment_rejections\tprofile_mapping\tinterlock\tsteering\tpedals\tshifter\tpaddles\n"
         <<segment_details.str();
     Require(bool(std::cout),"rearm observation report write failed");

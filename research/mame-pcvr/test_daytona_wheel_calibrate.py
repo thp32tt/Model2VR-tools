@@ -62,6 +62,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "0\t5\t32\t224\t32\t224\t32\t224\n" in rearm_report
     gear_header = "segment_gear_observations\tdirect_seen_mask\tpaddle_seen_mask\trelease_neutral_rows\tdirect_conflict_rows\tpaddle_chord_rows\tmixed_rows\n"
     assert gear_header + "0\t6\t0\t0\t0\t0\t0\n" in rearm_report
+    capabilities = "segment_capabilities\taxis_mask\tbutton_count\tmapped_paddle_released_rows\n"
+    assert capabilities + "0\t7\t4\t0\n" in rearm_report
     gear_conflict = root / "gear-conflict.tsv"
     gear_conflict.write_text(header + "".join(samples + [row(6,(0,60000,-60000),3),
         row(7,(0,0,0),0,0,"L",0),row(8,(0,60000,-60000),3)]))
@@ -103,6 +105,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in reconnect_report
     assert "2\t2\t2\t9\tELIGIBLE_OBSERVED\n" in reconnect_report
     assert "live_segments\t3\n" in reconnect_report
+    assert capabilities + "0\t7\t4\t0\n1\t7\t4\t0\n2\t7\t3\t0\n" in reconnect_report
     assert "0\t50\t250\t50\t150\n1\t350\t400\tNA\tNA\n2\t450\t500\t450\t500\n" in reconnect_report
     assert "profile_mapping_rejected_rows\t0\n" in reconnect_report
     assert "rearm_interlock_rejected_rows\t4\n" in reconnect_report
@@ -235,7 +238,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("--validate", paddle)
     assert "Paddle release rearm enabled in game" in run("--preview", ptrace, paddle)
     ptrace.write_text(header + "".join(samples + [row(6,(0,60000,-60000),3)]))
-    assert gear_header + "0\t0\t3\t0\t0\t1\t0\n" in run("--check-rearm", ptrace, paddle)
+    paddle_report = run("--check-rearm", ptrace, paddle)
+    assert gear_header + "0\t0\t3\t0\t0\t1\t0\n" in paddle_report
+    assert capabilities + "0\t7\t4\t3\n" in paddle_report
     paddle.unlink()
     run(ptrace, paddle, *args, "--paddle-release-rearm", ok=False)
     run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--paddle-release-rearm", ok=False)

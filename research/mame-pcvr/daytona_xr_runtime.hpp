@@ -63,6 +63,18 @@ inline constexpr bool DaytonaXrEventEnvelopeValid(XrStructureType type) noexcept
     // event types can still be ignored by the owner as before.
     return type!=XR_TYPE_EVENT_DATA_BUFFER&&type!=XR_TYPE_UNKNOWN;
 }
+// Session-state events carry their own XrTime, independent of predicted
+// display times. Reject stale or invalid lifecycle observations before
+// changing focus, granting a producer epoch or beginning/ending a session.
+// Equal timestamps are allowed (runtime clock resolution).
+class DaytonaXrSessionEventTimeline {
+    XrTime previous_=0;
+public:
+    bool Observe(XrTime time) noexcept {
+        if(time<=0||time<previous_)return false;
+        previous_=time;return true;
+    }
+};
 enum class DaytonaRuntimeTick {Idle,Frame,MenuOnly,Empty,Exit,Error};
 // Invoked on the XR owner only AFTER event polling. The caller may update
 // settings and request recenter using the freshly observed focus state.
@@ -144,6 +156,7 @@ class DaytonaXrRuntime {
     DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
     DaytonaXrFrameTimeline frame_timeline_;
+    DaytonaXrSessionEventTimeline session_events_;
     DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
@@ -277,7 +290,8 @@ class DaytonaXrRuntime {
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             if(e.session!=session_)continue;
-            if(!DaytonaXrSessionEventValid(e.state)||!DaytonaXrSessionRunningConsistent(e.state,running_)){
+            if(!DaytonaXrSessionEventValid(e.state)||!DaytonaXrSessionRunningConsistent(e.state,running_)||
+               !session_events_.Observe(e.time)){
                 std::cerr<<"DaytonaVR: inconsistent OpenXR session event; retiring owner\n";
                 return Fail();
             }

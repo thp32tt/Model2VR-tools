@@ -37,6 +37,14 @@ int main(){
     if(DaytonaXrEventEnvelopeValid(XR_TYPE_UNKNOWN)||DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_BUFFER)||
        !DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)||
        !DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING))return 26;
+    // The same session's lifecycle clock survives Begin/End, unlike the
+    // per-running-frame timeline. Invalid events cannot overwrite it.
+    DaytonaXrSessionEventTimeline chronology;
+    if(chronology.Observe(0)||chronology.Observe(-1)||!chronology.Observe(100)||
+       chronology.Observe(99)||!chronology.Observe(100)||!chronology.Observe(101)||
+       chronology.Observe(100))return 34;
+    DaytonaXrSessionEventTimeline fresh_session;
+    if(!fresh_session.Observe(1))return 35;
     // Native event admission depends on actual begin/end ownership.
     for(auto state:{XR_SESSION_STATE_SYNCHRONIZED,XR_SESSION_STATE_VISIBLE,XR_SESSION_STATE_FOCUSED})
         if(DaytonaXrSessionRunningConsistent(state,false)||!DaytonaXrSessionRunningConsistent(state,true))return 31;
