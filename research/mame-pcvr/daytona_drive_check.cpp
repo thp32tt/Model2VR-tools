@@ -37,6 +37,17 @@ struct Observation{
 };
 // Only original callback observations, never a reconstructed motor state.
 using CallbackKey=std::pair<char,unsigned>;
+// A raw observation grouped under the most recent main CPU command in
+// the same lifecycle. This is chronology only, never causal attribution.
+struct CommandCallbackRange {
+    std::uint64_t observations=0,first_row=0,last_row=0;
+    unsigned minimum=255,maximum=0;
+    void Add(const Observation& o){
+        if(!observations)first_row=o.id;
+        ++observations;last_row=o.id;
+        minimum=std::min(minimum,o.value);maximum=std::max(maximum,o.value);
+    }
+};
 struct CameraCallbackState {
     unsigned parse;
     std::uint64_t marker_row;
@@ -82,6 +93,13 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::vector<CameraCallbackState> camera_states;
     if(camera_parse)Require(version>=4,"timeline has no observed camera markers");
     unsigned last_camera_parse=0;
+    // 256 command bytes x bounded original callback keys; no per-command
+    // unbounded history. 256 is an explicit UNKNOWN sentinel, not a byte.
+    constexpr unsigned unknown_command=256;
+    unsigned current_command=unknown_command;
+    std::map<unsigned,std::uint64_t> command_counts;
+    std::map<std::pair<unsigned,CallbackKey>,CommandCallbackRange> command_callbacks;
+
     // Snapshot only observations preceding the requested V marker.
     // A missing channel remains unknown, not a guessed neutral value.
     std::array<Observation,4> latest_cabinet{},marker_cabinet{};
@@ -116,6 +134,13 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             camera.push_back(observation);
             camera_states.push_back({channel,id,latest_callbacks});
         }
+        // All L events, not merely clock rewinds, close association.
+        // Same-tick ordering is the recorded sequence; raw bus writes are
+        // not conflated with actual emitted port/CNT callbacks.
+        if(kind=='L')current_command=unknown_command;
+        else if(kind=='C'){current_command=value;++command_counts[value];}
+        else if(kind=='P'||kind=='O'||kind=='T')
+            command_callbacks[{current_command,{kind,channel}}].Add(observation);
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -154,6 +179,20 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
     std::cout<<"event\tchannel\tobservations\n";
     for(const auto& entry:counts)std::cout<<entry.first.first<<'\t'<<entry.first.second<<'\t'<<entry.second<<'\n';
+    std::cout<<"command_byte\tobservations\n";
+    for(const auto& entry:command_counts)
+        std::cout<<entry.first<<'\t'<<entry.second<<'\n';
+    std::cout<<"command_callback_range\tcommand_byte\tkind\tchannel\tobservations\tmin\tmax\tfirst_row\tlast_row\n";
+    for(const auto& entry:command_callbacks){
+        const auto command=entry.first.first;
+        const auto& key=entry.first.second;
+        const auto& range=entry.second;
+        std::cout<<"command_callback\t";
+        if(command==unknown_command)std::cout<<"UNKNOWN";else std::cout<<command;
+        std::cout<<'\t'<<key.first<<'\t'<<key.second<<'\t'<<range.observations
+                 <<'\t'<<range.minimum<<'\t'<<range.maximum<<'\t'<<range.first_row<<'\t'<<range.last_row<<'\n';
+    }
+    std::cout<<"Command callback ranges group raw observations by preceding command within a lifecycle; not command response, motor state or torque\n";
     if(version>=4){
         std::cout<<"camera_parse\trow\tepoch\tsec\tatto\n";
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';

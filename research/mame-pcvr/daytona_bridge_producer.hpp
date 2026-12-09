@@ -9,7 +9,7 @@ namespace model2vr_mame {
 // revokes both. Never unsubscribe a different owner's mailbox epoch.
 template<class Mailbox> class DaytonaBridgeProducer {
     Mailbox& box_;
-    uint64_t epoch_=0,remote_epoch_=0;
+    uint64_t epoch_=0,remote_epoch_=0,remote_high_water_=0;
     bool armed_=false,paused_=false,ended_=false;
 public:
     explicit DaytonaBridgeProducer(Mailbox& box):box_(box){}
@@ -30,7 +30,7 @@ public:
         if(ended_||paused_==paused)return false;
         paused_=paused;Suspend();return true;
     }
-    void Arm(){Stop();ended_=false;armed_=true;}
+    void Arm(){Stop();ended_=false;remote_high_water_=0;armed_=true;}
     bool Armed()const noexcept{return armed_;}
     uint64_t Epoch()const noexcept{return epoch_;}
     uint64_t RemoteEpoch()const noexcept{return remote_epoch_;}
@@ -42,7 +42,14 @@ public:
     // observed statuses are RUNNING; never relabel an old captured frame.
     bool AdmitSession(int status,uint64_t remote){
         if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
-        if(!remote){Suspend();return false;}
+        if(!armed_)return false;
+        // The exact paired DLL's mailbox token increases for each new
+        // subscription, including across transient STARTING/zero reads.
+        // A delayed older observation cannot become a fresh capture owner.
+        // Equality remains legal after a local pause/reset; only explicit
+        // new Open/Arm resets this high-water mark for a new DLL lifetime.
+        if(!remote||remote<remote_high_water_){Suspend();return false;}
+        remote_high_water_=remote;
         if(remote_epoch_!=remote)Suspend();
         if(!Admit(status))return false;
         remote_epoch_=remote;

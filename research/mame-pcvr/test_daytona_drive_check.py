@@ -78,6 +78,22 @@ with tempfile.TemporaryDirectory() as tmp:
                  "11\t1\t0\tC\t0\t88\t0\n12\t1\t0\tV\t2\t0\t0\n"
                  "13\t0\t0\tL\t3\t0\t0\n14\t0\t0\tV\t3\t0\t0\n")
     evidence = run(callbacks).replace(b"\r\n", b"\n")
+    assert b"command_byte\tobservations\n42\t1\n88\t1\n99\t1\n" in evidence
+    assert b"command_callback\t42\tO\t64\t2\t8\t9\t6\t8\n" in evidence
+    assert b"command_callback\t42\tP\t0\t1\t6\t6\t5\t5\n" in evidence
+    assert b"command_callback\t42\tT\t66\t1\t1\t1\t7\t7\n" in evidence
+    assert b"command_callback\t42\tW" not in evidence
+    # Pause/resume and reset remove command association even at equal time.
+    association = ("M2DRIVETIMELINE4\tdaytona\n"
+                   "1\t1\t0\tO\t64\t0\t0\n2\t1\t0\tC\t0\t255\t0\n"
+                   "3\t1\t0\tO\t64\t255\t0\n4\t1\t0\tL\t0\t0\t0\n"
+                   "5\t1\t0\tL\t1\t0\t0\n6\t1\t0\tO\t64\t8\t0\n"
+                   "7\t1\t0\tC\t0\t255\t0\n8\t1\t0\tO\t64\t1\t0\n"
+                   "9\t0\t0\tL\t3\t0\t0\n10\t0\t0\tO\t64\t9\t0\n")
+    assoc = run(association).replace(b"\r\n", b"\n")
+    assert b"command_byte\tobservations\n255\t2\n" in assoc
+    assert b"command_callback\t255\tO\t64\t2\t1\t255\t3\t8\n" in assoc
+    assert b"command_callback\tUNKNOWN\tO\t64\t3\t0\t9\t1\t10\n" in assoc
     assert b"capture_camera_state\t1\t10\t4\n" in evidence
     assert b"capture_camera_value\t1\tC\t0\t4\t1\t1\t0\t42\t0\n" in evidence
     assert b"capture_camera_value\t1\tP\t0\t5\t1\t1\t0\t6\t0\n" in evidence

@@ -58,6 +58,14 @@ int main(){
     if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()||box.active)return 32;
     gate.SetPaused(false);
     if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.RemoteEpoch()!=43)return 33;
+    // A lower remote token cannot resurrect a retired subscription,
+    // even across an intervening zero or STARTING observation.
+    const auto before_stale=gate.CaptureEpoch();
+    if(gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,42)||gate.CaptureEpoch()||
+       gate.MatchesCapture(before_stale)||!gate.Armed())return 49;
+    if(gate.AdmitSession(DAYTONA_BRIDGE_STARTING,0)||
+       gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,42)||gate.CaptureEpoch())return 50;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,43)||gate.MatchesCapture(before_stale))return 51;
     const auto capture=gate.CaptureEpoch();
     if(!capture||!gate.MatchesCapture(capture)||gate.MatchesCapture(0))return 35;
     if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,44)||gate.MatchesCapture(capture))return 36;
@@ -86,5 +94,7 @@ int main(){
     gate.SetPaused(true);if(!gate.EndMachine()||gate.SetPaused(false)||
        gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,47)||box.active)return 47;
     gate.Arm();if(!gate.EndMachine()||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,48))return 48;
+    // Only a new explicit arm permits a new DLL's smaller token space.
+    gate.Arm();if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,1))return 52;
     return 0;
 }
