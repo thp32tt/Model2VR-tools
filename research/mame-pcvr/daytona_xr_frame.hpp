@@ -106,6 +106,19 @@ inline bool DaytonaXrFrameStateValid(const XrFrameState& state) noexcept {
     return state.type==XR_TYPE_FRAME_STATE&&state.predictedDisplayTime>0&&
         (state.shouldRender==XR_TRUE||state.shouldRender==XR_FALSE);
 }
+// A single native session owner shares this across game, menu and drain.
+class DaytonaXrFrameTimeline {
+    XrTime previous_=0;
+public:
+    void Reset() noexcept {previous_=0;}
+    bool Observe(const XrFrameState& state) noexcept {
+        if(!DaytonaXrFrameStateValid(state)||state.predictedDisplayTime<previous_)return false;
+        previous_=state.predictedDisplayTime;return true;
+    }
+};
+inline bool DaytonaXrAdmitFrameState(const XrFrameState& state,DaytonaXrFrameTimeline* timeline) noexcept {
+    return timeline?timeline->Observe(state):DaytonaXrFrameStateValid(state);
+}
 // Call only on the XR render thread with a running primary stereo session.
 // The lifecycle owner must recreate/stop on SessionError, and must not call
 // this function again on an acquired image whose wait/release failed.
@@ -113,7 +126,7 @@ inline bool DaytonaXrFrameStateValid(const XrFrameState& state) noexcept {
 // STOPPING. Balance the frame protocol without accessing camera, scene,
 // menu or swapchains. A pending exit must not publish another projection.
 inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSession session,
-    ID3D11DeviceContext* context){
+    ID3D11DeviceContext* context,DaytonaXrFrameTimeline* timeline=nullptr){
     if(!session||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
@@ -121,11 +134,12 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     if(XR_FAILED(begin))return DaytonaXrResult::SessionError;
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    const bool valid=DaytonaXrAdmitFrameState(state,timeline);
     const auto result=xr.end_frame(session,&end);
     // Even a zero-layer drain can block inside the native runtime.
     // Balance a successful Wait/Begin, then retire the owner immediately
     // on graphics loss rather than returning another usable drain tick.
-    return result==XR_SUCCESS&&xr.graphics_healthy(context)&&DaytonaXrFrameStateValid(state)&&
+    return result==XR_SUCCESS&&xr.graphics_healthy(context)&&valid&&
         (begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
@@ -178,7 +192,8 @@ inline bool ObserveDaytonaMenuTracking(const DaytonaXrCalls& xr,XrSession sessio
 inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSession session,XrSpace local,
     DaytonaXrMenu& menu,ID3D11DeviceContext* context,bool flat,bool show,
     const std::atomic<bool>* stop_requested=nullptr,DaytonaMenuTracking* observed=nullptr,
-    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,bool* menu_submitted=nullptr){
+    DaytonaFlatLayers layers=DaytonaFlatLayers::Both,bool* menu_submitted=nullptr,
+    DaytonaXrFrameTimeline* timeline=nullptr){
     if(menu_submitted)*menu_submitted=false;
     if(observed)*observed={};
     if(!session||!local||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
@@ -193,7 +208,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     auto result=begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
     DaytonaMenuTracking tracking;
-    if(!xr.graphics_healthy(context)||!DaytonaXrFrameStateValid(state))result=DaytonaXrResult::SessionError;
+    if(!xr.graphics_healthy(context)||!DaytonaXrAdmitFrameState(state,timeline))result=DaytonaXrResult::SessionError;
     if(result!=DaytonaXrResult::SessionError&&begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
         if(!ObserveDaytonaMenuTracking(xr,session,local,state.predictedDisplayTime,tracking))
             result=DaytonaXrResult::SessionError;
@@ -231,7 +246,8 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     DaytonaXrMenu* menu=nullptr,bool show_menu=false,DaytonaSceneStatus* observation=nullptr,
     const std::atomic<bool>* stop_requested=nullptr,bool exclusive_menu=false,
     DaytonaFlatLayers layers=DaytonaFlatLayers::Both,DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
-    bool* menu_submitted=nullptr,DaytonaSceneLease* menu_scene=nullptr){
+    bool* menu_submitted=nullptr,DaytonaSceneLease* menu_scene=nullptr,
+    DaytonaXrFrameTimeline* timeline=nullptr){
     if(menu_submitted)*menu_submitted=false;
     if(menu_scene)*menu_scene={};
     const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
@@ -323,7 +339,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
            *observation==DaytonaSceneStatus::Ready)*observation=DaytonaSceneStatus::NotEvaluated;
         return result;
     };
-    if(!DaytonaXrFrameStateValid(state))return end(false,DaytonaXrResult::SessionError);
+    if(!DaytonaXrAdmitFrameState(state,timeline))return end(false,DaytonaXrResult::SessionError);
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
     if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);

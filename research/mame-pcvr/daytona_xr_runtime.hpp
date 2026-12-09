@@ -143,6 +143,7 @@ class DaytonaXrRuntime {
     DaytonaFlatLayers flat_layers_=DaytonaFlatLayers::Both;
     DaytonaForegroundOpacity foreground_opacity_=DaytonaForegroundOpacity::Full;
     DaytonaRecenterSchedule recenter_;
+    DaytonaXrFrameTimeline frame_timeline_;
     DaytonaControlBoundary controls_boundary_;
     std::uint64_t epoch_=0;
     XrPosef anchor_{{0,0,0,1},{0,0,0}};
@@ -271,7 +272,7 @@ class DaytonaXrRuntime {
             if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
                 if(!menu_only_&&e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
-                   (e.changeTime<=0||!recenter_.Schedule(e.changeTime)))return Fail();
+                   !recenter_.Schedule(e.changeTime))return Fail();
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
@@ -298,7 +299,7 @@ class DaytonaXrRuntime {
                 XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
                 bi.primaryViewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
                 if(xrBeginSession(session_,&bi)!=XR_SUCCESS)return Fail();
-                running_=true;if(!menu_only_)recenter_.Request();
+                running_=true;frame_timeline_.Reset();if(!menu_only_)recenter_.Request();
                 // Scene ownership is granted only after Poll reports the
                 // entire event queue drained, not in this READY handler.
                 break;
@@ -306,7 +307,7 @@ class DaytonaXrRuntime {
             case DaytonaSessionAction::End:
                 RevokeScene();
                 if(xrEndSession(session_)!=XR_SUCCESS)return Fail();
-                running_=false;break;
+                running_=false;frame_timeline_.Reset();break;
             case DaytonaSessionAction::Exit:RevokeScene();exit_=true;return true;
             case DaytonaSessionAction::Lost:
                 std::cerr<<"DaytonaVR: OpenXR session loss pending\n";return Fail();
@@ -510,7 +511,7 @@ public:
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
         if(exit_requested_){
-            if(SubmitDaytonaXrDrainFrame(DaytonaXrCalls{},session_,context_.Get())==DaytonaXrResult::SessionError){
+            if(SubmitDaytonaXrDrainFrame(DaytonaXrCalls{},session_,context_.Get(),&frame_timeline_)==DaytonaXrResult::SessionError){
                 Fail();return DaytonaRuntimeTick::Error;
             }
             return DaytonaRuntimeTick::Empty;
@@ -543,10 +544,10 @@ public:
         DaytonaMenuTracking menu_tracking{};
         const auto result=menu_only_?
             SubmitDaytonaXrMenuFrame(DaytonaXrCalls{},session_,local_,menu_,context_.Get(),
-                flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_,&last_menu_submitted_):
+                flat_tiles,show_menu&&Focused(),stop_requested,&menu_tracking,flat_layers_,&last_menu_submitted_,&frame_timeline_):
             SubmitDaytonaXrFrame(DaytonaXrCalls{},session_,local_,anchor_,targets_,
                 *live_,context_.Get(),epoch_,profile_,flat_tiles,view_,&anchor_,&recenter_,
-                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_,&last_menu_scene_);
+                &menu_,show_menu&&Focused(),&observation,stop_requested,exclusive_menu_,flat_layers_,foreground_opacity_,&last_menu_submitted_,&last_menu_scene_,&frame_timeline_);
         // xrEndFrame may have blocked while the bridge requested stop.
         // Revoke the producer and control admission on this owner tick,
         // before logging or returning a newly usable frame to the caller.
@@ -587,7 +588,7 @@ public:
         context_.Reset();device_.Reset();
         if(instance_)xrDestroyInstance(instance_);
         instance_=XR_NULL_HANDLE;system_=XR_NULL_SYSTEM_ID;
-        running_=false;state_=XR_SESSION_STATE_UNKNOWN;exit_=true;last_menu_submitted_=false;
+        running_=false;frame_timeline_.Reset();state_=XR_SESSION_STATE_UNKNOWN;exit_=true;last_menu_submitted_=false;
     }
 };
 }

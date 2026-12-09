@@ -307,6 +307,22 @@ int main(){
         CHECK(count==3&&calls[2]==10&&submitted==0&&bad_state==DaytonaSceneStatus::NotEvaluated);
     }
     predicted_time=123;
+    // A valid but backward prediction is rejected even if native End
+    // itself accepts the zero-layer frame. All three callers share this
+    // owner clock; failed observations do not replace its prior time.
+    DaytonaXrFrameTimeline timeline;
+    XrFrameState later{XR_TYPE_FRAME_STATE};later.predictedDisplayTime=124;later.shouldRender=XR_TRUE;
+    CHECK(timeline.Observe(later));count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get(),&timeline)==DaytonaXrResult::SessionError);
+    CHECK(count==3&&calls[2]==10&&submitted==0);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,nullptr,nullptr,false,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,nullptr,nullptr,&timeline)==DaytonaXrResult::SessionError);
+    CHECK(count==3&&calls[2]==10&&submitted==0);
+    timeline.Reset();count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get(),&timeline)==DaytonaXrResult::Empty);
+    CHECK(count==3&&calls[2]==10&&submitted==0);
     // Drain is a real owner path, even without a projection. Detect loss
     // inside native End immediately and reject another drain before Wait.
     graphics_lost=false;lose_graphics_on_call=10;count=0;
@@ -538,6 +554,11 @@ int main(){
         CHECK(count==3&&calls[2]==10&&submitted==0&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
     }
     predicted_time=123;
+    CHECK(timeline.Observe(later));count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+        DaytonaFlatLayers::Both,&quad_submitted,&timeline)==DaytonaXrResult::SessionError);
+    CHECK(count==3&&calls[2]==10&&submitted==0&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
+    timeline.Reset();
     for(auto* malformed:{&malformed_view_type,&malformed_view_state}){
         *malformed=true;count=0;quad_submitted=true;
         CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
