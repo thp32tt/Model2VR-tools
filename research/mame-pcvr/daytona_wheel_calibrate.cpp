@@ -136,14 +136,16 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
 // Check each actual raw observation as the first poll after startup/loss.
 // Do not replay the sparse trace as a continuous DirectInput journal.
 bool RearmObservation(const Trace& t,const Row& r,const SelectedWheelProfile& profile,
-                      DaytonaCabinetInput* cabinet=nullptr){
+                      DaytonaCabinetInput* cabinet=nullptr,std::uint8_t* gear_bits=nullptr){
     if(!r.live)return false;
     SelectedWheelState selected(profile);
     std::array<std::int32_t,8> raw{};
     std::copy(r.axes.begin(),r.axes.end(),raw.begin());
     const auto now=SelectedWheelState::Clock::time_point{};
     if(!selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now))return false;
-    if(cabinet)*cabinet=selected.Read(now).cabinet;
+    const auto sample=selected.Read(now);
+    if(cabinet)*cabinet=sample.cabinet;
+    if(gear_bits)*gear_bits=sample.gear_bits;
     return true;
 }
 void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
@@ -168,10 +170,32 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         &SelectedWheelProfile::steering_center_rearm,&SelectedWheelProfile::pedals_release_rearm,
         &SelectedWheelProfile::shifter_neutral_rearm,&SelectedWheelProfile::paddle_release_rearm}};
     std::array<unsigned,4> blocked{},segment_blocked{};
-    std::ostringstream segment_details,adc_details,time_details;
+    std::ostringstream segment_details,adc_details,time_details,gear_details;
     segment_details.imbue(std::locale::classic());
     adc_details.imbue(std::locale::classic());
     time_details.imbue(std::locale::classic());
+    gear_details.imbue(std::locale::classic());
+    // Independent structural mapping evidence. Raw conflicts are not
+    // neutral-switch observations, even when gameplay maps them to neutral.
+    std::uint32_t direct_mask=0,paddle_mask=0;
+    for(unsigned g=0;g<7;++g)if(profile.buttons[g]>=0)
+        (g<5?direct_mask:paddle_mask)|=std::uint32_t(1)<<profile.buttons[g];
+    unsigned direct_seen=0,direct_conflicts=0,paddle_chords=0,mixed_rows=0;
+    unsigned paddle_seen=0,neutral_gaps=0;
+    const auto observe_gear=[&](const Row& r,std::uint8_t bits){
+        const auto direct=r.buttons&direct_mask,paddles=r.buttons&paddle_mask;
+        if(direct&&(direct&(direct-1)))++direct_conflicts;
+        else if(direct){
+            for(unsigned g=0;g<5;++g)if(profile.buttons[g]>=0&&
+                direct==(std::uint32_t(1)<<profile.buttons[g])&&(bits&0x1f)==(1u<<g))
+                direct_seen|=1u<<g;
+        }else if(profile.hpattern_release_neutral&&(bits&0x1f)==1u)++neutral_gaps;
+        if(paddles&&(paddles&(paddles-1)))++paddle_chords;
+        if(direct&&paddles)++mixed_rows;
+        if(!direct)for(unsigned g=5;g<7;++g)if(profile.buttons[g]>=0&&
+            paddles==(std::uint32_t(1)<<profile.buttons[g])&&(bits&0x60)==(1u<<g))
+            paddle_seen|=1u<<(g-5);
+    };
     // Raw probe completion times are observations, not a measured recovery latency.
     std::uint64_t first_live_ms=0,last_live_ms=0,first_eligible_ms=0,last_eligible_ms=0;
     // Measure actual mapped cabinet range per uninterrupted live segment.
@@ -206,6 +230,9 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         if(eligible)time_details<<'\t'<<first_eligible_ms<<'\t'<<last_eligible_ms;
         else time_details<<"\tNA\tNA";
         time_details<<'\n';
+        gear_details<<segment<<'\t'<<direct_seen<<'\t'<<paddle_seen<<'\t'
+            <<neutral_gaps<<'\t'<<direct_conflicts<<'\t'<<paddle_chords<<'\t'<<mixed_rows<<'\n';
+        direct_seen=paddle_seen=neutral_gaps=direct_conflicts=paddle_chords=mixed_rows=0;
         adc_min={{255,255,255}};adc_max={};
         ++total;live=eligible=first=mapped=0;
     };
@@ -217,13 +244,17 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         last_live_ms=r.ms;
         ++live;
         DaytonaCabinetInput cabinet;
-        if(RearmObservation(t,r,profile,&cabinet)){
-            ++mapped;observe_adc(cabinet);
+        std::uint8_t gear_bits=0;
+        // For gear evidence use the structural mapper on every row, so
+        // enabled startup interlocks do not hide measured switch conflicts.
+        if(RearmObservation(t,r,mapping,&cabinet,&gear_bits)){
+            ++mapped;observe_adc(cabinet);observe_gear(r,gear_bits);
+        }else continue;
+        if(RearmObservation(t,r,profile)){
             if(!eligible){first=static_cast<unsigned>(i+1);first_eligible_ms=r.ms;}
             last_eligible_ms=r.ms;
             ++eligible;
-        }else if(RearmObservation(t,r,mapping,&cabinet)){
-            ++mapped;observe_adc(cabinet);
+        }else{
             for(std::size_t k=0;k<flags.size();++k)if(profile.*flags[k]){
                 auto single=mapping;single.*flags[k]=true;
                 if(!RearmObservation(t,r,single)){++blocked[k];++segment_blocked[k];}
@@ -242,6 +273,8 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<adc_details.str()
         <<"segment_observation_ms\tfirst_live\tlast_live\tfirst_eligible\tlast_eligible\n"
         <<time_details.str()
+        <<"segment_gear_observations\tdirect_seen_mask\tpaddle_seen_mask\trelease_neutral_rows\tdirect_conflict_rows\tpaddle_chord_rows\tmixed_rows\n"
+        <<gear_details.str()
         <<"segment_rejections\tprofile_mapping\tinterlock\tsteering\tpedals\tshifter\tpaddles\n"
         <<segment_details.str();
     Require(bool(std::cout),"rearm observation report write failed");

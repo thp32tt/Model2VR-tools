@@ -60,6 +60,12 @@ with tempfile.TemporaryDirectory() as tmp:
     # The pedal-interlocked rows are still structurally mapped and
     # establish observed ADC travel, not live recovery or force evidence.
     assert "0\t5\t32\t224\t32\t224\t32\t224\n" in rearm_report
+    gear_header = "segment_gear_observations\tdirect_seen_mask\tpaddle_seen_mask\trelease_neutral_rows\tdirect_conflict_rows\tpaddle_chord_rows\tmixed_rows\n"
+    assert gear_header + "0\t6\t0\t0\t0\t0\t0\n" in rearm_report
+    gear_conflict = root / "gear-conflict.tsv"
+    gear_conflict.write_text(header + "".join(samples + [row(6,(0,60000,-60000),3),
+        row(7,(0,0,0),0,0,"L",0),row(8,(0,60000,-60000),3)]))
+    assert gear_header + "0\t6\t0\t0\t1\t0\t0\n1\t0\t0\t0\t1\t0\t0\n" in run("--check-rearm", gear_conflict, rearm)
     assert "segment_observation_ms\tfirst_live\tlast_live\tfirst_eligible\tlast_eligible\n0\t50\t250\t50\t150\n" in rearm_report
     assert "0\t5\t5\t1\tELIGIBLE_OBSERVED\n" in run("--check-rearm", trace, out)
     # A missing loss marker must not allow calibration across an unobserved
@@ -228,6 +234,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--steering-center-rearm", "--pedals-release-rearm")
     run("--validate", paddle)
     assert "Paddle release rearm enabled in game" in run("--preview", ptrace, paddle)
+    ptrace.write_text(header + "".join(samples + [row(6,(0,60000,-60000),3)]))
+    assert gear_header + "0\t0\t3\t0\t0\t1\t0\n" in run("--check-rearm", ptrace, paddle)
     paddle.unlink()
     run(ptrace, paddle, *args, "--paddle-release-rearm", ok=False)
     run(ptrace, paddle, *pargs, "--paddle-release-rearm", "--paddle-release-rearm", ok=False)

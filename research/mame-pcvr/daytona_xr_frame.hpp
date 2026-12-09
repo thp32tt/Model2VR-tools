@@ -100,7 +100,11 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
 // WaitFrame succeeded, so balance Begin/End even for an invalid returned
 // structure. Never use malformed runtime state for view/scene admission.
 inline bool DaytonaXrFrameStateValid(const XrFrameState& state) noexcept {
-    return state.type==XR_TYPE_FRAME_STATE&&(state.shouldRender==XR_TRUE||state.shouldRender==XR_FALSE);
+    // Core OpenXR XrTime: zero/negative times are not valid. Do not
+    // manufacture a timestamp or locate/render using an invalid prediction.
+    // After Wait/Begin, End is best-effort zero-layer retirement.
+    return state.type==XR_TYPE_FRAME_STATE&&state.predictedDisplayTime>0&&
+        (state.shouldRender==XR_TRUE||state.shouldRender==XR_FALSE);
 }
 // Call only on the XR render thread with a running primary stereo session.
 // The lifecycle owner must recreate/stop on SessionError, and must not call

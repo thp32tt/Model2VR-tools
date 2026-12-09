@@ -271,7 +271,7 @@ class DaytonaXrRuntime {
             if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
                 if(!menu_only_&&e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
-                   !recenter_.Schedule(e.changeTime))return Fail();
+                   (e.changeTime<=0||!recenter_.Schedule(e.changeTime)))return Fail();
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
