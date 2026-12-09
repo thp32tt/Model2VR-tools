@@ -37,6 +37,13 @@ int main(){
     if(DaytonaXrEventEnvelopeValid(XR_TYPE_UNKNOWN)||DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_BUFFER)||
        !DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)||
        !DaytonaXrEventEnvelopeValid(XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING))return 26;
+    // Native event admission depends on actual begin/end ownership.
+    for(auto state:{XR_SESSION_STATE_SYNCHRONIZED,XR_SESSION_STATE_VISIBLE,XR_SESSION_STATE_FOCUSED})
+        if(DaytonaXrSessionRunningConsistent(state,false)||!DaytonaXrSessionRunningConsistent(state,true))return 31;
+    if(!DaytonaXrSessionRunningConsistent(XR_SESSION_STATE_IDLE,false)||
+       DaytonaXrSessionRunningConsistent(XR_SESSION_STATE_IDLE,true))return 32;
+    for(auto state:{XR_SESSION_STATE_READY,XR_SESSION_STATE_STOPPING,XR_SESSION_STATE_LOSS_PENDING,XR_SESSION_STATE_EXITING})
+        if(!DaytonaXrSessionRunningConsistent(state,false)||!DaytonaXrSessionRunningConsistent(state,true))return 33;
     if(std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_FOCUSED),"FOCUSED")||
        std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_VISIBLE),"VISIBLE")||
        std::strcmp(DaytonaXrSessionStateLabel(XR_SESSION_STATE_UNKNOWN),"UNKNOWN"))return 9;

@@ -48,6 +48,16 @@ inline constexpr bool DaytonaXrSessionEventValid(XrSessionState state) noexcept 
     default:return false;
     }
 }
+// Active states require a successful xrBeginSession; IDLE must follow
+// xrEndSession. Contradictory native events must not retain scene leases.
+inline constexpr bool DaytonaXrSessionRunningConsistent(XrSessionState state,bool running) noexcept {
+    switch(state){
+    case XR_SESSION_STATE_IDLE:return !running;
+    case XR_SESSION_STATE_SYNCHRONIZED:case XR_SESSION_STATE_VISIBLE:
+    case XR_SESSION_STATE_FOCUSED:return running;
+    default:return true; // READY/STOPPING and terminal states have their own actions.
+    }
+}
 inline constexpr bool DaytonaXrEventEnvelopeValid(XrStructureType type) noexcept {
     // A successful poll must replace the input buffer tag. Unknown future
     // event types can still be ignored by the owner as before.
@@ -149,7 +159,10 @@ class DaytonaXrRuntime {
     bool Owner()const{return std::this_thread::get_id()==owner_;}
     void ClearMenuEvidence(){last_menu_submitted_=false;last_menu_scene_={};}
     void RevokeScene(){ClearMenuEvidence();if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
-    bool Fail(){error_=true;last_menu_submitted_=false;RevokeScene();return false;}
+    bool Fail(){
+        error_=true;controls_boundary_.Invalidate();menu_.InvalidateReleasedImage();
+        RevokeScene();return false;
+    }
     bool CreateGraphics(const std::atomic<bool>* stop_requested){
         const auto proceed=[&](){return DaytonaMayBeginSession(false,stop_requested);};
         if(!proceed())return false;
@@ -263,8 +276,8 @@ class DaytonaXrRuntime {
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
             if(e.session!=session_)continue;
-            if(!DaytonaXrSessionEventValid(e.state)){
-                controls_boundary_.Invalidate();menu_.InvalidateReleasedImage();
+            if(!DaytonaXrSessionEventValid(e.state)||!DaytonaXrSessionRunningConsistent(e.state,running_)){
+                std::cerr<<"DaytonaVR: inconsistent OpenXR session event; retiring owner\n";
                 return Fail();
             }
             if(state_!=e.state)

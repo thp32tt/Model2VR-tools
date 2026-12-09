@@ -60,6 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The pedal-interlocked rows are still structurally mapped and
     # establish observed ADC travel, not live recovery or force evidence.
     assert "0\t5\t32\t224\t32\t224\t32\t224\n" in rearm_report
+    assert "segment_observation_ms\tfirst_live\tlast_live\tfirst_eligible\tlast_eligible\n0\t50\t250\t50\t150\n" in rearm_report
     assert "0\t5\t5\t1\tELIGIBLE_OBSERVED\n" in run("--check-rearm", trace, out)
     # A missing loss marker must not allow calibration across an unobserved
     # provider interval. Exact 250ms remains in the same segment.
@@ -82,6 +83,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in gap_report
     assert "0\t3\t32\t224\t32\t32\t32\t32\n" in gap_report
     assert "1\t2\t128\t128\t32\t224\t32\t224\n" in gap_report
+    assert "0\t50\t150\t50\t150\n1\t401\t451\tNA\tNA\n" in gap_report
     assert "capture_rows\t5\ncapture_live_rows\t5\n" in run("--inspect", gap)
     reconnect = root / "reconnect.tsv"
     reconnect.write_text(header + "".join(samples + [
@@ -95,6 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in reconnect_report
     assert "2\t2\t2\t9\tELIGIBLE_OBSERVED\n" in reconnect_report
     assert "live_segments\t3\n" in reconnect_report
+    assert "0\t50\t250\t50\t150\n1\t350\t400\tNA\tNA\n2\t450\t500\t450\t500\n" in reconnect_report
     assert "profile_mapping_rejected_rows\t0\n" in reconnect_report
     assert "rearm_interlock_rejected_rows\t4\n" in reconnect_report
     assert "rearm_pedals_blocked_rows\t4\n" in reconnect_report
