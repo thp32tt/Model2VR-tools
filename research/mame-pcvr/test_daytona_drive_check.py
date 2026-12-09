@@ -132,6 +132,25 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_last_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing
     assert b"command_last_offset\t42\tLIFECYCLE" not in timing
     assert b"command_last_offset\t42\tNEXT_COMMAND\tW" not in timing
+    assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t1\t1\n" in timing
+    assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t9\t7" not in timing
+    transitions = ("M2DRIVETIMELINE4\tdaytona\n"
+                   "1\t0\t0\tC\t0\t42\t0\n2\t0\t0\tO\t64\t8\t0\n"
+                   "3\t0\t0\tO\t65\t4\t0\n4\t0\t0\tO\t64\t8\t0\n"
+                   "5\t0\t0\tO\t64\t9\t0\n6\t0\t0\tO\t64\t8\t0\n"
+                   "7\t0\t0\tO\t64\t9\t0\n8\t0\t0\tC\t0\t42\t0\n"
+                   "9\t0\t0\tO\t64\t8\t0\n10\t0\t0\tO\t64\t9\t0\n"
+                   "11\t0\t0\tC\t0\t42\t0\n12\t0\t0\tO\t64\t8\t0\n"
+                   "13\t0\t0\tO\t64\t9\t0\n14\t0\t0\tL\t3\t0\t0\n"
+                   "15\t0\t0\tO\t64\t7\t0\n16\t0\t0\tC\t0\t42\t0\n"
+                   "17\t0\t0\tO\t64\t8\t0\n18\t0\t0\tO\t64\t9\t0\n")
+    changes = run(transitions).replace(b"\r\n", b"\n")
+    assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t3\t2\n" in changes
+    assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t8\t1\t1\n" in changes
+    assert b"command_transition\t42\tLIFECYCLE\tO\t64\t8\t9\t1\t1\n" in changes
+    assert b"command_transition\t42\tTRACE_END\tO\t64\t8\t9\t1\t1\n" in changes
+    assert b"command_transition\t42\tNEXT_COMMAND\tO\t65" not in changes
+    assert b"command_transition\t42\tTRACE_END\tO\t64\t7\t8" not in changes
     huge = ("M2DRIVETIMELINE4\tdaytona\n1\t0\t0\tC\t0\t7\t0\n"
             "2\t9223372036854775807\t999999999999999999\tO\t64\t1\t0\n")
     assert b"command_first_offset\t7\tTRACE_END\tO\t64\t1\t9223372036854775807\t999999999999999999\t9223372036854775807\t999999999999999999" in run(huge)

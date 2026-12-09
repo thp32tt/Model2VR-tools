@@ -137,6 +137,14 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::map<CallbackKey,OffsetSpan> observed_offsets;
     using CommandKey=std::pair<std::pair<unsigned,char>,CallbackKey>;
     std::map<CommandKey,CommandFirstObservation> command_first,command_last;
+    // Adjacent observations of the same original callback key only, within
+    // a single command occurrence. Equal values are retained separately
+    // from changes; interleaved channels never become a fabricated edge.
+    struct CallbackTransition {std::uint64_t observations=0,intervals=0;};
+    using TransitionKey=std::pair<CallbackKey,std::pair<unsigned,unsigned>>;
+    std::map<CallbackKey,unsigned> previous_values;
+    std::map<TransitionKey,std::uint64_t> occurrence_transitions;
+    std::map<std::pair<std::pair<unsigned,char>,TransitionKey>,CallbackTransition> command_transitions;
     auto close_command=[&](char reason){
         if(current_command!=unknown_command){
             command_intervals[{current_command,reason}].Add(interval_callbacks);
@@ -145,8 +153,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 command_first[key].Add(entry.second.first);
                 command_last[key].Add(entry.second.last);
             }
+            for(const auto& entry:occurrence_transitions){
+                auto& total=command_transitions[{{current_command,reason},entry.first}];
+                total.observations+=entry.second;++total.intervals;
+            }
         }
-        observed_offsets.clear();
+        observed_offsets.clear();previous_values.clear();occurrence_transitions.clear();
         current_command=unknown_command;interval_callbacks=0;
     };
 
@@ -198,6 +210,10 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 const auto offset=Offset(command_start,observation);
                 auto it=observed_offsets.try_emplace({kind,channel},OffsetSpan{offset,offset}).first;
                 it->second.last=offset;
+                const CallbackKey key{kind,channel};
+                const auto previous=previous_values.find(key);
+                if(previous!=previous_values.end())++occurrence_transitions[{key,{previous->second,value}}];
+                previous_values.insert_or_assign(key,value);
             }
         }
         ++counts[{kind,channel}];
@@ -274,6 +290,17 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<v.maximum.first<<'\t'<<v.maximum.second<<'\n';
     }
     std::cout<<"Offsets are first and last observed callback per key after a command in recorded emulated time; no causality, response latency or torque inferred\n";
+    std::cout<<"command_callback_transition\tcommand_byte\tclosed_by\tkind\tchannel\tfrom_value\tto_value\tobservations\tintervals\n";
+    for(const auto& entry:command_transitions){
+        const auto& group=entry.first.first;const auto& transition=entry.first.second;
+        const auto& v=entry.second;
+        std::cout<<"command_transition\t"<<group.first<<'\t'
+                 <<(group.second=='C'?"NEXT_COMMAND":group.second=='L'?"LIFECYCLE":"TRACE_END")
+                 <<'\t'<<transition.first.first<<'\t'<<transition.first.second
+                 <<'\t'<<transition.second.first<<'\t'<<transition.second.second
+                 <<'\t'<<v.observations<<'\t'<<v.intervals<<'\n';
+    }
+    std::cout<<"Transitions compare successive observations of the same callback key within one command occurrence; equal values are not changes, no causal or torque inference\n";
     std::cout<<"command_callback_range\tcommand_byte\tkind\tchannel\tobservations\tmin\tmax\tfirst_row\tlast_row\n";
     for(const auto& entry:command_callbacks){
         const auto command=entry.first.first;

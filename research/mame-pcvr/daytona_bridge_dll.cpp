@@ -141,6 +141,8 @@ extern "C" __declspec(dllexport) uint64_t DAYTONA_BRIDGE_CALL DaytonaVRSceneEpoc
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishDeadline(const DaytonaBridgeFrame* f,uint64_t epoch,uint64_t deadline){
     if(!epoch||status.load()!=DAYTONA_BRIDGE_RUNNING||stop_requested.load()||
        box.SubscriberEpoch()!=epoch)return 0;
+    const auto ticket=box.BeginPublication(epoch);
+    if(!ticket.epoch)return 0;
     const auto now=BridgeClock::now();
     LARGE_INTEGER ticks{},frequency{};
     if(!QueryPerformanceFrequency(&frequency)||!QueryPerformanceCounter(&ticks)||
@@ -158,7 +160,12 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishDeadlin
     if(!scene||!admit())return 0;
     // Publish rechecks the original token under the mailbox lock. Never
     // acquire a newer epoch after import, even if XR has restarted.
-    try{return box.Publish(epoch,std::move(scene),expires)?1:0;}catch(...){return 0;}
+    // A reset may preserve the session epoch but retire the receiving
+    // timeline. Commit the pre-import ticket, not a fresh timeline, and
+    // observe cancellation/status again at the locked publication boundary.
+    try{return box.PublishCaptured(ticket,std::move(scene),expires,[&]() noexcept {
+        return !stop_requested.load()&&status.load()==DAYTONA_BRIDGE_RUNNING;
+    })?1:0;}catch(...){return 0;}
 }
 // Epoch-only callers cannot establish original source freshness.
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(const DaytonaBridgeFrame*,uint64_t){return 0;}

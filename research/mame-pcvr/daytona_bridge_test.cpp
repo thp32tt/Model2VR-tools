@@ -47,6 +47,29 @@ int main(){
     if(gate.Admit(DAYTONA_BRIDGE_STARTING)||!gate.Armed()||local.ProducerEpoch()||local.Acquire(running))return 18;
     if(!gate.Admit(DAYTONA_BRIDGE_RUNNING)||gate.Epoch()==running||local.Acquire(gate.Epoch()))return 19;
     gate.Stop();if(local.ProducerEpoch())return 16;
+    // A receiving ABI import ticket survives neither a timeline reset nor
+    // a new subscriber. The locked commit must also honor final cancellation.
+    DaytonaSceneMailbox receiver,foreign;
+    const auto rx=receiver.Subscribe(),other=foreign.Subscribe();
+    const auto pre_reset=receiver.BeginPublication(rx);
+    const auto allow=[]() noexcept{return true;};
+    const auto expires=BridgeClock::now()+std::chrono::seconds(5);
+    if(!rx||!other||!pre_reset.epoch||receiver.BeginPublication(rx+1).epoch||
+       foreign.PublishCaptured(pre_reset,std::make_unique<LiveScene>(s),expires,allow))return 64;
+    receiver.InvalidateTimeline();
+    if(receiver.PublishCaptured(pre_reset,std::make_unique<LiveScene>(s),expires,allow)||receiver.Acquire(rx))return 65;
+    const auto post_reset=receiver.BeginPublication(rx);
+    if(!receiver.PublishCaptured(post_reset,std::make_unique<LiveScene>(s),expires,allow))return 66;
+    auto newer=std::make_unique<LiveScene>(s);++newer->frame;
+    std::atomic<bool> cancel{true};unsigned final_checks=0;
+    if(receiver.PublishCaptured(post_reset,std::move(newer),expires,[&]() noexcept {
+        ++final_checks;return !cancel.load();
+    })||final_checks!=1||!receiver.Acquire(rx)||receiver.Acquire(rx)->frame!=s.frame)return 67;
+    cancel.store(false);newer=std::make_unique<LiveScene>(s);++newer->frame;
+    if(!receiver.PublishCaptured(post_reset,std::move(newer),expires,[&]() noexcept{return !cancel.load();}))return 68;
+    receiver.Unsubscribe(rx);const auto new_rx=receiver.Subscribe();
+    if(!new_rx||new_rx==rx||receiver.PublishCaptured(post_reset,std::make_unique<LiveScene>(s),expires,allow)||
+       receiver.Acquire(new_rx))return 69;
     // A save-state may rewind the original screen frame number. Revoke the
     // previously acquired lease without destroying the XR subscription.
     DaytonaSceneMailbox destination;

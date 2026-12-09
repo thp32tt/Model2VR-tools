@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 namespace model2vr_mame {
 struct LiveVertex { float x,y,z,u,v; };
@@ -36,6 +37,13 @@ struct DaytonaSceneLease {
     std::uint64_t epoch=0;
     std::chrono::steady_clock::time_point expires{};
     std::uint64_t timeline=0;
+};
+class DaytonaSceneMailbox;
+// Capture the receiving timeline before an expensive ABI import. A reset
+// can retain the subscriber epoch while invalidating the old frame sequence.
+struct DaytonaPublicationTicket {
+    const DaytonaSceneMailbox* owner=nullptr;
+    std::uint64_t epoch=0,timeline=0;
 };
 // One in-process subscriber. No borrowed MAME memory, no queue backlog.
 // Producer drops on contention rather than waiting for the XR consumer.
@@ -90,8 +98,14 @@ public:
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         return lock.owns_lock()&&active_?epoch_:0;
     }
-    bool Publish(std::uint64_t epoch,std::unique_ptr<LiveScene> scene,
-        Clock::time_point source_expires=Clock::time_point::max()) {
+    DaytonaPublicationTicket BeginPublication(std::uint64_t epoch) {
+        std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
+        if(!lock.owns_lock()||!active_||!epoch||epoch!=epoch_)return {};
+        return {this,epoch,timeline_};
+    }
+private:
+    template<class Admit> bool PublishImpl(std::uint64_t epoch,std::unique_ptr<LiveScene> scene,
+        Clock::time_point source_expires,const DaytonaPublicationTicket* ticket,Admit&& admit) {
         if(!scene||scene->polygons.empty()||scene->polygons.size()>32768||
             scene->material.size()!=MaterialBytes)return false;
         const auto& c=scene->clip;
@@ -102,10 +116,24 @@ public:
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         const auto now=Clock::now();
         if(!lock.owns_lock()||!active_||epoch!=epoch_||now>=source_expires||
-           (have_frame_&&snapshot->frame<=last_frame_))return false;
+           (ticket&&(ticket->owner!=this||ticket->epoch!=epoch_||ticket->timeline!=timeline_))||
+           (have_frame_&&snapshot->frame<=last_frame_)||!admit())return false;
         last_frame_=snapshot->frame;have_frame_=true;
         latest_.swap(snapshot);published_=now;source_expires_=source_expires;
         return true;
+    }
+public:
+    bool Publish(std::uint64_t epoch,std::unique_ptr<LiveScene> scene,
+        Clock::time_point source_expires=Clock::time_point::max()) {
+        return PublishImpl(epoch,std::move(scene),source_expires,nullptr,[]() noexcept{return true;});
+    }
+    // Admit is a nonblocking atomic state read only; never call runtime,
+    // mailbox or user callbacks under this lock. The stop owner still
+    // revokes subscriptions under the same mutex after setting its flag.
+    template<class Admit> bool PublishCaptured(const DaytonaPublicationTicket& ticket,
+        std::unique_ptr<LiveScene> scene,Clock::time_point source_expires,Admit&& admit) {
+        if(ticket.owner!=this||!ticket.epoch)return false;
+        return PublishImpl(ticket.epoch,std::move(scene),source_expires,&ticket,std::forward<Admit>(admit));
     }
     DaytonaSceneLease AcquireLease(std::uint64_t epoch,
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)) {
