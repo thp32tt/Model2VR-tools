@@ -56,6 +56,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "rearm_pedals_released\t1\n" in rearm_report
     assert "0\t5\t3\t1\tELIGIBLE_OBSERVED\n" in rearm_report
     assert "live_segments\t1\n" in rearm_report
+    assert "segment_adc_range\tmapped_rows\tsteering_min\tsteering_max\tgas_min\tgas_max\tbrake_min\tbrake_max\n" in rearm_report
+    # The pedal-interlocked rows are still structurally mapped and
+    # establish observed ADC travel, not live recovery or force evidence.
+    assert "0\t5\t32\t224\t32\t224\t32\t224\n" in rearm_report
     assert "0\t5\t5\t1\tELIGIBLE_OBSERVED\n" in run("--check-rearm", trace, out)
     # A missing loss marker must not allow calibration across an unobserved
     # provider interval. Exact 250ms remains in the same segment.
@@ -76,6 +80,8 @@ with tempfile.TemporaryDirectory() as tmp:
     gap_report = run("--check-rearm", gap, rearm)
     assert "0\t3\t3\t1\tELIGIBLE_OBSERVED\n" in gap_report
     assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in gap_report
+    assert "0\t3\t32\t224\t32\t32\t32\t32\n" in gap_report
+    assert "1\t2\t128\t128\t32\t224\t32\t224\n" in gap_report
     assert "capture_rows\t5\ncapture_live_rows\t5\n" in run("--inspect", gap)
     reconnect = root / "reconnect.tsv"
     reconnect.write_text(header + "".join(samples + [
@@ -113,6 +119,7 @@ with tempfile.TemporaryDirectory() as tmp:
         row(8,(0,60000,-60000),0,1)]))
     capability_report = run("--check-rearm", reconnect, rearm)
     assert "profile_mapping_rejected_rows\t2\n" in capability_report
+    assert "2\t0\tNA\tNA\tNA\tNA\tNA\tNA\n" in capability_report
     assert "rearm_interlock_rejected_rows\t2\n" in capability_report
     assert "rearm_pedals_blocked_rows\t2\n" in capability_report
     assert capability_report.endswith("0\t0\t2\t0\t2\t0\t0\n1\t1\t0\t0\t0\t0\t0\n2\t1\t0\t0\t0\t0\t0\n")

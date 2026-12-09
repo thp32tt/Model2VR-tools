@@ -135,13 +135,16 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
 }
 // Check each actual raw observation as the first poll after startup/loss.
 // Do not replay the sparse trace as a continuous DirectInput journal.
-bool RearmObservation(const Trace& t,const Row& r,const SelectedWheelProfile& profile){
+bool RearmObservation(const Trace& t,const Row& r,const SelectedWheelProfile& profile,
+                      DaytonaCabinetInput* cabinet=nullptr){
     if(!r.live)return false;
     SelectedWheelState selected(profile);
     std::array<std::int32_t,8> raw{};
     std::copy(r.axes.begin(),r.axes.end(),raw.begin());
     const auto now=SelectedWheelState::Clock::time_point{};
-    return selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now);
+    if(!selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now))return false;
+    if(cabinet)*cabinet=selected.Read(now).cabinet;
+    return true;
 }
 void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
     Require(profile.mode==SelectedWheelMode::Explicit&&profile.id==t.id,"profile does not match the recorded device ID");
@@ -165,8 +168,21 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         &SelectedWheelProfile::steering_center_rearm,&SelectedWheelProfile::pedals_release_rearm,
         &SelectedWheelProfile::shifter_neutral_rearm,&SelectedWheelProfile::paddle_release_rearm}};
     std::array<unsigned,4> blocked{},segment_blocked{};
-    std::ostringstream segment_details;
+    std::ostringstream segment_details,adc_details;
     segment_details.imbue(std::locale::classic());
+    adc_details.imbue(std::locale::classic());
+    // Measure actual mapped cabinet range per uninterrupted live segment.
+    // Optional startup interlocks can hide valid pedal travel; include
+    // structurally mapped observations but never substitute default ADC
+    // values for an unmappable row or combine across a loss boundary.
+    std::array<unsigned,3> adc_min{{255,255,255}},adc_max{};
+    const auto observe_adc=[&](const DaytonaCabinetInput& input){
+        const std::array<unsigned,3> values{{input.steering,input.gas,input.brake}};
+        for(std::size_t k=0;k<values.size();++k){
+            adc_min[k]=std::min(adc_min[k],values[k]);
+            adc_max[k]=std::max(adc_max[k],values[k]);
+        }
+    };
     const auto flush=[&](){
         if(!live)return;
         std::cout<<segment<<'\t'<<live<<'\t'<<eligible<<'\t'<<first<<'\t'
@@ -177,6 +193,13 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         for(const auto n:segment_blocked)segment_details<<'\t'<<n;
         segment_details<<'\n';
         segment_blocked={};
+        adc_details<<segment<<'\t'<<mapped;
+        for(std::size_t k=0;k<adc_min.size();++k){
+            if(mapped)adc_details<<'\t'<<adc_min[k]<<'\t'<<adc_max[k];
+            else adc_details<<"\tNA\tNA";
+        }
+        adc_details<<'\n';
+        adc_min={{255,255,255}};adc_max={};
         ++total;live=eligible=first=mapped=0;
     };
     for(std::size_t i=0;i<t.rows.size();++i){
@@ -184,12 +207,13 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         if(!r.live||r.segment!=segment){flush();segment=r.segment;}
         if(!r.live)continue;
         ++live;
-        if(RearmObservation(t,r,profile)){
-            ++mapped;
+        DaytonaCabinetInput cabinet;
+        if(RearmObservation(t,r,profile,&cabinet)){
+            ++mapped;observe_adc(cabinet);
             if(!eligible)first=static_cast<unsigned>(i+1);
             ++eligible;
-        }else if(RearmObservation(t,r,mapping)){
-            ++mapped;
+        }else if(RearmObservation(t,r,mapping,&cabinet)){
+            ++mapped;observe_adc(cabinet);
             for(std::size_t k=0;k<flags.size();++k)if(profile.*flags[k]){
                 auto single=mapping;single.*flags[k]=true;
                 if(!RearmObservation(t,r,single)){++blocked[k];++segment_blocked[k];}
@@ -204,6 +228,8 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         <<"rearm_pedals_blocked_rows\t"<<blocked[1]<<'\n'
         <<"rearm_shifter_blocked_rows\t"<<blocked[2]<<'\n'
         <<"rearm_paddles_blocked_rows\t"<<blocked[3]<<'\n'
+        <<"segment_adc_range\tmapped_rows\tsteering_min\tsteering_max\tgas_min\tgas_max\tbrake_min\tbrake_max\n"
+        <<adc_details.str()
         <<"segment_rejections\tprofile_mapping\tinterlock\tsteering\tpedals\tshifter\tpaddles\n"
         <<segment_details.str();
     Require(bool(std::cout),"rearm observation report write failed");
