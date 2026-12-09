@@ -243,24 +243,6 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
             (r.available&mask)==mask&&unsigned(b)<r.count){
             if(r.buttons&(std::uint32_t(1)<<b))pressed=true;else released=true;}
         Require(pressed&&released,"mapped button press/release not observed in calibration segment");}
-    if(paddle_release_rearm){
-        // A chord-only or direct-selector-only assertion is suppressed
-        // by the production interlock, so it cannot prove usable paddles.
-        std::uint32_t mapped_mask=0;
-        unsigned required_count=0;
-        for(int b:buttons)if(b>=0){
-            mapped_mask|=std::uint32_t(1)<<b;
-            required_count=std::max(required_count,unsigned(b+1));
-        }
-        for(unsigned g=5;g<7;++g)if(buttons[g]>=0){
-            const auto bit=std::uint32_t(1)<<buttons[g];
-            bool exclusive=false;
-            for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&
-                (r.available&mask)==mask&&r.count>=required_count&&(r.buttons&mapped_mask)==bit)
-                exclusive=true;
-            Require(exclusive,"paddle rearm requires each mapped paddle observed without other mapped gear switches");
-        }
-    }
     if(release_neutral||shifter_neutral_rearm){
         Require(buttons[5]<0&&buttons[6]<0,"physical neutral rearm cannot mix paddles");
         Require(release_neutral?buttons[0]<0:buttons[0]>=0,"physical neutral requires release-neutral or an explicit neutral switch");
@@ -331,6 +313,38 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
             observed_direct|=1u<<g;
     }
     Require(observed_direct==required_direct,"each mapped direct gear requires one exclusive usable observation in the calibration segment");
+    // Paddles need a released level and an exclusive usable assertion,
+    // even in legacy profiles without the optional startup interlock.
+    // Check the actual mapper and cabinet gear step at a synthetic mid-gear;
+    // sparse calibration rows are independent observations, NOT timing proof.
+    if(buttons[5]>=0||buttons[6]>=0){
+        std::uint32_t mapped_mask=direct_mask;
+        unsigned required_paddles=0,observed_paddles=0;
+        for(unsigned g=5;g<7;++g)if(buttons[g]>=0){
+            mapped_mask|=std::uint32_t(1)<<buttons[g];
+            required_paddles|=1u<<g;
+        }
+        bool released_observed=false;
+        for(const auto& r:t.rows){
+            if(!r.live||r.segment!=sample[0]->segment)continue;
+            const auto raw_buttons=r.buttons&mapped_mask;
+            if(raw_buttons&&(raw_buttons&(raw_buttons-1)))continue;
+            SelectedWheelState state(direct_mapping);
+            std::array<std::int32_t,8> raw{};std::copy(r.axes.begin(),r.axes.end(),raw.begin());
+            const auto now=SelectedWheelState::Clock::time_point{};
+            if(!state.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now))continue;
+            const auto bits=state.Read(now).gear_bits;
+            if(!raw_buttons&&!bits)released_observed=true;
+            for(unsigned g=5;g<7;++g)if(buttons[g]>=0&&raw_buttons==(std::uint32_t(1)<<buttons[g])&&bits==(1u<<g)){
+                std::uint8_t previous=0x60;
+                const auto released_gear=DaytonaGearStep(0,2,previous);
+                const auto shifted=DaytonaGearStep(bits,released_gear,previous);
+                if(released_gear==2&&shifted==(g==5?1:3))observed_paddles|=1u<<g;
+            }
+        }
+        Require(released_observed&&observed_paddles==required_paddles,
+            "each mapped paddle requires released and exclusive usable observations in the calibration segment");
+    }
     if(pedals_release_rearm||shifter_neutral_rearm||steering_center_rearm||paddle_release_rearm){
         // Prove only that a labelled calibration segment contains an
         // observation that can pass the production rearm predicate.

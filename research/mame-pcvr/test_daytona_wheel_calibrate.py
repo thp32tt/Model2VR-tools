@@ -218,12 +218,19 @@ with tempfile.TemporaryDirectory() as tmp:
     ptrace.write_text(header + "".join(chord))
     run(ptrace, paddle, *pargs, "--paddle-release-rearm", ok=False)
     assert not paddle.exists()
+    run(ptrace, paddle, *pargs, ok=False)
+    assert not paddle.exists()
+    # Exclusive assertions restore a usable legacy paddle profile.
+    ptrace.write_text(header + "".join(chord + [row(6,(0,60000,-60000),1), row(7,(0,60000,-60000),2)]))
     run(ptrace, paddle, *pargs)
+    run("--validate", paddle)
     paddle.unlink()
     mixed = args[:8] + ["-1", "2", "-1", "-1", "-1", "0", "1"]
     ptrace.write_text(header + "".join(samples[:3] + [
         row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2)]))
     run(ptrace, paddle, *mixed, "--paddle-release-rearm", ok=False)
+    assert not paddle.exists()
+    run(ptrace, paddle, *mixed, ok=False)
     assert not paddle.exists()
     ptrace.write_text(header + "".join(samples[:3] + [
         row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2),
