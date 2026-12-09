@@ -38,6 +38,7 @@ static bool invalid_view_pose=false,fail_locate=false;
 static unsigned locate_view_count=2;
 static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true,fail_end=false;
+static XrDuration predicted_period=0;
 static XrSwapchain timeout_chain=XR_NULL_HANDLE;
 static unsigned timeouts_remaining=0;
 static DaytonaSceneMailbox* revoke_box=nullptr;
@@ -61,7 +62,7 @@ static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
 static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSession,const XrFrameWaitInfo*,XrFrameState* s){
-    calls[count++]=1;if(cancel_on_call==1)cancel_frame.store(true);s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;return XR_SUCCESS;
+    calls[count++]=1;if(cancel_on_call==1)cancel_frame.store(true);s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;s->predictedDisplayPeriod=predicted_period;return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return begin_result;}
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
@@ -348,6 +349,17 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // Native WaitFrame timing alone updates the actual camera-free quad.
+    // Nearby predictions with the same rounded Hz reuse the released image;
+    // an invalid period clears the earlier rate instead of retaining it.
+    for(const auto period:{XrDuration(11111111),XrDuration(8333333),XrDuration(0)}){
+        predicted_period=period;count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+        CHECK(count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+        predicted_period=period?period+1000:period;count=0;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
+        CHECK(count==4&&submitted==1);
+    }
     // Runtime focus/session boundaries invalidate the released-image cache.
     // Even unchanged settings and eye gap must be uploaded on re-entry,
     // then stable frames may reuse the new image without another copy.
@@ -477,6 +489,20 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
+    // The same native period also reaches the real game F11 quad, without
+    // acquiring either eye on a single-layer runtime. Invalid timing clears
+    // the display-only label; this is not a projection FPS claim.
+    for(const auto period:{XrDuration(8333333),XrDuration(13888889),XrDuration(-1)}){
+        predicted_period=period;count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+        CHECK(count==7&&submitted==1&&calls[3]==11&&calls[6]==10);
+        count=0;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+        CHECK(count==4&&submitted==1);
+    }
+    predicted_period=0;
     // A changed live eye-origin separation refreshes the actual game menu
     // without extra xrLocateViews or game eye acquisition in exclusive mode.
     eye_half_gap=.035f;count=0;

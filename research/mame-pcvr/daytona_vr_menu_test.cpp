@@ -253,5 +253,24 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
         if(y<226||y>=240||x<424)CHECK(game_64[i]==ready[i]&&game_70[i]==ready[i]&&game_lost[i]==ready[i]);
     }
+    // The F11 period label describes the runtime prediction only. Check
+    // exact integer rounding and nonpositive/out-of-display-range periods.
+    CHECK(DaytonaPredictedDisplayHz(11111111)==90);
+    CHECK(DaytonaPredictedDisplayHz(8333333)==120);
+    CHECK(DaytonaPredictedDisplayHz(13888889)==72);
+    CHECK(DaytonaPredictedDisplayHz(1000000)==1000&&DaytonaPredictedDisplayHz(1000000000)==1);
+    for(std::int64_t invalid:{std::int64_t(-1),std::int64_t(0),std::int64_t(999999),std::int64_t(1000000001)})
+        CHECK(!DaytonaPredictedDisplayHz(invalid));
+    CHECK(DaytonaMenuPredictedRateLabel(120)=="XR PRED: 120 HZ");
+    CHECK(DaytonaMenuPredictedRateLabel(0)=="XR PRED: N/A"&&DaytonaMenuPredictedRateLabel(1001)=="XR PRED: N/A");
+    const auto rate90=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,90);
+    const auto rate120=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,120);
+    CHECK(rate90!=rate120&&rate90!=ready&&rate120!=ready);
+    for(std::size_t i=0;i<ready.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
+        if(y<48||y>=62||x<410)CHECK(rate90[i]==ready[i]&&rate120[i]==ready[i]);
+    }
     return 0;
 }

@@ -66,6 +66,16 @@ inline std::string DaytonaGameTrackingLabel(DaytonaMenuTracking tracking){
         return "XR: UNTRACKED";
     return {};
 }
+// OpenXR predictedDisplayPeriod is a runtime prediction, not measured
+// game FPS, delivered frames, or an independently measured panel refresh.
+// Bound this display-only conversion; zero/invalid periods clear the label.
+inline constexpr unsigned DaytonaPredictedDisplayHz(std::int64_t period_ns) noexcept {
+    if(period_ns<1000000||period_ns>1000000000)return 0;
+    return static_cast<unsigned>((1000000000LL+period_ns/2)/period_ns);
+}
+inline std::string DaytonaMenuPredictedRateLabel(unsigned hz){
+    return hz&&hz<=1000?"XR PRED: "+std::to_string(hz)+" HZ":"XR PRED: N/A";
+}
 // The original tile planes remain separate. These explicit flat preview
 // selections are not a spatial HUD/cockpit classification.
 enum class DaytonaFlatLayers { Both, Foreground, Background };
@@ -215,7 +225,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
     DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
     DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
-    DaytonaMenuSize size=DaytonaMenuSize::Standard){
+    DaytonaMenuSize size=DaytonaMenuSize::Standard,unsigned predicted_hz=0){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -237,6 +247,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     };
     text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
     text(DaytonaOpacityLabel(opacity),24,48,2,{144,224,237});
+    text(DaytonaMenuPredictedRateLabel(predicted_hz),410,48,2,
+        predicted_hz&&predicted_hz<=1000?RGB{144,224,237}:RGB{185,195,208});
     text("F11  CLOSE MENU",24,78,3,{240,244,249});
     text(DaytonaMenuSizeLabel(size),394,82,2,{144,224,237});
     const bool preflight=status==DaytonaSceneStatus::CalibrationRequired;
