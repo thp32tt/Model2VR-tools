@@ -133,6 +133,23 @@ template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMai
         return deadline&&source.Valid(lease)?publish(f,remote,deadline):0;
     },[&](){return source.Valid(lease);});
 }
+// The paired ABI owns immutable buffers for the duration of this call.
+// Bound obsolete material/plane copies as well as polygon conversion; no
+// partially populated snapshot escapes cancellation. Reserve once to avoid
+// repeated allocation/copy of the growing buffer.
+inline bool ImportBridgeBytes(std::vector<std::uint8_t>& out,const std::uint8_t* data,
+    std::size_t size,const BridgeAdmission& admit){
+    constexpr std::size_t block=64u*1024u;
+    if(admit&&!admit())return false;
+    out.reserve(size);
+    for(std::size_t offset=0;offset<size;){
+        if(admit&&!admit())return false;
+        const auto n=std::min(block,size-offset);
+        out.insert(out.end(),data+offset,data+offset+n);
+        offset+=n;
+    }
+    return !admit||admit();
+}
 inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f,
     const BridgeAdmission& admit={}){
     const auto valid=[&](){return !admit||admit();};
@@ -162,12 +179,9 @@ inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f,
             if(f->background[i]!=255||(f->foreground[i]!=0&&f->foreground[i]!=255))return {};
         }
         if(!valid())return {};
-        s->material.assign(f->material,f->material+f->material_bytes);
-        if(!valid())return {};
-        s->background.assign(f->background,f->background+f->plane_bytes);
-        if(!valid())return {};
-        s->foreground.assign(f->foreground,f->foreground+f->plane_bytes);
-        if(!valid())return {};
+        if(!ImportBridgeBytes(s->material,f->material,f->material_bytes,admit)||
+           !ImportBridgeBytes(s->background,f->background,f->plane_bytes,admit)||
+           !ImportBridgeBytes(s->foreground,f->foreground,f->plane_bytes,admit))return {};
         return s;
     }catch(...){return {};}
 }

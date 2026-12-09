@@ -152,6 +152,24 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_endpoint\t42\tLIFECYCLE\tO\t64\tFIRST\t8\t1\n" in changes
     assert b"command_endpoint\t42\tTRACE_END\tO\t64\tLAST\t9\t1\n" in changes
     assert b"command_endpoint\t42\tTRACE_END\tO\t64\tFIRST\t7" not in changes
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t8\t9\t2\n" in changes
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t65\t4\t4\t1\n" in changes
+    assert b"command_endpoint_pair\t42\tLIFECYCLE\tO\t64\t8\t9\t1\n" in changes
+    assert b"command_endpoint_pair\t42\tTRACE_END\tO\t64\t8\t9\t1\n" in changes
+    assert b"command_endpoint_pair\t42\tTRACE_END\tO\t64\t7" not in changes
+    # Equal marginal histograms can conceal different endpoint pairs.
+    # An absent callback in an occurrence must not fabricate a zero pair.
+    paired = ("M2DRIVETIMELINE4\tdaytona\n"
+              "1\t0\t0\tC\t0\t42\t0\n2\t0\t0\tO\t64\t1\t0\n"
+              "3\t0\t0\tO\t64\t2\t0\n4\t0\t0\tO\t64\t1\t0\n"
+              "5\t0\t0\tC\t0\t42\t0\n6\t0\t0\tO\t64\t2\t0\n"
+              "7\t0\t0\tC\t0\t42\t0\n8\t0\t0\tC\t0\t42\t0\n")
+    pairs = run(paired).replace(b"\r\n", b"\n")
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t1\t1\t1\n" in pairs
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t2\t2\t1\n" in pairs
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t1\t2" not in pairs
+    assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t0" not in pairs
+    assert b"command_endpoint_pair\t42\tTRACE_END" not in pairs
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t3\t2\n" in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t8\t1\t1\n" in changes
     assert b"command_transition\t42\tLIFECYCLE\tO\t64\t8\t9\t1\t1\n" in changes

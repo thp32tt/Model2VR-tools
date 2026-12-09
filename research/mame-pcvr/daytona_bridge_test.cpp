@@ -186,6 +186,18 @@ int main(){
         import_checked=!revoked&&import_checks==5;
         return import_checked?1:0;
     })||!import_checked)return 50;
+    // Exercise the actual importer across multiple material blocks. The
+    // seventh admission is already inside the material copy; cancellation
+    // must return no scene rather than a truncated material/plane snapshot.
+    s.material[65535]=11;s.material[65536]=22;s.material.back()=33;
+    if(!ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){
+        unsigned polls=0;
+        if(ImportBridgeFrame(f,[&](){return ++polls<7;})||polls!=7)return 0;
+        polls=0;
+        const auto complete=ImportBridgeFrame(f,[&](){++polls;return true;});
+        return complete&&polls>7&&complete->material==s.material&&
+            complete->background==s.background&&complete->foreground==s.foreground?1:0;
+    }))return 75;
     destination.Unsubscribe(new_start);
     if(destination.SubscriberEpoch())return 40;
     s.material[100]=10;s.polygons[0].vertices[2].v=0;

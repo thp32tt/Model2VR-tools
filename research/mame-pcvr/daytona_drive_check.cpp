@@ -139,6 +139,10 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::map<CommandKey,CommandFirstObservation> command_first,command_last;
     using EndpointKey=std::pair<CommandKey,unsigned>;
     std::map<EndpointKey,std::uint64_t> command_first_values,command_last_values;
+    // Marginal FIRST/LAST histograms alone cannot show whether those
+    // values occurred in the same command occurrence. Preserve the pair.
+    using EndpointPairKey=std::pair<CommandKey,std::pair<unsigned,unsigned>>;
+    std::map<EndpointPairKey,std::uint64_t> command_endpoint_pairs;
     // Adjacent observations of the same original callback key only, within
     // a single command occurrence. Equal values are retained separately
     // from changes; interleaved channels never become a fabricated edge.
@@ -156,6 +160,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 command_last[key].Add(entry.second.last);
                 ++command_first_values[{key,entry.second.first_value}];
                 ++command_last_values[{key,entry.second.last_value}];
+                ++command_endpoint_pairs[{key,{entry.second.first_value,entry.second.last_value}}];
             }
             for(const auto& entry:occurrence_transitions){
                 auto& total=command_transitions[{{current_command,reason},entry.first}];
@@ -306,6 +311,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     };
     emit_endpoints("FIRST",command_first_values);emit_endpoints("LAST",command_last_values);
     std::cout<<"Endpoints are first/last recorded values per callback key per occurrence, not physical command state; TRACE_END is censored\n";
+    std::cout<<"command_callback_endpoint_pair\tcommand_byte\tclosed_by\tkind\tchannel\tfirst_value\tlast_value\tintervals\n";
+    for(const auto& entry:command_endpoint_pairs){
+        const auto& key=entry.first.first;const auto& group=key.first;
+        std::cout<<"command_endpoint_pair\t"<<group.first<<'\t'
+                 <<(group.second=='C'?"NEXT_COMMAND":group.second=='L'?"LIFECYCLE":"TRACE_END")
+                 <<'\t'<<key.second.first<<'\t'<<key.second.second
+                 <<'\t'<<entry.first.second.first<<'\t'<<entry.first.second.second<<'\t'<<entry.second<<'\n';
+    }
+    std::cout<<"Endpoint pairs retain the first and last raw callback values from the same occurrence; equal endpoints do not prove no intermediate changes\n";
     std::cout<<"command_callback_transition\tcommand_byte\tclosed_by\tkind\tchannel\tfrom_value\tto_value\tobservations\tintervals\n";
     for(const auto& entry:command_transitions){
         const auto& group=entry.first.first;const auto& transition=entry.first.second;
