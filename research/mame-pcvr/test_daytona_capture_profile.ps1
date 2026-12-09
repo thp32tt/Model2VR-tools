@@ -167,7 +167,7 @@ try {
     if (@(Get-DaytonaFfbObservation $log 'Exact ID' 0).Count -ne 0 -or
         @(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 10) { throw 'Missing selected slot admitted or probe-only compatibility lost' }
     foreach ($pair in @(
-        @{Axis=$axis.Replace('actuator=1','actuator=0'); Selected=$selected.Replace('status=declared','status=not_declared')},
+        @{Axis=$axis.Replace('actuator=1','actuator=0').Replace('flags=0x00000001','flags=0x00000000'); Selected=$selected.Replace('status=declared','status=not_declared')},
         @{Axis='DaytonaVR FFB axis: index=0 query_failed=0x80004005'; Selected=$selected.Replace('status=declared','status=query_failed')},
         @{Axis=$axis; Selected=$selected.Replace('index=0 actuator_status=declared','index=7 actuator_status=missing')}
     )) {
@@ -185,6 +185,27 @@ try {
     }
     @($header,$axis,$selected,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Duplicate selected steering row admitted' }
+    # Reject contradictions even if the selected steering row agrees.
+    foreach ($badAxis in @(
+        $axis.Replace('format_offset=0','format_offset=4'),
+        $axis.Replace('flags=0x00000001','flags=0x00000000'),
+        $axis.Replace('force_resolution_raw=100','force_resolution_raw=4294967296')
+    )) {
+        @($header,$badAxis,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID' 0).Count -ne 0) { throw 'Contradictory raw axis admitted' }
+    }
+    foreach ($badCaps in @(
+        $header.Replace('caps=0x00000100','caps=0x00000000'),
+        $header.Replace('sample_us=1000','sample_us=4294967296'),
+        $header.Replace('resolution_us=1000','resolution_us=4294967296'),
+        $header.Replace('driver=1','driver=4294967296')
+    )) {
+        @($badCaps,$axis,$selected)+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+        if (@(Get-DaytonaFfbObservation $log 'Exact ID' 0).Count -ne 0) { throw 'Contradictory native capability admitted' }
+    }
+    $axis7=$axis.Replace('index=0 format_offset=0','index=7 format_offset=28').Replace('force_resolution_raw=100','force_resolution_raw=4294967295')
+    @($header,$axis7,$selected.Replace('index=0','index=7'))+$effects+@($end) | Set-Content -LiteralPath $log -Encoding UTF8
+    if (@(Get-DaytonaFfbObservation $log 'Exact ID' 7).Count -ne 11) { throw 'Valid last axis or DWORD boundary rejected' }
     # Canonically equivalent or ignorable Unicode characters are not
     # interchangeable with a native byte-exact device identity.
     $composed='wheel '+[char]0x00E9
@@ -222,7 +243,7 @@ try {
         [IO.File]::WriteAllText($log,$bad)
         if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Incomplete or malformed declarations admitted' }
     }
-    @($header.Replace('advertised=1','advertised=0'),$axis,$end) | Set-Content -LiteralPath $log -Encoding UTF8
+    @($header.Replace('advertised=1','advertised=0').Replace('caps=0x00000100','caps=0x00000000'),$axis,$end) | Set-Content -LiteralPath $log -Encoding UTF8
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 5) { throw 'Non-FFB device observation rejected' }
     @($header,$axis) | Set-Content -LiteralPath $log -Encoding UTF8
     if (@(Get-DaytonaFfbObservation $log 'Exact ID').Count -ne 0) { throw 'Truncated observation admitted' }

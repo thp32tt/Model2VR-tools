@@ -515,7 +515,7 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId,[int]$Expect
     $reader=[IO.StreamReader]::new($item.FullName)
     try {
       while ($null -ne ($line=$reader.ReadLine())) {
-        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id_utf8_hex=((?:[0-9a-f]{2}){1,1024}) advertised=([01]) caps=0x[0-9A-Fa-f]{8} sample_us=[0-9]+ resolution_us=[0-9]+ driver=[0-9]+$')
+        $header=[regex]::Match($line,'^DaytonaVR FFB capability: id_utf8_hex=((?:[0-9a-f]{2}){1,1024}) advertised=([01]) caps=0x(?<caps>[0-9A-Fa-f]{8}) sample_us=(?<sample>[0-9]{1,10}) resolution_us=(?<resolution>[0-9]{1,10}) driver=(?<driver>[0-9]{1,10})$')
         if ($header.Success) {
             $block.Clear()
             $axes.Clear()
@@ -524,7 +524,15 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId,[int]$Expect
             $selectedActuator=$null
             $advertised=$header.Groups[2].Value -eq '1'
             $active=[string]::Equals($header.Groups[1].Value,$expectedHex,[StringComparison]::Ordinal)
-            if ($active) { $block.Add($line) }
+            if ($active) {
+                # Match unsigned DWORD fields emitted by the native provider.
+                $caps=[Convert]::ToUInt32($header.Groups['caps'].Value,16)
+                if ($advertised -ne (($caps -band 0x100) -ne 0) -or
+                    [uint64]$header.Groups['sample'].Value -gt [uint32]::MaxValue -or
+                    [uint64]$header.Groups['resolution'].Value -gt [uint32]::MaxValue -or
+                    [uint64]$header.Groups['driver'].Value -gt [uint32]::MaxValue) { $active=$false; continue }
+                $block.Add($line)
+            }
             continue
         }
         if (!$active) { continue }
@@ -546,7 +554,7 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId,[int]$Expect
             foreach ($row in $block) { $rows.Add($row) }
             continue
         }
-        $axis=[regex]::Match($line,'^DaytonaVR FFB axis: index=([0-7]) (?:format_offset=[0-9]+ actuator=([01]) object_type=0x[0-9A-Fa-f]{8} flags=0x[0-9A-Fa-f]{8} force_resolution_raw=[0-9]+|query_failed=0x[0-9A-Fa-f]{8})$')
+        $axis=[regex]::Match($line,'^DaytonaVR FFB axis: index=([0-7]) (?:format_offset=(?<offset>[0-9]{1,2}) actuator=([01]) object_type=0x[0-9A-Fa-f]{8} flags=0x(?<flags>[0-9A-Fa-f]{8}) force_resolution_raw=(?<resolution>[0-9]{1,10})|query_failed=0x[0-9A-Fa-f]{8})$')
         $effect=[regex]::Match($line,'^DaytonaVR FFB effect: kind=(constant|spring|damper|friction|sine) (?:advertised=1 type=0x[0-9A-Fa-f]{8} static=0x[0-9A-Fa-f]{8} dynamic=0x[0-9A-Fa-f]{8}|query_failed=0x[0-9A-Fa-f]{8})$')
         $steering=[regex]::Match($line,'^DaytonaVR FFB selected steering: index=([0-7]) actuator_status=(declared|not_declared|query_failed|missing)$')
         if ($axis.Success -or $effect.Success -or $steering.Success) {
@@ -556,7 +564,13 @@ function Get-DaytonaFfbObservation([string]$Log,[string]$ExpectedId,[int]$Expect
                 if ($axes.ContainsKey($key)) { $active=$false; continue }
                 $axes[$key]='query_failed'
                 if ($axis.Groups[2].Success) {
-                    $axes[$key]=if ($axis.Groups[2].Value -ceq '1') { 'declared' } else { 'not_declared' }
+                    $flags=[Convert]::ToUInt32($axis.Groups['flags'].Value,16)
+                    $actuator=$axis.Groups[2].Value -ceq '1'
+                    # Native DIJOYSTATE2 offsets and DIDOI_FFACTUATOR must agree.
+                    if ([int]$axis.Groups['offset'].Value -ne (4*[int]$key) -or
+                        $actuator -ne (($flags -band 1) -ne 0) -or
+                        [uint64]$axis.Groups['resolution'].Value -gt [uint32]::MaxValue) { $active=$false; continue }
+                    $axes[$key]=if ($actuator) { 'declared' } else { 'not_declared' }
                 }
             } elseif ($steering.Success) {
                 if ($null -ne $selectedAxis) { $active=$false; continue }
