@@ -51,6 +51,28 @@ with tempfile.TemporaryDirectory() as tmp:
     preview_rearm = run("--preview", trace, rearm)
     assert "not simulated by sparse preview" in preview_rearm
     assert "4\t200\t0\tMAPPED\t128\t224\t32\t2" in preview_rearm
+    rearm_report = run("--check-rearm", trace, rearm)
+    assert "Independent first-poll observations only" in rearm_report
+    assert "rearm_pedals_released\t1\n" in rearm_report
+    assert "0\t5\t3\t1\tELIGIBLE_OBSERVED\n" in rearm_report
+    assert "live_segments\t1\n" in rearm_report
+    assert "0\t5\t5\t1\tELIGIBLE_OBSERVED\n" in run("--check-rearm", trace, out)
+    reconnect = root / "reconnect.tsv"
+    reconnect.write_text(header + "".join(samples + [
+        row(6,(0,0,0),0,0,"L",0),
+        row(7,(0,-60000,-60000),1),
+        row(8,(0,60000,60000),2),
+        row(9,(0,60000,-60000),0,3),
+        row(10,(0,60000,-60000),0,3)]))
+    reconnect_report = run("--check-rearm", reconnect, rearm)
+    assert "0\t5\t3\t1\tELIGIBLE_OBSERVED\n" in reconnect_report
+    assert "1\t2\t0\t0\tNO_ELIGIBLE_OBSERVATION\n" in reconnect_report
+    assert "2\t2\t2\t9\tELIGIBLE_OBSERVED\n" in reconnect_report
+    assert "live_segments\t3\n" in reconnect_report
+    reconnect.write_text(header.replace("Measured Device ID","Other Device") + "".join(samples))
+    assert not run("--check-rearm", reconnect, rearm, ok=False)
+    reconnect.write_text(header + row(1,(0,0,0),0,0,"L",0))
+    assert "live_segments\t0\n" in run("--check-rearm", reconnect, rearm)
     invalid_rearm = root / "invalid-rearm.txt"
     run(trace, invalid_rearm, *args, "--pedals-release-rearm", "--pedals-release-rearm", ok=False)
     assert not invalid_rearm.exists()

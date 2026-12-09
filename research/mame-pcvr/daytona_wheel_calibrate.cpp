@@ -129,6 +129,45 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
                  <<'\t'<<unsigned(s.cabinet.brake)<<'\t'<<unsigned(s.gear_bits)<<'\n';
     }
 }
+// Check each actual raw observation as the first poll after startup/loss.
+// Do not replay the sparse trace as a continuous DirectInput journal.
+bool RearmObservation(const Trace& t,const Row& r,const SelectedWheelProfile& profile){
+    if(!r.live)return false;
+    SelectedWheelState selected(profile);
+    std::array<std::int32_t,8> raw{};
+    std::copy(r.axes.begin(),r.axes.end(),raw.begin());
+    const auto now=SelectedWheelState::Clock::time_point{};
+    return selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now);
+}
+void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
+    Require(profile.mode==SelectedWheelMode::Explicit&&profile.id==t.id,"profile does not match the recorded device ID");
+    std::cout<<"Independent first-poll observations only; no live recovery, timing or torque proof.\n"
+        <<"rearm_steering_center\t"<<unsigned(profile.steering_center_rearm)
+        <<"\nrearm_pedals_released\t"<<unsigned(profile.pedals_release_rearm)
+        <<"\nrearm_shifter_neutral\t"<<unsigned(profile.shifter_neutral_rearm)
+        <<"\nrearm_paddles_released\t"<<unsigned(profile.paddle_release_rearm)
+        <<"\nsegment\tlive_rows\teligible_rows\tfirst_eligible_seq\tstatus\n";
+    unsigned live=0,eligible=0,segment=0,first=0,total=0;
+    const auto flush=[&](){
+        if(!live)return;
+        std::cout<<segment<<'\t'<<live<<'\t'<<eligible<<'\t'<<first<<'\t'
+            <<(eligible?"ELIGIBLE_OBSERVED":"NO_ELIGIBLE_OBSERVATION")<<'\n';
+        ++total;live=eligible=first=0;
+    };
+    for(std::size_t i=0;i<t.rows.size();++i){
+        const auto& r=t.rows[i];
+        if(!r.live||r.segment!=segment){flush();segment=r.segment;}
+        if(!r.live)continue;
+        ++live;
+        if(RearmObservation(t,r,profile)){
+            if(!eligible)first=static_cast<unsigned>(i+1);
+            ++eligible;
+        }
+    }
+    flush();
+    std::cout<<"live_segments\t"<<total<<'\n';
+    Require(bool(std::cout),"rearm observation report write failed");
+}
 double Deadzone(const std::string& text){
     std::istringstream in(text);in.imbue(std::locale::classic());double value{};
     Require(bool(in>>value)&&DaytonaValidDeadzone(value),"deadzone must be a fraction in 0..0.25");
@@ -235,11 +274,7 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
         // Never infer that this establishes a complete live recovery.
         bool observed=false;
         for(const auto& r:t.rows)if(r.live&&r.segment==sample[0]->segment&&(r.available&mask)==mask){
-            SelectedWheelState selected(parsed);
-            std::array<std::int32_t,8> raw{};
-            std::copy(r.axes.begin(),r.axes.end(),raw.begin());
-            const auto now=SelectedWheelState::Clock::time_point{};
-            if(selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now)){
+            if(RearmObservation(t,r,parsed)){
                 observed=true;break;
             }
         }
@@ -259,6 +294,8 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){Inspect(ReadTrace(argv[2]));return 0;}
         if(argc==4&&std::filesystem::path(argv[1])=="--preview"){
             Preview(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
+        if(argc==4&&std::filesystem::path(argv[1])=="--check-rearm"){
+            CheckRearm(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
         // The capture launcher must bind FFB evidence to the exact native
@@ -340,7 +377,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=36,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] (native creation also accepts both saturation options)");
+        Require(argc>=18&&argc<=36,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --check-rearm wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] (native creation also accepts both saturation options)");
         std::optional<std::array<double,3>> deadzones;bool release_neutral=false,pedals_release_rearm=false,shifter_neutral_rearm=false,steering_center_rearm=false,paddle_release_rearm=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
         std::optional<std::array<double,2>> saturation,steering_saturation;

@@ -853,6 +853,7 @@ try {
             $wheelReport=@(Write-CaptureReport $calibrator @('--inspect',$wheelTrace) $wheelTrace (Join-Path $CaptureDirectory 'wheel-check.txt') -ReturnLines)
             $expectedId=$selectedId
             if ($WheelProbeId) { $expectedId=$WheelProbeId }
+            $wheelAgreement='UNKNOWN'
             try {
                 $wheelAgreement=Compare-DaytonaWheelEvidence $terminal $wheelReport $expectedId
                 @("status=$wheelAgreement",'scope=native_vs_structural_metadata_and_exact_identity_only_not_hardware_pass') |
@@ -861,6 +862,12 @@ try {
             } catch { Write-Warning "Wheel agreement report unavailable: $_" }
             if ($selectedId -and (!$WheelProbeId -or [string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
+                # The separate rearm report is only for sealed, identity-bound
+                # raw evidence. It evaluates independent first polls, not a
+                # reconstructed game timeline or hardware acceptance.
+                if ($wheelAgreement -ceq 'AGREES_SEALED_METADATA' -and (Test-CaptureProfile $WheelProfile)) {
+                    Write-CaptureReport $calibrator @('--check-rearm',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-rearm.txt')
+                }
             } elseif ($WheelProfile) {
                 Write-Warning 'Selected profile and probe identity not confirmed equal; mapped preview skipped.'
             }
