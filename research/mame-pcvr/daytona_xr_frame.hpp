@@ -97,6 +97,11 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
     src->GetDevice(ad.GetAddressOf());context->GetDevice(cd.GetAddressOf());
     return cd&&ad.Get()==cd.Get()&&DaytonaXrTargetTexture(dst,cd.Get(),w,h,selected);
 }
+// WaitFrame succeeded, so balance Begin/End even for an invalid returned
+// structure. Never use malformed runtime state for view/scene admission.
+inline bool DaytonaXrFrameStateValid(const XrFrameState& state) noexcept {
+    return state.type==XR_TYPE_FRAME_STATE&&(state.shouldRender==XR_TRUE||state.shouldRender==XR_FALSE);
+}
 // Call only on the XR render thread with a running primary stereo session.
 // The lifecycle owner must recreate/stop on SessionError, and must not call
 // this function again on an acquired image whose wait/release failed.
@@ -116,7 +121,7 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     // Even a zero-layer drain can block inside the native runtime.
     // Balance a successful Wait/Begin, then retire the owner immediately
     // on graphics loss rather than returning another usable drain tick.
-    return result==XR_SUCCESS&&xr.graphics_healthy(context)&&
+    return result==XR_SUCCESS&&xr.graphics_healthy(context)&&DaytonaXrFrameStateValid(state)&&
         (begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
@@ -184,7 +189,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     auto result=begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
     DaytonaMenuTracking tracking;
-    if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
+    if(!xr.graphics_healthy(context)||!DaytonaXrFrameStateValid(state))result=DaytonaXrResult::SessionError;
     if(result!=DaytonaXrResult::SessionError&&begin==XR_SUCCESS&&state.shouldRender&&show&&!cancelled()){
         if(!ObserveDaytonaMenuTracking(xr,session,local,state.predictedDisplayTime,tracking))
             result=DaytonaXrResult::SessionError;
@@ -314,6 +319,7 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
            *observation==DaytonaSceneStatus::Ready)*observation=DaytonaSceneStatus::NotEvaluated;
         return result;
     };
+    if(!DaytonaXrFrameStateValid(state))return end(false,DaytonaXrResult::SessionError);
     if(begin!=XR_SUCCESS)return end(false,begin==XR_FRAME_DISCARDED?DaytonaXrResult::Empty:DaytonaXrResult::SessionError);
     if(!xr.graphics_healthy(context))return end(false,DaytonaXrResult::SessionError);
     if(!state.shouldRender||cancelled())return end(false,DaytonaXrResult::Empty);

@@ -39,6 +39,7 @@ static bool malformed_view_type=false,malformed_view_state=false,malformed_ancho
 static unsigned locate_view_count=2;
 static XrResult begin_result=XR_SUCCESS;
 static bool should_render=true,fail_end=false;
+static bool malformed_frame_type=false,malformed_should_render=false;
 static XrDuration predicted_period=0;
 static XrSwapchain timeout_chain=XR_NULL_HANDLE;
 static unsigned timeouts_remaining=0;
@@ -66,7 +67,10 @@ static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
 static XRAPI_ATTR XrResult XRAPI_CALL Wait(XrSession,const XrFrameWaitInfo*,XrFrameState* s){
-    calls[count++]=1;if(cancel_on_call==1)cancel_frame.store(true);s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;s->predictedDisplayPeriod=predicted_period;return XR_SUCCESS;
+    calls[count++]=1;if(cancel_on_call==1)cancel_frame.store(true);s->shouldRender=should_render?XR_TRUE:XR_FALSE;s->predictedDisplayTime=123;s->predictedDisplayPeriod=predicted_period;
+    if(malformed_frame_type)s->type=XR_TYPE_UNKNOWN;
+    if(malformed_should_render)s->shouldRender=2;
+    return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL Begin(XrSession,const XrFrameBeginInfo*){calls[count++]=2;return begin_result;}
 static XRAPI_ATTR XrResult XRAPI_CALL Locate(XrSession,const XrViewLocateInfo* i,XrViewState* s,
@@ -278,6 +282,18 @@ int main(){
     CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::SessionError);
     CHECK(count==2&&calls[1]==2);
     begin_result=XR_SUCCESS;
+    // Malformed successful WaitFrame must be balanced but cannot admit
+    // view queries, scene work, or another usable drain tick.
+    for(auto* malformed:{&malformed_frame_type,&malformed_should_render}){
+        *malformed=true;count=0;
+        CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::SessionError);
+        CHECK(count==3&&calls[0]==1&&calls[1]==2&&calls[2]==10&&submitted==0);
+        count=0;DaytonaSceneStatus bad_state=DaytonaSceneStatus::Ready;
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&bad_state)==DaytonaXrResult::SessionError);
+        CHECK(count==3&&calls[2]==10&&submitted==0&&bad_state==DaytonaSceneStatus::NotEvaluated);
+        *malformed=false;
+    }
     // Drain is a real owner path, even without a projection. Detect loss
     // inside native End immediately and reject another drain before Wait.
     graphics_lost=false;lose_graphics_on_call=10;count=0;
@@ -495,6 +511,13 @@ int main(){
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::SessionError);
     CHECK(count==4&&submitted==0&&menu_tracking.status==Track::Unobserved);
     locate_view_count=2;
+    for(auto* malformed:{&malformed_frame_type,&malformed_should_render}){
+        *malformed=true;count=0;quad_submitted=true;
+        CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
+            DaytonaFlatLayers::Both,&quad_submitted)==DaytonaXrResult::SessionError);
+        CHECK(count==3&&calls[2]==10&&submitted==0&&!quad_submitted&&menu_tracking.status==Track::Unobserved);
+        *malformed=false;
+    }
     for(auto* malformed:{&malformed_view_type,&malformed_view_state}){
         *malformed=true;count=0;quad_submitted=true;
         CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking,
