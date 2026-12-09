@@ -246,15 +246,26 @@ int main(){
     // Explicit exit drains the frame protocol even when shouldRender is
     // true and a live scene exists, without locating views/acquiring images.
     count=0;
-    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::Empty);
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::Empty);
     CHECK(count==3&&calls[0]==1&&calls[1]==2&&calls[2]==10&&submitted==0);
     begin_result=XR_FRAME_DISCARDED;count=0;
-    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::Empty);
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::Empty);
     CHECK(count==3&&calls[2]==10&&submitted==0);
     begin_result=XR_ERROR_SESSION_LOST;count=0;
-    CHECK(SubmitDaytonaXrDrainFrame(xr,session)==DaytonaXrResult::SessionError);
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::SessionError);
     CHECK(count==2&&calls[1]==2);
     begin_result=XR_SUCCESS;
+    // Drain is a real owner path, even without a projection. Detect loss
+    // inside native End immediately and reject another drain before Wait.
+    graphics_lost=false;lose_graphics_on_call=10;count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::SessionError);
+    CHECK(graphics_lost&&count==3&&calls[2]==10&&submitted==0);
+    count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::SessionError);
+    CHECK(count==0);
+    graphics_lost=false;lose_graphics_on_call=0;count=0;
+    CHECK(SubmitDaytonaXrDrainFrame(xr,session,c.Get())==DaytonaXrResult::Empty);
+    CHECK(count==3&&submitted==0);
     // A no-render frame still balances wait/begin/end; never acquires images.
     should_render=false;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Empty);

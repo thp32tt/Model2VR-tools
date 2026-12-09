@@ -318,15 +318,19 @@ private:
                      <<"; max layers="<<props.graphicsProperties.maxLayerCount
                      <<"; max swapchain="<<props.graphicsProperties.maxSwapchainImageWidth
                      <<"x"<<props.graphicsProperties.maxSwapchainImageHeight<<"\n";
-            if(menu_only_){
+            if(menu_only_)
                 std::cerr<<"DaytonaVR: menu-only OpenXR session created; no camera, scene epoch or eye targets\n";
-                return true;
-            }
-            std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
-                     <<" / "<<targets_[1].width<<"x"<<targets_[1].height
-                     <<"; DXGI format="<<static_cast<int>(color_format_)
-                     <<"; session created, projection not yet verified\n";
-            return true;
+            else
+                std::cerr<<"DaytonaVR: D3D11 eye targets="<<targets_[0].width<<"x"<<targets_[0].height
+                         <<" / "<<targets_[1].width<<"x"<<targets_[1].height
+                         <<"; DXGI format="<<static_cast<int>(color_format_)
+                         <<"; session created, projection not yet verified\n";
+            // Instance property queries and logging can block after the
+            // earlier resource-creation check. Never publish startup success
+            // when cancellation or device removal occurred in that interval.
+            if(CancelStartup(stop_requested))return false;
+            if(!DaytonaXrGraphicsHealthy(context_.Get()))return Fail();
+            return !CancelStartup(stop_requested);
         }catch(...){return Fail();}
     }
 public:
@@ -396,7 +400,7 @@ public:
         if(exit_)return DaytonaRuntimeTick::Exit;
         if(events_pending_||!running_)return DaytonaRuntimeTick::Idle;
         if(exit_requested_){
-            if(SubmitDaytonaXrDrainFrame(DaytonaXrCalls{},session_)==DaytonaXrResult::SessionError){
+            if(SubmitDaytonaXrDrainFrame(DaytonaXrCalls{},session_,context_.Get())==DaytonaXrResult::SessionError){
                 Fail();return DaytonaRuntimeTick::Error;
             }
             return DaytonaRuntimeTick::Empty;

@@ -96,8 +96,9 @@ inline bool XrCopyCompatible(ID3D11Texture2D* src,ID3D11Texture2D* dst,
 // After xrRequestExitSession the session can still be running until
 // STOPPING. Balance the frame protocol without accessing camera, scene,
 // menu or swapchains. A pending exit must not publish another projection.
-inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSession session){
-    if(!session)return DaytonaXrResult::SessionError;
+inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSession session,
+    ID3D11DeviceContext* context){
+    if(!session||!xr.graphics_healthy||!xr.graphics_healthy(context))return DaytonaXrResult::SessionError;
     XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO};XrFrameState state{XR_TYPE_FRAME_STATE};
     if(xr.wait_frame(session,&wi,&state)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};const auto begin=xr.begin_frame(session,&bi);
@@ -105,7 +106,11 @@ inline DaytonaXrResult SubmitDaytonaXrDrainFrame(const DaytonaXrCalls& xr,XrSess
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
     const auto result=xr.end_frame(session,&end);
-    return result==XR_SUCCESS&&(begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
+    // Even a zero-layer drain can block inside the native runtime.
+    // Balance a successful Wait/Begin, then retire the owner immediately
+    // on graphics loss rather than returning another usable drain tick.
+    return result==XR_SUCCESS&&xr.graphics_healthy(context)&&
+        (begin==XR_SUCCESS||begin==XR_FRAME_DISCARDED)?
         DaytonaXrResult::Empty:DaytonaXrResult::SessionError;
 }
 // Both game and menu-only frames report the separation of already
