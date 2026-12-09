@@ -225,6 +225,20 @@ with tempfile.TemporaryDirectory() as tmp:
     run(ptrace, paddle, *pargs)
     run("--validate", paddle)
     paddle.unlink()
+    # Alternating exclusive paddle levels are not a joint release.
+    held = [row(1,(30000,60000,-60000),1), row(2,(0,60000,-60000),2),
+            row(3,(-30000,60000,-60000),1), row(4,(0,-60000,-60000),1),
+            row(5,(0,60000,60000),2)]
+    ptrace.write_text(header + "".join(held))
+    run(ptrace, paddle, *pargs, ok=False)
+    assert not paddle.exists()
+    run(ptrace, paddle, *pargs, "--paddle-release-rearm", ok=False)
+    assert not paddle.exists()
+    # A release in another device segment must not rescue the profile.
+    ptrace.write_text(header + "".join(held + [row(6,(0,0,0),0,0,"L",0),
+        row(7,(0,60000,-60000))]))
+    run(ptrace, paddle, *pargs, ok=False)
+    assert not paddle.exists()
     mixed = args[:8] + ["-1", "2", "-1", "-1", "-1", "0", "1"]
     ptrace.write_text(header + "".join(samples[:3] + [
         row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2)]))
@@ -235,6 +249,15 @@ with tempfile.TemporaryDirectory() as tmp:
     ptrace.write_text(header + "".join(samples[:3] + [
         row(4,(0,-60000,-60000),5), row(5,(0,60000,60000),2),
         row(6,(0,60000,-60000),1), row(7,(0,60000,-60000),4)]))
+    run(ptrace, paddle, *mixed, "--paddle-release-rearm")
+    run("--validate", paddle)
+    paddle.unlink()
+    # Both paddles released while a direct gear is held is legitimate.
+    # Press evidence still needs a gap with only the respective paddle.
+    ptrace.write_text(header + "".join([
+        row(1,(30000,60000,-60000),4), row(2,(0,60000,-60000),4),
+        row(3,(-30000,60000,-60000),4), row(4,(0,-60000,-60000),1),
+        row(5,(0,60000,60000),2)]))
     run(ptrace, paddle, *mixed, "--paddle-release-rearm")
     run("--validate", paddle)
     wrong = root / "wrong.txt"

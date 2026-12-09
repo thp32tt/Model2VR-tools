@@ -318,23 +318,26 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     // Check the actual mapper and cabinet gear step at a synthetic mid-gear;
     // sparse calibration rows are independent observations, NOT timing proof.
     if(buttons[5]>=0||buttons[6]>=0){
-        std::uint32_t mapped_mask=direct_mask;
+        std::uint32_t paddle_mask=0;
         unsigned required_paddles=0,observed_paddles=0;
         for(unsigned g=5;g<7;++g)if(buttons[g]>=0){
-            mapped_mask|=std::uint32_t(1)<<buttons[g];
+            paddle_mask|=std::uint32_t(1)<<buttons[g];
             required_paddles|=1u<<g;
         }
+        const auto mapped_mask=direct_mask|paddle_mask;
         bool released_observed=false;
         for(const auto& r:t.rows){
             if(!r.live||r.segment!=sample[0]->segment)continue;
             const auto raw_buttons=r.buttons&mapped_mask;
-            if(raw_buttons&&(raw_buttons&(raw_buttons-1)))continue;
+            if((raw_buttons&paddle_mask)&&(raw_buttons&(raw_buttons-1)))continue;
             SelectedWheelState state(direct_mapping);
             std::array<std::int32_t,8> raw{};std::copy(r.axes.begin(),r.axes.end(),raw.begin());
             const auto now=SelectedWheelState::Clock::time_point{};
             if(!state.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now))continue;
             const auto bits=state.Read(now).gear_bits;
-            if(!raw_buttons&&!bits)released_observed=true;
+            // A direct selector can remain asserted during a genuine
+            // paddle release; only the assertion must be exclusive.
+            if(!(raw_buttons&paddle_mask)&&!(bits&0x60))released_observed=true;
             for(unsigned g=5;g<7;++g)if(buttons[g]>=0&&raw_buttons==(std::uint32_t(1)<<buttons[g])&&bits==(1u<<g)){
                 std::uint8_t previous=0x60;
                 const auto released_gear=DaytonaGearStep(0,2,previous);
