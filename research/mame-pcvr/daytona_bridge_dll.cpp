@@ -154,7 +154,7 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishDeadlin
     // The QPC deadline is decoded once; conversion never renews it.
     const BridgeAdmission admit=[&](){
         return !stop_requested.load()&&status.load()==DAYTONA_BRIDGE_RUNNING&&
-            box.SubscriberEpoch()==epoch&&BridgeClock::now()<expires;
+            box.PublicationCurrent(ticket)&&BridgeClock::now()<expires;
     };
     auto scene=ImportBridgeFrame(f,admit);
     if(!scene||!admit())return 0;

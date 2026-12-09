@@ -145,6 +145,13 @@ with tempfile.TemporaryDirectory() as tmp:
                    "15\t0\t0\tO\t64\t7\t0\n16\t0\t0\tC\t0\t42\t0\n"
                    "17\t0\t0\tO\t64\t8\t0\n18\t0\t0\tO\t64\t9\t0\n")
     changes = run(transitions).replace(b"\r\n", b"\n")
+    assert b"command_endpoint\t42\tNEXT_COMMAND\tO\t64\tFIRST\t8\t2\n" in changes
+    assert b"command_endpoint\t42\tNEXT_COMMAND\tO\t64\tLAST\t9\t2\n" in changes
+    assert b"command_endpoint\t42\tNEXT_COMMAND\tO\t65\tFIRST\t4\t1\n" in changes
+    assert b"command_endpoint\t42\tNEXT_COMMAND\tO\t65\tLAST\t4\t1\n" in changes
+    assert b"command_endpoint\t42\tLIFECYCLE\tO\t64\tFIRST\t8\t1\n" in changes
+    assert b"command_endpoint\t42\tTRACE_END\tO\t64\tLAST\t9\t1\n" in changes
+    assert b"command_endpoint\t42\tTRACE_END\tO\t64\tFIRST\t7" not in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t3\t2\n" in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t8\t1\t1\n" in changes
     assert b"command_transition\t42\tLIFECYCLE\tO\t64\t8\t9\t1\t1\n" in changes

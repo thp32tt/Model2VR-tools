@@ -56,9 +56,12 @@ int main(){
     const auto expires=BridgeClock::now()+std::chrono::seconds(5);
     if(!rx||!other||!pre_reset.epoch||receiver.BeginPublication(rx+1).epoch||
        foreign.PublishCaptured(pre_reset,std::make_unique<LiveScene>(s),expires,allow))return 64;
+    if(!receiver.PublicationCurrent(pre_reset)||foreign.PublicationCurrent(pre_reset))return 70;
     receiver.InvalidateTimeline();
+    if(receiver.PublicationCurrent(pre_reset))return 71;
     if(receiver.PublishCaptured(pre_reset,std::make_unique<LiveScene>(s),expires,allow)||receiver.Acquire(rx))return 65;
     const auto post_reset=receiver.BeginPublication(rx);
+    if(!receiver.PublicationCurrent(post_reset))return 72;
     if(!receiver.PublishCaptured(post_reset,std::make_unique<LiveScene>(s),expires,allow))return 66;
     auto newer=std::make_unique<LiveScene>(s);++newer->frame;
     std::atomic<bool> cancel{true};unsigned final_checks=0;
@@ -77,6 +80,14 @@ int main(){
     if(destination.SubscriberEpoch()!=xr_epoch||!destination.Publish(xr_epoch,std::make_unique<LiveScene>(s)))return 20;
     const auto lease=destination.AcquireLease(xr_epoch,std::chrono::seconds(5));
     if(!destination.Valid(lease))return 21;
+    // The same epoch/timeline numbers on another mailbox never authorize a
+    // frame submission or a producer export from that mailbox.
+    DaytonaSceneMailbox unrelated;const auto unrelated_epoch=unrelated.Subscribe();
+    unsigned foreign_commits=0;
+    if(unrelated_epoch!=xr_epoch||!unrelated.Publish(unrelated_epoch,std::make_unique<LiveScene>(s))||
+       unrelated.Valid(lease)||unrelated.CommitLease(lease,[&](){++foreign_commits;return true;})||
+       foreign_commits||ExportBridgeLeaseForEpoch(unrelated,lease,s.frame,42,AcceptEpoch))return 73;
+    if(!destination.CommitLease(lease,[&](){++foreign_commits;return true;})||foreign_commits!=1)return 74;
     auto rewind=std::make_unique<LiveScene>(s);rewind->frame=2;
     if(destination.Publish(xr_epoch,std::make_unique<LiveScene>(*rewind)))return 22;
     destination.InvalidateTimeline();

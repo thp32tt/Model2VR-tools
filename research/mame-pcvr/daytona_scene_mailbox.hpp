@@ -32,13 +32,14 @@ struct LiveScene {
 // A lease identifies the exact scene and its original publication deadline.
 // A newer scene may arrive while this frame is rendered; it must not renew
 // the age of this lease or invalidate a still-fresh in-flight scene.
+class DaytonaSceneMailbox;
 struct DaytonaSceneLease {
     std::shared_ptr<const LiveScene> scene;
     std::uint64_t epoch=0;
     std::chrono::steady_clock::time_point expires{};
     std::uint64_t timeline=0;
+    const DaytonaSceneMailbox* owner=nullptr;
 };
-class DaytonaSceneMailbox;
 // Capture the receiving timeline before an expensive ABI import. A reset
 // can retain the subscriber epoch while invalidating the old frame sequence.
 struct DaytonaPublicationTicket {
@@ -54,6 +55,7 @@ class DaytonaSceneMailbox {
     // Advisory token is distinct from capture's try-lock admission. A busy
     // consumer is not a session transition. Publish still checks under lock.
     std::atomic<std::uint64_t> subscriber_epoch_{0};
+    std::atomic<std::uint64_t> publication_timeline_{0};
     bool active_=false,have_frame_=false,subscriptions_enabled_=true;
     std::shared_ptr<const LiveScene> latest_;
     Clock::time_point published_{},source_expires_=Clock::time_point::max();
@@ -91,7 +93,7 @@ public:
     // and allow a new emulated frame sequence (including lower numbers).
     void InvalidateTimeline() {
         std::lock_guard<std::mutex> lock(mutex_);
-        ++timeline_;latest_.reset();have_frame_=false;
+        ++timeline_;publication_timeline_.store(timeline_);latest_.reset();have_frame_=false;
     }
     std::uint64_t SubscriberEpoch() const noexcept {return subscriber_epoch_.load();}
     std::uint64_t ProducerEpoch() {
@@ -102,6 +104,12 @@ public:
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         if(!lock.owns_lock()||!active_||!epoch||epoch!=epoch_)return {};
         return {this,epoch,timeline_};
+    }
+    // Advisory only: skip obsolete import work without taking the consumer
+    // lock. PublishCaptured remains the authoritative mailbox check.
+    bool PublicationCurrent(const DaytonaPublicationTicket& ticket) const noexcept {
+        return ticket.owner==this&&ticket.epoch&&subscriber_epoch_.load()==ticket.epoch&&
+            publication_timeline_.load()==ticket.timeline;
     }
 private:
     template<class Admit> bool PublishImpl(std::uint64_t epoch,std::unique_ptr<LiveScene> scene,
@@ -141,17 +149,17 @@ public:
         if(!active_||epoch!=epoch_||!latest_||max_age.count()<=0)return {};
         const auto expires=std::min(published_+max_age,source_expires_);
         if(Clock::now()>=expires)return {};
-        return {latest_,epoch,expires,timeline_};
+        return {latest_,epoch,expires,timeline_,this};
     }
     bool Valid(const DaytonaSceneLease& lease) {
         std::lock_guard<std::mutex> lock(mutex_);
-        return active_&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<lease.expires;
+        return active_&&lease.owner==this&&lease.scene&&lease.epoch==epoch_&&lease.timeline==timeline_&&Clock::now()<lease.expires;
     }
     // Serialize a short, nonblocking ownership transfer with reset/stop.
     // Never execute GPU/runtime calls or release resources in this callback.
     template<class Commit> bool CommitLease(const DaytonaSceneLease& lease,Commit&& commit) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if(!active_||!lease.scene||lease.epoch!=epoch_||lease.timeline!=timeline_||
+        if(!active_||lease.owner!=this||!lease.scene||lease.epoch!=epoch_||lease.timeline!=timeline_||
            Clock::now()>=lease.expires)return false;
         return commit();
     }
