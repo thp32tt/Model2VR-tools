@@ -190,6 +190,19 @@ int main(){
     CHECK(waiting!=rejected&&rejected!=failed&&failed!=ready&&waiting!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Ready)=="SCENE: BOTH EYES READY");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Expired)=="SCENE: FRAME EXPIRED");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::StereoBaselineUnsupported)=="SCENE: EYE GAP UNSUPPORTED");
+    // A rejected stereo baseline is distinct from missing tracking, while
+    // the raw eye-origin observation remains unchanged and read-only.
+    const auto raw_gap=DaytonaMenuTracking{DaytonaMenuTrackingStatus::Tracked,200};
+    const auto gap_pixels=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::StereoBaselineUnsupported,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Pending,raw_gap);
+    const auto tracking_pixels=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::TrackingUnavailable,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Pending,raw_gap);
+    CHECK(gap_pixels!=tracking_pixels);
+    for(std::size_t i=0;i<gap_pixels.size();++i){
+        const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
+        if(y<226||y>=240||x>=424)CHECK(gap_pixels[i]==tracking_pixels[i]);
+    }
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Expired)!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::CalibrationRequired)=="SCENE: CAMERA PROFILE REQUIRED");
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired)!=ready);

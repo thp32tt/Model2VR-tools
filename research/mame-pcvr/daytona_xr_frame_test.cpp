@@ -560,7 +560,20 @@ int main(){
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
     CHECK(lost_schedule.Due(123)&&count==7&&submitted==1);
     invalid_view_pose=false;
-    anchor_tracked=true;anchor_locates=0;count=0;CHECK(fresh(9));
+    // Valid tracking flags with a stereo separation outside the existing
+    // game renderer's admission range must expose a distinct actual F11
+    // reason. Do not commit recenter or acquire either game eye.
+    anchor_tracked=true;eye_half_gap=.10f;count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::StereoBaselineUnsupported&&lost_schedule.Due(123)&&
+        count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13&&calls[6]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
+        space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::StereoBaselineUnsupported&&lost_schedule.Due(123)&&count==4&&submitted==1);
+    eye_half_gap=.032f;
+    anchor_locates=0;count=0;CHECK(fresh(9));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,lost_anchor,targets,live,c.Get(),epoch,profile,false,
         space,&lost_anchor,&lost_schedule,&menu,true,&observation)==DaytonaXrResult::Submitted);
     CHECK(!lost_schedule.Due(123)&&count==13&&submitted==2&&observation==DaytonaSceneStatus::Ready);
@@ -657,7 +670,7 @@ int main(){
         CHECK(SubmitDaytonaXrFrame(xr,session,space,gap_anchor,targets,live,c.Get(),epoch,profile,false,
             space,&gap_anchor,&gap_schedule,nullptr,false,&observation)==DaytonaXrResult::Empty);
         CHECK(count==4&&submitted==0&&gap_schedule.Due(123)&&gap_anchor.position.y==2.0f&&
-            observation==DaytonaSceneStatus::TrackingUnavailable);
+            observation==DaytonaSceneStatus::StereoBaselineUnsupported);
     }
     eye_half_gap=.032f;count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,gap_anchor,targets,live,c.Get(),epoch,profile,false,
