@@ -179,6 +179,23 @@ int main(){
     // its material copy without exposing a partially owned scene.
     unsigned checks=0;
     if(ExportBridgeFrameWith(s,Accept,[&](){return ++checks<2;})||checks!=2)return 49;
+    // A large actual ABI export must abandon an obsolete lease before
+    // invoking the consumer, and initialize every unused vertex slot.
+    {
+        auto many=s;many.polygons.assign(130,p);
+        unsigned polls=0,calls=0;
+        const auto consumer=[&](const DaytonaBridgeFrame* f){
+            ++calls;
+            if(f->polygon_count!=130)return 0;
+            for(unsigned i=0;i<f->polygon_count;++i)
+                for(unsigned j=f->polygons[i].corners;j<8;++j)
+                    for(float v:f->polygons[i].vertices[j])if(v!=0)return 0;
+            const auto scene=ImportBridgeFrame(f);
+            return scene&&scene->polygons.size()==130?1:0;
+        };
+        if(ExportBridgeFrameWith(many,consumer,[&](){return ++polls<3;})||polls!=3||calls)return 76;
+        if(!ExportBridgeFrameWith(many,consumer)||calls!=1)return 77;
+    }
     bool import_checked=false;
     if(!ExportBridgeFrameWith(s,[&](const DaytonaBridgeFrame* f){
         unsigned import_checks=0;

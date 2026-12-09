@@ -83,6 +83,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_callback\t42\tP\t0\t1\t6\t6\t5\t5\n" in evidence
     assert b"command_callback\t42\tT\t66\t1\t1\t1\t7\t7\n" in evidence
     assert b"command_callback\t42\tW" not in evidence
+    assert b"command_occurrence_callback\t4\tO\t64\t6\t8\t9\t8\t2\n" in evidence
+    assert b"command_occurrence_callback\t4\tP\t0\t5\t5\t6\t6\t1\n" in evidence
+    assert b"command_occurrence_callback\t4\tT\t66\t7\t7\t1\t1\t1\n" in evidence
+    assert b"command_occurrence_callback\t4\tW" not in evidence
+    assert b"command_occurrence_callback\t11\t" not in evidence
     # Pause/resume and reset remove command association even at equal time.
     association = ("M2DRIVETIMELINE4\tdaytona\n"
                    "1\t1\t0\tO\t64\t0\t0\n2\t1\t0\tC\t0\t255\t0\n"
@@ -95,6 +100,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_callback\t255\tO\t64\t2\t1\t255\t3\t8\n" in assoc
     assert b"command_callback\tUNKNOWN\tO\t64\t3\t0\t9\t1\t10\n" in assoc
     assert b"command_interval\t255\tLIFECYCLE\t2\t2\t0\t2\n" in assoc
+    assert b"command_occurrence_callback\t2\tO\t64\t3\t3\t255\t255\t1\n" in assoc
+    assert b"command_occurrence_callback\t7\tO\t64\t8\t8\t1\t1\t1\n" in assoc
+    assert assoc.count(b"command_occurrence_callback\t")==2
     # Repeated identical command bytes define separate intervals; raw
     # register transactions do not count as emitted port/CNT callbacks.
     intervals = ("M2DRIVETIMELINE4\tdaytona\n"
@@ -130,6 +138,10 @@ with tempfile.TemporaryDirectory() as tmp:
     timing = run(offsets).replace(b"\r\n", b"\n")
     assert b"command_occurrence\t8\t1\t3\t0\t42\tLIFECYCLE\t9\t-\t-\t0\n" in timing
     assert b"command_occurrence\t11\t2\t0\t1\t42\tTRACE_END\t-\t12\t12\t1\n" in timing
+    assert b"command_occurrence_callback\t1\tO\t64\t3\t4\t8\t9\t2\n" in timing
+    assert b"command_occurrence_callback\t5\tO\t64\t6\t6\t7\t7\t1\n" in timing
+    assert b"command_occurrence_callback\t8\t" not in timing
+    assert b"command_occurrence_callback\t11\tO\t64\t12\t12\t6\t6\t1\n" in timing
     assert b"command_first_offset\t42\tNEXT_COMMAND\tO\t64\t2\t0\t0\t0\t2\n" in timing
     assert b"command_first_offset\t42\tNEXT_COMMAND\tP\t0\t1\t0\t999999999999999991\t0\t999999999999999991\n" in timing
     assert b"command_first_offset\t42\tTRACE_END\tO\t64\t1\t0\t999999999999999999\t0\t999999999999999999\n" in timing

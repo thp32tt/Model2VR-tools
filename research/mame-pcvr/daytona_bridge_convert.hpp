@@ -44,10 +44,14 @@ template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Pub
        s.material.size()!=MaterialBytes||s.background.size()>512u*512u*4u||
        s.foreground.size()!=s.background.size())return false;
     try{
-        std::vector<DaytonaBridgePolygon> polys(s.polygons.size());
+        // Reserve without value-initializing the entire ABI array before
+        // the first cancellation checkpoint. Each admitted polygon is
+        // value-initialized separately; unused vertex slots stay zero.
+        std::vector<DaytonaBridgePolygon> polys;
+        polys.reserve(s.polygons.size());
         for(std::size_t i=0;i<s.polygons.size();++i){
             if((i%64)==0&&!valid())return false;
-            const auto& p=s.polygons[i];auto& d=polys[i];
+            const auto& p=s.polygons[i];DaytonaBridgePolygon d{};
             if(p.corners<3||p.corners>8)return false;
             d.bucket=p.bucket;d.window=p.window;d.lod=p.lod;d.luma=p.luma;d.corners=p.corners;
             std::copy(p.texture.begin(),p.texture.end(),d.texture);
@@ -60,8 +64,9 @@ template<class Publish> inline bool ExportBridgeFrameWith(const LiveScene& s,Pub
                 q[0]=v.x;q[1]=v.y;q[2]=v.z;q[3]=v.u;q[4]=v.v;
             }
             if(!BridgePolygonValid(d))return false;
-            if(i&&(d.window>polys[i-1].window||
-                (d.window==polys[i-1].window&&d.bucket<polys[i-1].bucket)))return false;
+            if(i&&(d.window>polys.back().window||
+                (d.window==polys.back().window&&d.bucket<polys.back().bucket)))return false;
+            polys.push_back(d);
         }
         DaytonaBridgeFrame f{};
         f.size=sizeof(f);f.version=DAYTONA_BRIDGE_VERSION;f.frame=s.frame;

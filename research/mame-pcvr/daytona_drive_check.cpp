@@ -133,7 +133,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     Observation command_start{};
     // At most one first observation per callback key per occurrence;
     // group only by byte, key and close reason (including censored EOF).
-    struct OffsetSpan {EmulatedOffset first,last;unsigned first_value,last_value;};
+    struct OffsetSpan {
+        EmulatedOffset first,last;
+        unsigned first_value,last_value;
+        std::uint64_t first_row,last_row,observations;
+    };
     std::map<CallbackKey,OffsetSpan> observed_offsets;
     using CommandKey=std::pair<std::pair<unsigned,char>,CallbackKey>;
     std::map<CommandKey,CommandFirstObservation> command_first,command_last;
@@ -159,6 +163,14 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::uint64_t close_row,first_callback,last_callback,callbacks;
     };
     std::vector<CommandOccurrence> command_occurrences;
+    // Each emitted key record consumes at least one actual callback row.
+    // The trace row limit therefore also bounds this chronological index.
+    struct OccurrenceKey {
+        std::uint64_t command_row;
+        CallbackKey key;
+        OffsetSpan span;
+    };
+    std::vector<OccurrenceKey> occurrence_keys;
     std::uint64_t first_callback=0,last_callback=0;
     auto close_command=[&](char reason,std::uint64_t close_row){
         if(current_command!=unknown_command){
@@ -166,6 +178,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             command_occurrences.push_back({command_start,reason,close_row,first_callback,last_callback,interval_callbacks});
             for(const auto& entry:observed_offsets){
                 const CommandKey key{{current_command,reason},entry.first};
+                occurrence_keys.push_back({command_start.id,entry.first,entry.second});
                 command_first[key].Add(entry.second.first);
                 command_last[key].Add(entry.second.last);
                 ++command_first_values[{key,entry.second.first_value}];
@@ -229,8 +242,9 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 if(!first_callback)first_callback=id;
                 last_callback=id;
                 const auto offset=Offset(command_start,observation);
-                auto it=observed_offsets.try_emplace({kind,channel},OffsetSpan{offset,offset,value,value}).first;
-                it->second.last=offset;it->second.last_value=value;
+                auto it=observed_offsets.try_emplace({kind,channel},OffsetSpan{offset,offset,value,value,id,id,0}).first;
+                it->second.last=offset;it->second.last_value=value;it->second.last_row=id;
+                ++it->second.observations;
                 const CallbackKey key{kind,channel};
                 const auto previous=previous_values.find(key);
                 if(previous!=previous_values.end())++occurrence_transitions[{key,{previous->second,value}}];
@@ -300,6 +314,14 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<'\t'<<occurrence.callbacks<<'\n';
     }
     std::cout<<"Occurrence row index refers to original trace rows; missing endpoints are unobserved, TRACE_END has no closing event, no causal inference\n";
+    std::cout<<"command_occurrence_callback_index\tcommand_row\tkind\tchannel\tfirst_row\tlast_row\tfirst_value\tlast_value\tobservations\n";
+    for(const auto& entry:occurrence_keys){
+        const auto& v=entry.span;
+        std::cout<<"command_occurrence_callback\t"<<entry.command_row<<'\t'<<entry.key.first<<'\t'
+                 <<entry.key.second<<'\t'<<v.first_row<<'\t'<<v.last_row<<'\t'
+                 <<v.first_value<<'\t'<<v.last_value<<'\t'<<v.observations<<'\n';
+    }
+    std::cout<<"Join callback keys to command_occurrence by command_row; absent keys are unobserved, not neutral motor state\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;
