@@ -94,6 +94,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_byte\tobservations\n255\t2\n" in assoc
     assert b"command_callback\t255\tO\t64\t2\t1\t255\t3\t8\n" in assoc
     assert b"command_callback\tUNKNOWN\tO\t64\t3\t0\t9\t1\t10\n" in assoc
+    assert b"command_interval\t255\tLIFECYCLE\t2\t2\t0\t2\n" in assoc
+    # Repeated identical command bytes define separate intervals; raw
+    # register transactions do not count as emitted port/CNT callbacks.
+    intervals = ("M2DRIVETIMELINE4\tdaytona\n"
+                 "1\t1\t0\tC\t0\t42\t0\n2\t1\t0\tW\t64\t8\t0\n"
+                 "3\t1\t0\tC\t0\t42\t0\n4\t1\t0\tO\t64\t8\t0\n"
+                 "5\t1\t0\tT\t66\t1\t0\n6\t1\t0\tC\t0\t42\t0\n"
+                 "7\t1\t0\tL\t0\t0\t0\n8\t1\t0\tL\t1\t0\t0\n"
+                 "9\t1\t0\tO\t64\t9\t0\n10\t1\t0\tC\t0\t42\t0\n")
+    coverage = run(intervals).replace(b"\r\n", b"\n")
+    assert b"command_byte\tobservations\n42\t4\n" in coverage
+    assert b"command_interval\t42\tNEXT_COMMAND\t2\t1\t1\t2\n" in coverage
+    assert b"command_interval\t42\tLIFECYCLE\t1\t0\t1\t0\n" in coverage
+    assert b"command_interval\t42\tTRACE_END\t1\t0\t1\t0\n" in coverage
+    terminal = run(intervals + "11\t1\t0\tL\t4\t0\t0\n").replace(b"\r\n", b"\n")
+    assert b"command_interval\t42\tLIFECYCLE\t2\t0\t2\t0\n" in terminal
+    assert b"command_interval\t42\tTRACE_END" not in terminal
     assert b"capture_camera_state\t1\t10\t4\n" in evidence
     assert b"capture_camera_value\t1\tC\t0\t4\t1\t1\t0\t42\t0\n" in evidence
     assert b"capture_camera_value\t1\tP\t0\t5\t1\t1\t0\t6\t0\n" in evidence

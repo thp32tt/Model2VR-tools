@@ -111,11 +111,10 @@ public:
     // delivery. No capture may cross an XR session or MAME pause boundary.
     uint64_t BeginCapture(){
         if(!producer_.Armed()||!publish_||!status_||!scene_epoch_)return false;
-        const int status=status_();
-        const auto remote=status==DAYTONA_BRIDGE_RUNNING?scene_epoch_():0;
+        int status=DAYTONA_BRIDGE_STARTING;
         const auto old_epoch=producer_.Epoch();
         const bool was_active=old_epoch!=0;
-        if(!producer_.AdmitSession(status,remote)){
+        if(!producer_.ObserveSession(status_,scene_epoch_,status)){
             if(!producer_.Armed())
                 std::cerr<<"DaytonaVR: renderer stopped or failed ("<<status<<"); desktop continues, scene capture disabled\n";
             else if(was_active)

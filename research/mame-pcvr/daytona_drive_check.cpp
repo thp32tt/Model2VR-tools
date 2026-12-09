@@ -48,6 +48,15 @@ struct CommandCallbackRange {
         minimum=std::min(minimum,o.value);maximum=std::max(maximum,o.value);
     }
 };
+// Keep command occurrences distinct even when the byte repeats. The EOF
+// bucket is right-censored, not proof that the command had no response.
+struct CommandIntervalSummary {
+    std::uint64_t intervals=0,with_callbacks=0,without_callbacks=0,callbacks=0;
+    void Add(std::uint64_t n){
+        ++intervals;callbacks+=n;
+        if(n)++with_callbacks;else ++without_callbacks;
+    }
+};
 struct CameraCallbackState {
     unsigned parse;
     std::uint64_t marker_row;
@@ -99,6 +108,13 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     unsigned current_command=unknown_command;
     std::map<unsigned,std::uint64_t> command_counts;
     std::map<std::pair<unsigned,CallbackKey>,CommandCallbackRange> command_callbacks;
+    std::map<std::pair<unsigned,char>,CommandIntervalSummary> command_intervals;
+    std::uint64_t interval_callbacks=0;
+    auto close_command=[&](char reason){
+        if(current_command!=unknown_command)
+            command_intervals[{current_command,reason}].Add(interval_callbacks);
+        current_command=unknown_command;interval_callbacks=0;
+    };
 
     // Snapshot only observations preceding the requested V marker.
     // A missing channel remains unknown, not a guessed neutral value.
@@ -137,10 +153,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
-        if(kind=='L')current_command=unknown_command;
-        else if(kind=='C'){current_command=value;++command_counts[value];}
-        else if(kind=='P'||kind=='O'||kind=='T')
+        if(kind=='L')close_command('L');
+        else if(kind=='C'){close_command('C');current_command=value;++command_counts[value];}
+        else if(kind=='P'||kind=='O'||kind=='T'){
             command_callbacks[{current_command,{kind,channel}}].Add(observation);
+            if(current_command!=unknown_command)++interval_callbacks;
+        }
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -156,6 +174,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         exit=kind=='L'&&channel==4;
     }
     Require(in.eof()&&!in.bad()&&count>0,"empty or unreadable timeline");
+    close_command('E');
     Require(!first||(last<=count&&window.size()==last-first+1),"window exceeds recorded rows");
     if(camera_parse){
         const auto marker=std::find_if(camera.begin(),camera.end(),[&](const Observation& o){return o.channel==camera_parse;});
@@ -182,6 +201,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::cout<<"command_byte\tobservations\n";
     for(const auto& entry:command_counts)
         std::cout<<entry.first<<'\t'<<entry.second<<'\n';
+    std::cout<<"command_interval_summary\tcommand_byte\tclosed_by\tintervals\twith_callbacks\twithout_callbacks\tcallbacks\n";
+    for(const auto& entry:command_intervals){
+        const auto reason=entry.first.second;
+        const auto& v=entry.second;
+        std::cout<<"command_interval\t"<<entry.first.first<<'\t'
+                 <<(reason=='C'?"NEXT_COMMAND":reason=='L'?"LIFECYCLE":"TRACE_END")<<'\t'
+                 <<v.intervals<<'\t'<<v.with_callbacks<<'\t'<<v.without_callbacks<<'\t'<<v.callbacks<<'\n';
+    }
+    std::cout<<"Command intervals end at next command, lifecycle or trace end; TRACE_END is right-censored, no response or torque inferred\n";
     std::cout<<"command_callback_range\tcommand_byte\tkind\tchannel\tobservations\tmin\tmax\tfirst_row\tlast_row\n";
     for(const auto& entry:command_callbacks){
         const auto command=entry.first.first;

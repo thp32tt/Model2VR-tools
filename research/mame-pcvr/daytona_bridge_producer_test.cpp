@@ -96,5 +96,25 @@ int main(){
     gate.Arm();if(!gate.EndMachine()||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,48))return 48;
     // Only a new explicit arm permits a new DLL's smaller token space.
     gate.Arm();if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,1))return 52;
+    // Actual client uses separate DLL calls; no capture may be admitted
+    // when the status changes or the two sampled epoch tokens disagree.
+    int observed=0;unsigned status_reads=0,epoch_reads=0;
+    auto running=[&](){++status_reads;return DAYTONA_BRIDGE_RUNNING;};
+    auto stable=[&](){++epoch_reads;return uint64_t(1);};
+    if(!gate.ObserveSession(running,stable,observed)||status_reads!=2||epoch_reads!=2)return 53;
+    const auto stable_capture=gate.CaptureEpoch();
+    epoch_reads=0;
+    auto changing=[&](){return uint64_t(++epoch_reads+1);};
+    if(gate.ObserveSession(running,changing,observed)||gate.CaptureEpoch()||
+       gate.MatchesCapture(stable_capture)||!gate.Armed())return 54;
+    if(!gate.ObserveSession(running,stable,observed)||gate.MatchesCapture(stable_capture))return 55;
+    status_reads=epoch_reads=0;
+    auto ending_status=[&](){return ++status_reads==1?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STOPPED;};
+    if(gate.ObserveSession(ending_status,stable,observed)||gate.Armed()||
+       observed!=DAYTONA_BRIDGE_STOPPED||epoch_reads!=1||box.active)return 56;
+    gate.Arm();status_reads=epoch_reads=0;
+    auto starting=[&](){++status_reads;return DAYTONA_BRIDGE_STARTING;};
+    if(gate.ObserveSession(starting,stable,observed)||!gate.Armed()||
+       status_reads!=1||epoch_reads||box.active)return 57;
     return 0;
 }

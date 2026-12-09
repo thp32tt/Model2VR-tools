@@ -55,6 +55,21 @@ public:
         remote_epoch_=remote;
         return true;
     }
+    // The ABI exposes status and epoch as separate reads. Reject a torn
+    // observation before acquiring expensive MAME geometry. A terminal
+    // second status disarms; a changed/zero epoch only suspends. Final
+    // publication must still enforce the exact remote token.
+    template<class Status,class Epoch>
+    bool ObserveSession(Status&& status_read,Epoch&& epoch_read,int& status){
+        status=status_read();
+        if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
+        const uint64_t first=epoch_read();
+        status=status_read();
+        if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);
+        const uint64_t second=epoch_read();
+        if(!first||first!=second){Suspend();return false;}
+        return AdmitSession(status,second);
+    }
     bool Admit(int status){
         if(!armed_)return false;
         if(status==DAYTONA_BRIDGE_STARTING){Suspend();return false;}
