@@ -96,16 +96,19 @@ class DaytonaXrRuntime {
     void ClearMenuEvidence(){last_menu_submitted_=false;last_menu_scene_={};}
     void RevokeScene(){ClearMenuEvidence();if(epoch_){mailbox_.Unsubscribe(epoch_);epoch_=0;}}
     bool Fail(){error_=true;last_menu_submitted_=false;RevokeScene();return false;}
-    bool CreateGraphics(){
+    bool CreateGraphics(const std::atomic<bool>* stop_requested){
+        const auto proceed=[&](){return DaytonaMayBeginSession(false,stop_requested);};
+        if(!proceed())return false;
         PFN_xrGetD3D11GraphicsRequirementsKHR requirements=nullptr;
         if(xrGetInstanceProcAddr(instance_,"xrGetD3D11GraphicsRequirementsKHR",
                reinterpret_cast<PFN_xrVoidFunction*>(&requirements))!=XR_SUCCESS||!requirements)return false;
         XrGraphicsRequirementsD3D11KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR};
-        if(requirements(instance_,system_,&req)!=XR_SUCCESS)return false;
+        if(!proceed()||requirements(instance_,system_,&req)!=XR_SUCCESS||!proceed())return false;
         ComPtr<IDXGIFactory1> factory;
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()))))return false;
         ComPtr<IDXGIAdapter1> adapter;
         for(UINT i=0;;++i){
+            if(!proceed())return false;
             ComPtr<IDXGIAdapter1> candidate;
             const auto hr=factory->EnumAdapters1(i,candidate.GetAddressOf());
             if(hr==DXGI_ERROR_NOT_FOUND)break;
@@ -120,32 +123,39 @@ class DaytonaXrRuntime {
         constexpr D3D_FEATURE_LEVEL all[]={D3D_FEATURE_LEVEL_11_1,D3D_FEATURE_LEVEL_11_0};
         std::vector<D3D_FEATURE_LEVEL> allowed;
         for(auto level:all)if(level>=req.minFeatureLevel)allowed.push_back(level);
-        if(allowed.empty())return false;
+        if(allowed.empty()||!proceed())return false;
         D3D_FEATURE_LEVEL chosen{};
         if(FAILED(D3D11CreateDevice(adapter.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,allowed.data(),static_cast<UINT>(allowed.size()),
             D3D11_SDK_VERSION,device_.GetAddressOf(),&chosen,context_.GetAddressOf())))return false;
-        return chosen>=req.minFeatureLevel;
+        return proceed()&&device_&&context_&&chosen>=req.minFeatureLevel;
     }
-    bool SelectColorFormat(const XrSystemGraphicsProperties& limits){
+    bool SelectColorFormat(const XrSystemGraphicsProperties& limits,const std::atomic<bool>* stop_requested){
+        const auto proceed=[&](){return DaytonaMayBeginSession(false,stop_requested);};
+        if(!proceed())return false;
         std::uint32_t count=0;
         if(xrEnumerateSwapchainFormats(session_,0,&count,nullptr)!=XR_SUCCESS||!count||count>1024)return false;
+        if(!proceed())return false;
         std::vector<int64_t> formats(count);
         if(xrEnumerateSwapchainFormats(session_,count,&count,formats.data())!=XR_SUCCESS||count>formats.size())return false;
         formats.resize(count);
         color_format_=DaytonaSelectXrColorFormat(formats);
         if(!DaytonaXrColorFormat(color_format_)||!limits.maxLayerCount)return false;
-        return true;
+        return proceed();
     }
-    bool CreateTargets(const XrSystemGraphicsProperties& limits){
+    bool CreateTargets(const XrSystemGraphicsProperties& limits,const std::atomic<bool>* stop_requested){
+        const auto proceed=[&](){return DaytonaMayBeginSession(false,stop_requested);};
+        if(!proceed())return false;
         std::uint32_t count=0;
         if(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr)!=XR_SUCCESS||count!=2)return false;
+        if(!proceed())return false;
         std::array<XrViewConfigurationView,2> views{};
         for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
         if(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data())!=XR_SUCCESS||count!=2)return false;
         // Preserve the recommended extent independently for each eye.
-        if(!SelectColorFormat(limits))return false;
+        if(!SelectColorFormat(limits,stop_requested))return false;
         for(unsigned e=0;e<2;++e){
+            if(!proceed())return false;
             auto& t=targets_[e];const auto& v=views[e];
             const auto w=std::min({v.recommendedImageRectWidth,v.maxImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
             const auto h=std::min({v.recommendedImageRectHeight,v.maxImageRectHeight,limits.maxSwapchainImageHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
@@ -158,8 +168,10 @@ class DaytonaXrRuntime {
             // A repeated handle has only one owner. Reject before enumeration
             // and leave teardown to the original eye, not both targets.
             if(!DaytonaXrCreatedHandle(created,t.chain,e?targets_[0].chain:XrSwapchain{}))return false;
+            if(!proceed())return false;
             t.width=w;t.height=h;t.format=color_format_;
             if(xrEnumerateSwapchainImages(t.chain,0,&count,nullptr)!=XR_SUCCESS||!count||count>64)return false;
+            if(!proceed())return false;
             t.images.resize(count);
             for(auto& i:t.images)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
             if(xrEnumerateSwapchainImages(t.chain,count,&count,
@@ -168,7 +180,7 @@ class DaytonaXrRuntime {
         }
         // Do not create a live renderer or grant a producer epoch for
         // incompatible, aliased or wrong-device runtime eye images.
-        return DaytonaXrTargetPairValid(targets_,device_.Get());
+        return proceed()&&DaytonaXrTargetPairValid(targets_,device_.Get());
     }
     bool Poll(const std::atomic<bool>* stop_requested){
         // Never submit using stale lifecycle/space state if a bounded poll
@@ -282,7 +294,10 @@ private:
             modes.resize(n);
             if(std::find(modes.begin(),modes.end(),XR_ENVIRONMENT_BLEND_MODE_OPAQUE)==modes.end())return Fail();
             if(CancelStartup(stop_requested))return false;
-            if(!CreateGraphics())return Fail();
+            if(!CreateGraphics(stop_requested)){
+                if(CancelStartup(stop_requested))return false;
+                return Fail();
+            }
             if(CancelStartup(stop_requested))return false;
             XrGraphicsBindingD3D11KHR binding{XR_TYPE_GRAPHICS_BINDING_D3D11_KHR};binding.device=device_.Get();
             XrSessionCreateInfo ci{XR_TYPE_SESSION_CREATE_INFO};ci.next=&binding;ci.systemId=system_;
@@ -301,7 +316,10 @@ private:
             if(CancelStartup(stop_requested))return false;
             XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
             if(xrGetSystemProperties(instance_,system_,&props)!=XR_SUCCESS||
-               !(menu_only_?SelectColorFormat(props.graphicsProperties):CreateTargets(props.graphicsProperties)))return Fail();
+               !(menu_only_?SelectColorFormat(props.graphicsProperties,stop_requested):CreateTargets(props.graphicsProperties,stop_requested))){
+                if(CancelStartup(stop_requested))return false;
+                return Fail();
+            }
             if(CancelStartup(stop_requested))return false;
             // Single-layer runtimes can still present F11 by temporarily
             // replacing the game projection with the settings quad.
@@ -311,7 +329,8 @@ private:
                props.graphicsProperties.maxSwapchainImageHeight>=DaytonaMenuHeight;
             const std::array<DaytonaMenuExcludedTarget,2> excluded{{
                 {targets_[0].chain,&targets_[0].images},{targets_[1].chain,&targets_[1].images}}};
-            if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_,excluded)){
+            if(!menu_supported||!menu_.Open(session_,view_,device_.Get(),{},color_format_,excluded,stop_requested)){
+                if(CancelStartup(stop_requested))return false;
                 if(menu_only_)return Fail();
                 std::cerr<<"DaytonaVR: F11 compositor menu unavailable; game projection retained\n";
             }

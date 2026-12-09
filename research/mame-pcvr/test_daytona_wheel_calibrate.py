@@ -71,6 +71,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "live_segments\t3\n" in reconnect_report
     assert "profile_mapping_rejected_rows\t0\n" in reconnect_report
     assert "rearm_interlock_rejected_rows\t4\n" in reconnect_report
+    assert "rearm_pedals_blocked_rows\t4\n" in reconnect_report
+    assert "rearm_steering_blocked_rows\t0\n" in reconnect_report
+    both = root / "both rearm.txt"
+    run(trace, both, *args, "--pedals-release-rearm", "--steering-center-rearm")
+    overlap = root / "overlap.tsv"
+    overlap.write_text(header + "".join(samples + [row(6,(30000,-60000,-60000),1)]))
+    report = run("--check-rearm", overlap, both)
+    assert "rearm_interlock_rejected_rows\t5\n" in report
+    assert "rearm_steering_blocked_rows\t3\n" in report
+    assert "rearm_pedals_blocked_rows\t3\n" in report
+    assert "rearm_shifter_blocked_rows\t0\n" in report
+    assert "rearm_paddles_blocked_rows\t0\n" in report
     # A capability loss cannot be repaired by releasing the pedals.
     reconnect.write_text(header + "".join(samples + [
         row(6,(0,0,0),0,0,"L",0),
@@ -79,6 +91,7 @@ with tempfile.TemporaryDirectory() as tmp:
     capability_report = run("--check-rearm", reconnect, rearm)
     assert "profile_mapping_rejected_rows\t2\n" in capability_report
     assert "rearm_interlock_rejected_rows\t2\n" in capability_report
+    assert "rearm_pedals_blocked_rows\t2\n" in capability_report
     reconnect.write_text(header.replace("Measured Device ID","Other Device") + "".join(samples))
     assert not run("--check-rearm", reconnect, rearm, ok=False)
     reconnect.write_text(header + row(1,(0,0,0),0,0,"L",0))

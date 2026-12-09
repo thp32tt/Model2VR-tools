@@ -106,8 +106,10 @@ public:
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},
               DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM,
-              const std::array<DaytonaMenuExcludedTarget,2>& excluded={}){
-        if(chain_||!session||!view||!device||FAILED(device->GetDeviceRemovedReason())||
+              const std::array<DaytonaMenuExcludedTarget,2>& excluded={},
+              const std::atomic<bool>* stop_requested=nullptr){
+        const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
+        if(cancelled()||chain_||!session||!view||!device||FAILED(device->GetDeviceRemovedReason())||
            !calls.create||!calls.enumerate||!calls.destroy||!DaytonaXrColorFormat(format))return false;
         calls_=calls;format_=format;
         try{
@@ -116,18 +118,21 @@ public:
             ci.format=format_;ci.sampleCount=1;
             ci.width=DaytonaMenuWidth;ci.height=DaytonaMenuHeight;
             ci.faceCount=ci.arraySize=ci.mipCount=1;
+            if(cancelled()){Close();return false;}
             const auto created=calls_.create(session,&ci,&chain_);
             // A broken runtime can return an existing game handle. It is
             // borrowed, not ours to destroy, even on a failed create.
             for(const auto& target:excluded)if(chain_&&chain_==target.chain){
                 chain_=XR_NULL_HANDLE;Close();return false;
             }
-            if(created!=XR_SUCCESS||!chain_){Close();return false;}
+            if(created!=XR_SUCCESS||!chain_||cancelled()){Close();return false;}
             std::uint32_t n=0;
             if(calls_.enumerate(chain_,0,&n,nullptr)!=XR_SUCCESS||!n||n>64){Close();return false;}
+            if(cancelled()){Close();return false;}
             images_.resize(n);for(auto& i:images_)i.type=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR;
             if(calls_.enumerate(chain_,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images_.data()))!=XR_SUCCESS||
                !n||n>images_.size()){Close();return false;}
+            if(cancelled()){Close();return false;}
             images_.resize(n);
             for(std::size_t i=0;i<images_.size();++i){
                 const auto& image=images_[i];
@@ -143,6 +148,7 @@ public:
                         Close();return false;
                     }
             }
+            if(cancelled()){Close();return false;}
             graphics_device_=device;view_=view;return true;
         }catch(...){Close();return false;}
     }

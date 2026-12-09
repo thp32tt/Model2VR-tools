@@ -155,6 +155,12 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
         mapping.shifter_neutral_rearm=mapping.paddle_release_rearm=false;
     unsigned live=0,eligible=0,segment=0,first=0,total=0,mapped=0;
     unsigned total_unmapped=0,total_interlocked=0;
+    // Count each enabled predicate independently on rows with a valid mapping.
+    // More than one control may block a single row; these counts overlap.
+    constexpr std::array<bool SelectedWheelProfile::*,4> flags{{
+        &SelectedWheelProfile::steering_center_rearm,&SelectedWheelProfile::pedals_release_rearm,
+        &SelectedWheelProfile::shifter_neutral_rearm,&SelectedWheelProfile::paddle_release_rearm}};
+    std::array<unsigned,4> blocked{};
     const auto flush=[&](){
         if(!live)return;
         std::cout<<segment<<'\t'<<live<<'\t'<<eligible<<'\t'<<first<<'\t'
@@ -174,12 +180,20 @@ void CheckRearm(const Trace& t,const SelectedWheelProfile& profile){
             ++eligible;
         }else if(RearmObservation(t,r,mapping)){
             ++mapped;
+            for(std::size_t k=0;k<flags.size();++k)if(profile.*flags[k]){
+                auto single=mapping;single.*flags[k]=true;
+                if(!RearmObservation(t,r,single))++blocked[k];
+            }
         }
     }
     flush();
     std::cout<<"live_segments\t"<<total<<'\n'
         <<"profile_mapping_rejected_rows\t"<<total_unmapped<<'\n'
-        <<"rearm_interlock_rejected_rows\t"<<total_interlocked<<'\n';
+        <<"rearm_interlock_rejected_rows\t"<<total_interlocked<<'\n'
+        <<"rearm_steering_blocked_rows\t"<<blocked[0]<<'\n'
+        <<"rearm_pedals_blocked_rows\t"<<blocked[1]<<'\n'
+        <<"rearm_shifter_blocked_rows\t"<<blocked[2]<<'\n'
+        <<"rearm_paddles_blocked_rows\t"<<blocked[3]<<'\n';
     Require(bool(std::cout),"rearm observation report write failed");
 }
 double Deadzone(const std::string& text){

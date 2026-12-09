@@ -59,7 +59,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL LocateSpace(XrSpace,XrSpace,XrTime t,XrSpa
 static ID3D11Texture2D* menu_texture=nullptr;
 static XrSwapchain menu_chain=reinterpret_cast<XrSwapchain>(std::uintptr_t(5));
 static XrSwapchain menu_created_chain=menu_chain;
-static unsigned menu_destroys=0;
+static unsigned menu_destroys=0,menu_open_calls=0,menu_cancel_on_open_call=0;
 static XrSession session=reinterpret_cast<XrSession>(std::uintptr_t(1));
 static XrSpace space=reinterpret_cast<XrSpace>(std::uintptr_t(2));
 static XrSwapchain left=reinterpret_cast<XrSwapchain>(std::uintptr_t(3)),right=reinterpret_cast<XrSwapchain>(std::uintptr_t(4));
@@ -128,11 +128,14 @@ static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
 static XRAPI_ATTR XrResult XRAPI_CALL MenuCreate(XrSession,const XrSwapchainCreateInfo* i,XrSwapchain* c){
     if(i->width!=DaytonaMenuWidth||i->height!=DaytonaMenuHeight||i->format!=expected_menu_format)
         return XR_ERROR_VALIDATION_FAILURE;
-    *c=menu_created_chain;return XR_SUCCESS;
+    *c=menu_created_chain;
+    if(++menu_open_calls==menu_cancel_on_open_call)cancel_frame.store(true);
+    return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL MenuEnum(XrSwapchain c,uint32_t capacity,uint32_t* n,XrSwapchainImageBaseHeader* images){
     if(c!=menu_chain)return XR_ERROR_VALIDATION_FAILURE;
     *n=1;
+    if(++menu_open_calls==menu_cancel_on_open_call)cancel_frame.store(true);
     if(capacity){
         auto* image=reinterpret_cast<XrSwapchainImageD3D11KHR*>(images);
         if(!image||image->type!=XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR)return XR_ERROR_VALIDATION_FAILURE;
@@ -349,6 +352,17 @@ int main(){
     menu_texture=tex[0].Get(); // correct device, wrong extent
     CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy}));
     menu_texture=menu_gpu.Get();
+    // Exercise the actual optional menu creation path: stop before create,
+    // inside create, or inside either enumeration. Only the created handle
+    // is destroyed, and no further native startup calls are issued.
+    for(unsigned boundary=0;boundary<=3;++boundary){
+        const auto destroys=menu_destroys;menu_open_calls=0;menu_cancel_on_open_call=boundary;
+        cancel_frame.store(boundary==0);
+        CHECK(!menu.Open(session,space,d.Get(),{MenuCreate,MenuEnum,MenuDestroy},
+            DXGI_FORMAT_R8G8B8A8_UNORM,{},&cancel_frame));
+        CHECK(!menu.IsOpen()&&menu_open_calls==boundary&&menu_destroys==destroys+(boundary?1:0));
+    }
+    cancel_frame.store(false);menu_cancel_on_open_call=0;
     const std::array<DaytonaMenuExcludedTarget,2> game_exclusions{{
         {targets[0].chain,&targets[0].images},{targets[1].chain,&targets[1].images}}};
     const auto prior_destroys=menu_destroys;
