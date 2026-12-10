@@ -22,6 +22,28 @@ struct BitmapFixture {
 };
 int main(){
     {
+        std::vector<std::pair<unsigned,unsigned>> batches;
+        unsigned checks=0;
+        const auto draw=[&](unsigned first,unsigned count){batches.emplace_back(first,count);};
+        CHECK(SubmitDaytonaTriangleBatches(DaytonaDrawBatchVertices*2+3,
+            [&](){++checks;return true;},draw));
+        CHECK(checks==4&&batches.size()==3&&batches[0].first==0&&
+            batches[0].second==DaytonaDrawBatchVertices&&
+            batches[1].first==DaytonaDrawBatchVertices&&
+            batches[2].first==DaytonaDrawBatchVertices*2&&batches[2].second==3);
+        batches.clear();checks=0;
+        CHECK(!SubmitDaytonaTriangleBatches(DaytonaDrawBatchVertices+3,
+            [&](){return ++checks<2;},draw));
+        CHECK(checks==2&&batches.size()==1);
+        batches.clear();checks=0;
+        CHECK(!SubmitDaytonaTriangleBatches(3,[&](){return ++checks<2;},draw));
+        CHECK(batches.size()==1&&checks==2);
+        batches.clear();
+        CHECK(!SubmitDaytonaTriangleBatches(4,[](){return true;},draw));
+        CHECK(!SubmitDaytonaTriangleBatches(32768u*6u*3u+3u,[](){return true;},draw));
+        CHECK(batches.empty());
+    }
+    {
         // The exact production upload-key helper, with fake resource handles.
         using Upload=DaytonaImmutableUpload<unsigned>;
         using Result=DaytonaUploadResult;
@@ -318,6 +340,36 @@ int main(){
             CHECK(rgba==expected);
         }
     }
+    // A malformed right-eye stream must never allocate a left-eye GPU target.
+    auto bad_right=cached;
+    bad_right.triangles.front().vertices.front().clip[1][0]=std::numeric_limits<float>::infinity();
+    unsigned allocations=0;
+    CHECK(!renderer.Render(bad_right,split_extents,cached_pair,true,
+        [&](DaytonaRenderStage stage,unsigned){if(stage==DaytonaRenderStage::AllocateEye)++allocations;return true;}));
+    CHECK(allocations==0);
+    // Force a second geometry batch with degenerate primitives, then draw the
+    // original valid triangles. A cancelled batch or foreground must not
+    // publish either eye or leave a bound target; retry uses the same scene.
+    auto multi=cached;
+    auto degenerate=multi.triangles.front();
+    degenerate.vertices[1]=degenerate.vertices[2]=degenerate.vertices[0];
+    multi.triangles.insert(multi.triangles.begin(),DaytonaDrawBatchVertices/3,degenerate);
+    auto previous_left=cached_pair.colors[0],previous_right=cached_pair.colors[1];
+    unsigned geometry_checks=0,foreground_checks=0;
+    CHECK(!renderer.Render(multi,split_extents,cached_pair,true,
+        [&](DaytonaRenderStage stage,unsigned){
+            if(stage==DaytonaRenderStage::DrawForeground)++foreground_checks;
+            return stage!=DaytonaRenderStage::DrawGeometryBatch||++geometry_checks<2;
+        }));
+    CHECK(geometry_checks==2&&foreground_checks==0&&cached_pair.colors[0].Get()==previous_left.Get()&&
+        cached_pair.colors[1].Get()==previous_right.Get());
+    CHECK(!renderer.Render(multi,split_extents,cached_pair,true,
+        [](DaytonaRenderStage stage,unsigned eye){return stage!=DaytonaRenderStage::DrawForeground||eye==0;}));
+    CHECK(cached_pair.colors[0].Get()==previous_left.Get()&&cached_pair.colors[1].Get()==previous_right.Get());
+    CHECK(!renderer.Render(cached,split_extents,cached_pair,true,{},static_cast<DaytonaFlatLayers>(99)));
+    CHECK(renderer.Render(multi,split_extents,cached_pair,true));
+    CHECK(corner(cached_pair,0,changed_pixel)&&changed_pixel[0]==17);
+    CHECK(corner(cached_pair,1,changed_pixel)&&changed_pixel[0]==17);
     auto prior=pair.colors[0];
     auto prior_right=pair.colors[1];
     // Exercise the real GPU owner: left eye was drawn, right eye admission

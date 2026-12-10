@@ -36,7 +36,7 @@ struct PreviewVertex {
 };
 // Admission is checked on the sole graphics owner. The live caller binds
 // the original scene lease and stop token; standalone previews may omit it.
-enum class DaytonaRenderStage { PrepareEye, VertexBatch, AllocateEye, UploadMaterial, UploadPlane, DrawEye, Publish };
+enum class DaytonaRenderStage { PrepareEye, VertexBatch, AllocateEye, UploadMaterial, UploadPlane, DrawEye, DrawBackground, DrawGeometryBatch, DrawForeground, Publish };
 using DaytonaRenderAdmission=std::function<bool(DaytonaRenderStage,unsigned)>;
 inline bool DaytonaRenderAllowed(const DaytonaRenderAdmission& admit,DaytonaRenderStage stage,unsigned eye=0){
     return !admit||admit(stage,eye);
@@ -270,7 +270,8 @@ float4 PS(P p):SV_Target {
     bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
                 const DaytonaRenderAdmission& admit={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
                 DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
-        if(!DaytonaValidOpacity(opacity)||!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
+        if((layers!=DaytonaFlatLayers::Both&&layers!=DaytonaFlatLayers::Foreground&&layers!=DaytonaFlatLayers::Background)||
+           !DaytonaValidOpacity(opacity)||!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
         for(const auto& e:extents)
             if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
         // Preflight and allocate both eyes before drawing; old output stays
@@ -293,12 +294,14 @@ float4 PS(P p):SV_Target {
         color.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
         D3D11_TEXTURE2D_DESC depth=color;
         depth.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;depth.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+        // Validate both eye vertex streams before allocating any GPU resources.
+        for(unsigned eye=0;eye<2;++eye)
+            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye,eye)||
+               !BuildPreviewVertices(p,eye,vertices[eye],admit))return false;
         for(unsigned eye=0;eye<2;++eye){
             color.Width=depth.Width=extents[eye].width;
             color.Height=depth.Height=extents[eye].height;
-            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye,eye)||
-               !BuildPreviewVertices(p,eye,vertices[eye],admit)||
-               !DaytonaRenderAllowed(admit,DaytonaRenderStage::AllocateEye,eye)||
+            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::AllocateEye,eye)||
                FAILED(device_->GetDeviceRemovedReason()))return false;
             D3D11_BUFFER_DESC b{};
             b.ByteWidth=static_cast<UINT>(vertices[eye].size()*sizeof(PreviewVertex));
@@ -401,7 +404,13 @@ float4 PS(P p):SV_Target {
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
             context_->ClearDepthStencilView(ds[eye].Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
             ID3D11RenderTargetView* target=rt[eye].Get();
-            if(composite_layers&&DaytonaDrawFlatLayer(layers,0))draw_plane(target,0);
+            const auto allowed=[&](DaytonaRenderStage stage){
+                return DaytonaRenderAllowed(admit,stage,eye)&&SUCCEEDED(device_->GetDeviceRemovedReason());
+            };
+            if(composite_layers&&DaytonaDrawFlatLayer(layers,0)){
+                if(!allowed(DaytonaRenderStage::DrawBackground))return false;
+                draw_plane(target,0);
+            }
             context_->OMSetRenderTargets(1,&target,ds[eye].Get());
             context_->OMSetDepthStencilState(order_.Get(),0);
             context_->IASetInputLayout(layout_.Get());
@@ -410,8 +419,15 @@ float4 PS(P p):SV_Target {
             context_->PSSetShaderResources(0,1,&material_srv);
             ID3D11Buffer* buffer=vb[eye].Get();
             context_->IASetVertexBuffers(0,1,&buffer,&stride,&offset);
-            context_->Draw(static_cast<UINT>(vertices[eye].size()),0);
-            if(composite_layers&&DaytonaDrawFlatLayer(layers,1))draw_plane(target,1);
+            // No stencil clear between batches: first visible primitive still
+            // owns the pixel across all original ordered triangles.
+            if(!SubmitDaytonaTriangleBatches(vertices[eye].size(),
+                [&](){return allowed(DaytonaRenderStage::DrawGeometryBatch);},
+                [&](unsigned first,unsigned count){context_->Draw(count,first);}))return false;
+            if(composite_layers&&DaytonaDrawFlatLayer(layers,1)){
+                if(!allowed(DaytonaRenderStage::DrawForeground))return false;
+                draw_plane(target,1);
+            }
         }
         if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::Publish)||FAILED(device_->GetDeviceRemovedReason()))return false;
         // Submission only, not an OpenXR frame or completed GPU fence.

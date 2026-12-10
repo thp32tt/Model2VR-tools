@@ -32,6 +32,21 @@ struct StereoPacket {
     std::uint32_t layer_left=0,layer_top=0,layer_width=0,layer_height=0;
     std::vector<std::uint8_t> background,foreground;
 };
+// Preserve original polygon/triangle order and keep each draw on a complete
+// triangle boundary. This is CPU submission admission, not a GPU fence.
+inline constexpr unsigned DaytonaDrawBatchVertices=1024u*3u;
+template<class Admit,class Draw>
+bool SubmitDaytonaTriangleBatches(std::size_t vertex_count,Admit&& admit,Draw&& draw){
+    if(!vertex_count||vertex_count%3||vertex_count>32768u*6u*3u)return false;
+    for(unsigned first=0;first<vertex_count;){
+        if(!admit())return false;
+        const auto count=static_cast<unsigned>(std::min<std::size_t>(
+            DaytonaDrawBatchVertices,vertex_count-first));
+        draw(first,count);
+        first+=count;
+    }
+    return admit();
+}
 inline bool ReadStereoPacket(const std::uint8_t* bytes,std::size_t size,StereoPacket& out){
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
     constexpr std::size_t header=28;
