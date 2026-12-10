@@ -13,6 +13,15 @@ static bool cancel_at_final_health=false;
 static bool cancel_after_locate_health=false;
 static bool cancel_at_entry_health=false;
 static unsigned right_release_health_checks=0;
+static DaytonaXrMenu* expire_wheel_at_end_health=nullptr;
+static DaytonaXrMenu* expire_wheel_on_right_release=nullptr;
+static unsigned menu_release_health_checks=0;
+static void ExpireFixtureWheel(DaytonaXrMenu*& menu){
+    auto expired=DaytonaMenuWheelEmpty();expired.state=DAYTONA_WHEEL_LIVE;
+    expired.steering=128;expired.gas=32;expired.brake=224;expired.fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    menu->SetWheelTelemetry(expired,DaytonaMenuWheelObservation::Clock::now()-std::chrono::seconds(1));
+    menu=nullptr;
+}
 static bool GraphicsHealthy(ID3D11DeviceContext* context){
     if(cancel_at_entry_health){cancel_at_entry_health=false;cancel_frame.store(true);}
     if(cancel_after_locate_health&&count&&calls[count-1]==3){
@@ -28,6 +37,10 @@ static bool GraphicsHealthy(ID3D11DeviceContext* context){
     if(cancel_at_final_health&&count&&calls[count-1]==9&&++right_release_health_checks==2){
         cancel_frame.store(true);cancel_at_final_health=false;
     }
+    // First health check after menu release is in Prepare; the second
+    // is the frame's final admission. Expire without sleeping in CI.
+    if(expire_wheel_at_end_health&&count&&calls[count-1]==13&&++menu_release_health_checks==2)
+        ExpireFixtureWheel(expire_wheel_at_end_health);
     return !graphics_lost&&DaytonaXrGraphicsHealthy(context);
 }
 static std::array<XrExtent2Di,2> expected_extents{{{128,128},{128,128}}};
@@ -104,6 +117,7 @@ static XRAPI_ATTR XrResult XRAPI_CALL WaitImage(XrSwapchain c,const XrSwapchainI
 static XRAPI_ATTR XrResult XRAPI_CALL Release(XrSwapchain c,const XrSwapchainImageReleaseInfo*){
     calls[count++]=c==left?8:c==right?9:13;if(cancel_on_call==calls[count-1])cancel_frame.store(true);
     if(lose_graphics_on_call==calls[count-1])graphics_lost=true;
+    if(c==right&&expire_wheel_on_right_release)ExpireFixtureWheel(expire_wheel_on_right_release);
     return XR_SUCCESS;
 }
 static XRAPI_ATTR XrResult XRAPI_CALL End(XrSession,const XrFrameEndInfo* i){
@@ -677,6 +691,24 @@ int main(){
     menu.SetWheelTelemetry(wheel,WheelClock::now()-std::chrono::seconds(1));
     CHECK(wheel_frame()&&count==7&&submitted==1);
     CHECK(wheel_frame()&&count==4&&submitted==1);
+    // Last-call expiry after release must not submit a stale live quad.
+    menu.SetWheelTelemetry(wheel,WheelClock::now());
+    expire_wheel_at_end_health=&menu;menu_release_health_checks=0;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Empty);
+    CHECK(!expire_wheel_at_end_health&&!quad_submitted&&count==7&&submitted==0&&calls[6]==10);
+    CHECK(wheel_frame()&&count==7&&submitted==1); // recover with unobserved row
+    CHECK(wheel_frame()&&count==4&&submitted==1);
+    // On a multi-layer runtime an expiry during game-eye release drops
+    // the diagnostic quad but preserves the atomic two-eye projection.
+    box.InvalidateTimeline();CHECK(fresh(8));menu.SetWheelTelemetry(wheel,WheelClock::now());
+    expire_wheel_on_right_release=&menu;count=0;quad_submitted=true;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,false,DaytonaFlatLayers::Both,
+        DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::Submitted);
+    CHECK(!expire_wheel_on_right_release&&!quad_submitted&&count==13&&submitted==1&&observation==DaytonaSceneStatus::Ready);
+    CHECK(wheel_frame()&&count==7&&submitted==1);
     wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_REARM;wheel.rearm_mask=14;
     menu.SetWheelTelemetry(wheel,WheelClock::now());
     CHECK(wheel_frame()&&count==7&&submitted==1);

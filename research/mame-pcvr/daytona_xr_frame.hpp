@@ -227,7 +227,7 @@ inline DaytonaXrResult SubmitDaytonaXrMenuFrame(const DaytonaXrCalls& xr,XrSessi
     // Loss may occur during a blocking locate or release, including a cached quad.
     if(!xr.graphics_healthy(context))result=DaytonaXrResult::SessionError;
     if(result==DaytonaXrResult::MenuOnly){
-        if(cancelled())result=DaytonaXrResult::Empty;
+        if(cancelled()||!menu.ReleasedWheelCurrent())result=DaytonaXrResult::Empty;
         else {end.layerCount=1;end.layers=&layer;}
     }
     if(xr.end_frame(session,&end)!=XR_SUCCESS)return DaytonaXrResult::SessionError;
@@ -309,6 +309,14 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
         // outlive a stop request. Check again at the last call boundary,
         // clearing both layer pointers and Ready evidence. An xrEndFrame
         // already in progress is not retractable.
+        // Menu diagnostics are independent of the game projection lease.
+        // If input evidence expires after image release, drop only the
+        // last (quad) layer, preserving any already-admitted stereo pair.
+        if(quad_included&&(!menu||!menu->ReleasedWheelCurrent())){
+            quad_included=false;layers[--info.layerCount]=nullptr;
+            info.layers=info.layerCount?layers:nullptr;
+            if(result==DaytonaXrResult::MenuOnly)result=DaytonaXrResult::Empty;
+        }
         if(cancelled()){
             info.layerCount=0;info.layers=nullptr;quad_included=false;
             if(result!=DaytonaXrResult::SessionError)result=DaytonaXrResult::Empty;

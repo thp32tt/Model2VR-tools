@@ -103,6 +103,12 @@ public:
     void SetSize(DaytonaMenuSize size) noexcept {if(DaytonaValidMenuSize(size))size_=size;}
     void SetForegroundOpacity(DaytonaForegroundOpacity opacity) noexcept {if(DaytonaValidOpacity(opacity))opacity_=opacity;}
     bool IsOpen()const noexcept{return chain_&&view_;}
+    // A released image can outlive the remaining source lease while the
+    // game eyes or final graphics checks run. Recheck its visible evidence
+    // at the actual frame submission boundary, not just image preparation.
+    bool ReleasedWheelCurrent() const noexcept {
+        return uploaded_&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel_observation_.Current());
+    }
     // Session/focus/event-loss boundaries retire released-image evidence
     // without destroying the swapchain or changing user preferences.
     // The next admitted menu must acquire, copy and release fresh pixels.
