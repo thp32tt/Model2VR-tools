@@ -160,6 +160,7 @@ public:
         // triggering channel. Never retain values from an earlier source run.
         if(kind=='A'&&channel<3&&source!=adc_source_){
             for(unsigned i=0;i<3;++i)cabinet_[i]=1024;
+            if(adc_source_!=4)cabinet_[3]=1024;
             adc_source_=source;
         }
         observed_=true;seconds_=sec;attoseconds_=atto;

@@ -78,6 +78,13 @@ struct CommandFirstObservation {
         ++intervals;
     }
 };
+bool ValidGear(const Observation& o) noexcept {
+    const int gear=DaytonaGearFromCabinetCode(o.value);
+    return gear>=0&&(o.source==0||o.source==2||(o.source==3&&gear==0));
+}
+bool CompatibleGear(unsigned adc,unsigned gear) noexcept {
+    return ((adc==0||adc==1)&&gear==0)||(adc==2&&gear==2);
+}
 struct CameraCallbackState {
     unsigned parse;
     std::uint64_t marker_row;
@@ -192,7 +199,17 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     struct AdcSet {std::array<Observation,3> channel;EmulatedOffset span;};
     std::vector<AdcSet> adc_sets;
     std::array<Observation,3> adc_last{};
-    unsigned adc_mask=0,adc_source=0;
+    unsigned adc_mask=0,adc_source=4;
+    Observation last_gear{};
+    bool gear_seen=false,joint_gear_seen=false;
+    struct InputContext {
+        Observation marker;
+        std::array<Observation,3> axes;
+        Observation gear;
+        EmulatedOffset adc_age,gear_age;
+        bool adc_valid,gear_valid,joint;
+    };
+    std::vector<InputContext> input_contexts;
     // At most one row per actual C callback; unlike a prior completed
     // set, re-evaluate the oldest observation at the command timestamp.
     struct CommandAdcSet {std::uint64_t command_row;std::array<Observation,3> channel;EmulatedOffset oldest_age;};
@@ -200,6 +217,16 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     const auto adc_oldest=[&]() -> const Observation& {
         return *std::min_element(adc_last.begin(),adc_last.end(),
             [](const auto& a,const auto& b){return a.id<b.id;});
+    };
+    // Independent leases: do not promote raw history or a safe-neutral
+    // gear to a jointly compatible input context. A marker never renews either.
+    const auto input_context=[&](const Observation& marker){
+        InputContext c{marker,adc_last,last_gear,{},{},false,false,false};
+        constexpr EmulatedOffset lease{0,250000000000000000LL};
+        if(adc_mask==7){c.adc_age=Offset(adc_oldest(),marker);c.adc_valid=c.adc_age<lease;}
+        if(gear_seen){c.gear_age=Offset(last_gear,marker);c.gear_valid=c.gear_age<lease;}
+        c.joint=c.adc_valid&&c.gear_valid&&joint_gear_seen&&CompatibleGear(adc_source,last_gear.source);
+        if(c.adc_valid||c.gear_valid)input_contexts.push_back(c);
     };
     // Latest actual cabinet observation before each command, not a held
     // state. At most four records per command; clear at every lifecycle.
@@ -267,9 +294,13 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
-        if(kind=='L'){close_command('L',id);prior_seen.fill(false);adc_mask=0;}
+        if(kind=='L'){
+            close_command('L',id);prior_seen.fill(false);adc_mask=0;adc_source=4;
+            gear_seen=joint_gear_seen=false;
+        }
         else if(kind=='C'){
             close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
+            input_context(observation);
             if(adc_mask==7){
                 const auto age=Offset(adc_oldest(),observation);
                 if(age<EmulatedOffset{0,250000000000000000LL})
@@ -299,14 +330,21 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             }
         }
         if(kind=='A'){
-            if(channel==3)gear_reads.push_back(observation);
-            else {
-                // Reject safe-neutral source or out-of-contract calibrated
-                // values rather than presenting them as measured axes.
-                if(source>2||(source!=0&&(value<32||value>224)))adc_mask=0;
-                else {
-                    if(adc_mask&&adc_source!=source)adc_mask=0;
-                    adc_source=source;adc_last[channel]=observation;adc_mask|=1u<<channel;
+            if(channel==3){
+                gear_reads.push_back(observation);
+                last_gear=observation;gear_seen=ValidGear(observation);
+                joint_gear_seen=gear_seen&&source!=3;
+            }else {
+                // Fence joint evidence at every known ADC source change
+                // or invalid reading; retain independent raw gear evidence.
+                if(adc_source!=source){
+                    if(adc_source!=4)joint_gear_seen=false;
+                    adc_mask=0;adc_source=source;
+                }
+                if(source>2||(source!=0&&(value<32||value>224))){
+                    adc_mask=0;joint_gear_seen=false;
+                }else{
+                    adc_last[channel]=observation;adc_mask|=1u<<channel;
                     if(adc_mask==7){
                         const auto span=Offset(adc_oldest(),observation);
                         // Strictly below 250 ms in EMULATED time. This is
@@ -319,6 +357,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             if(current_command!=unknown_command)
                 cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
         }
+        if(kind=='V')input_context(observation);
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -447,12 +486,29 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<set.oldest_age.first<<'\t'<<set.oldest_age.second<<'\n';
     }
     std::cout<<"Command ADC sets precede actual C callbacks, oldest age <250 ms EMULATED; absent sets are unknown, no causal or motor inference\n";
+    std::cout<<"marker_input_context_index\tkind\tmarker_row\tcamera_parse\tepoch\tadc_source\tsteer_row\tgas_row\tbrake_row\tadc_age_sec\tadc_age_atto\tgear_row\tgear_source\tgear\tgear_age_sec\tgear_age_atto\tassociation\n";
+    for(const auto& c:input_contexts){
+        std::cout<<"marker_input_context\t"<<c.marker.kind<<'\t'<<c.marker.id<<'\t';
+        if(c.marker.kind=='V')std::cout<<c.marker.channel;else std::cout<<'-';
+        std::cout<<'\t'<<c.marker.epoch<<'\t';
+        if(c.adc_valid)
+            std::cout<<c.axes[0].source<<'\t'<<c.axes[0].id<<'\t'<<c.axes[1].id<<'\t'<<c.axes[2].id
+                     <<'\t'<<c.adc_age.first<<'\t'<<c.adc_age.second;
+        else std::cout<<"-\t-\t-\t-\t-\t-";
+        std::cout<<'\t';
+        if(c.gear_valid)
+            std::cout<<c.gear.id<<'\t'<<c.gear.source<<'\t'<<DaytonaGearFromCabinetCode(c.gear.value)
+                     <<'\t'<<c.gear_age.first<<'\t'<<c.gear_age.second;
+        else std::cout<<"-\t-\t-\t-\t-";
+        std::cout<<'\t'<<(c.joint?"COMPATIBLE":c.adc_valid&&c.gear_valid?"INDEPENDENT":c.adc_valid?"ADC_ONLY":"GEAR_ONLY")<<'\n';
+    }
+    std::cout<<"Marker input contexts retain independent <250 ms emulated leases; COMPATIBLE means source/lifecycle compatible observations, not simultaneous samples, a physical gear or torque\n";
     // Same mapping used by the actual MAME gearbox callback. Preserve even
     // unrecognized historical values; never invent a valid gear or shift.
     std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";
     for(const auto& o:gear_reads){
         const int gear=DaytonaGearFromCabinetCode(o.value);
-        const bool valid=gear>=0&&(o.source==0||o.source==2||(o.source==3&&gear==0));
+        const bool valid=ValidGear(o);
         std::cout<<"gear_latch_read\t"<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto
                  <<'\t'<<o.value<<'\t'<<o.source<<'\t';
         if(valid)std::cout<<(gear?std::to_string(gear):"N")<<'\t'
@@ -466,7 +522,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     const Observation* previous_gear=nullptr;
     for(const auto& o:gear_reads){
         const int g=DaytonaGearFromCabinetCode(o.value);
-        const bool valid=g>=0&&(o.source==0||o.source==2||(o.source==3&&g==0));
+        const bool valid=ValidGear(o);
         if(!valid){previous_gear=nullptr;continue;}
         if(previous_gear&&previous_gear->epoch==o.epoch&&previous_gear->source==o.source){
             const auto elapsed=Offset(*previous_gear,o);

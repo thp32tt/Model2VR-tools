@@ -104,6 +104,36 @@ with tempfile.TemporaryDirectory() as tmp:
         b"command_cabinet_adc_set\t13\t1\t2\t10\t11\t12\t128\t32\t224\t0\t2",
     ]
     assert b"command_cabinet_adc_set\t" not in run(v3)
+    events = [
+        (0,0,"A",0,128,2), (0,0,"A",1,32,2), (0,0,"A",2,64,2),
+        (0,1,"A",3,2,2), (0,1,"C",0,42,0), (0,1,"V",1,0,0),
+        (0,2,"A",0,128,3), (0,2,"V",2,0,0),
+        (0,3,"A",0,128,2), (0,3,"A",1,32,2), (0,3,"A",2,64,2),
+        (0,3,"C",0,42,0), (0,4,"A",3,2,2), (0,4,"V",3,0,0),
+        (0,5,"A",3,0,3), (0,5,"C",0,42,0),
+        (0,6,"A",3,7,2), (0,6,"V",4,0,0),
+        (0,7,"A",3,2,0), (0,7,"C",0,42,0),
+        (0,250000000000000003,"V",5,0,0),
+        (0,250000000000000007,"V",6,0,0),
+        (0,250000000000000008,"L",0,0,0), (0,250000000000000008,"L",1,0,0),
+        (0,250000000000000008,"V",7,0,0),
+        (0,0,"L",3,0,0), (0,0,"A",3,1,0), (0,0,"A",0,128,1),
+        (0,0,"A",1,32,1), (0,0,"A",2,224,1), (0,0,"V",8,0,0),
+    ]
+    context = "M2DRIVETIMELINE4\tdaytona\n" + "".join(
+        "\t".join(map(str,(i,*event)))+"\n" for i,event in enumerate(events,1))
+    assert [line for line in run(context).splitlines() if line.startswith(b"marker_input_context\t")] == [
+        b"marker_input_context\tC\t5\t-\t1\t2\t1\t2\t3\t0\t1\t4\t2\t1\t0\t0\tCOMPATIBLE",
+        b"marker_input_context\tV\t6\t1\t1\t2\t1\t2\t3\t0\t1\t4\t2\t1\t0\t0\tCOMPATIBLE",
+        b"marker_input_context\tV\t8\t2\t1\t-\t-\t-\t-\t-\t-\t4\t2\t1\t0\t1\tGEAR_ONLY",
+        b"marker_input_context\tC\t12\t-\t1\t2\t9\t10\t11\t0\t0\t4\t2\t1\t0\t2\tINDEPENDENT",
+        b"marker_input_context\tV\t14\t3\t1\t2\t9\t10\t11\t0\t1\t13\t2\t1\t0\t0\tCOMPATIBLE",
+        b"marker_input_context\tC\t16\t-\t1\t2\t9\t10\t11\t0\t2\t15\t3\t0\t0\t0\tINDEPENDENT",
+        b"marker_input_context\tV\t18\t4\t1\t2\t9\t10\t11\t0\t3\t-\t-\t-\t-\t-\tADC_ONLY",
+        b"marker_input_context\tC\t20\t-\t1\t2\t9\t10\t11\t0\t4\t19\t0\t1\t0\t0\tINDEPENDENT",
+        b"marker_input_context\tV\t21\t5\t1\t-\t-\t-\t-\t-\t-\t19\t0\t1\t0\t249999999999999996\tGEAR_ONLY",
+        b"marker_input_context\tV\t31\t8\t2\t1\t28\t29\t30\t0\t0\t27\t0\t2\t0\t0\tCOMPATIBLE",
+    ]
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

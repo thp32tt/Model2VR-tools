@@ -122,6 +122,14 @@ int main(){
         gear.PublishNativeAdc(0,128,0,ms(930));
         gear.PublishNativeAdc(2,32,0,ms(931));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(932),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_ADC);
+        // A source switch cannot erase timestamps before the chronological
+        // gate. Reversed calibrated callback is discarded, not a new set.
+        gear.PublishNativeAdc(0,128,1,ms(930));
+        gear.PublishNativeAdc(1,32,1,ms(933));
+        gear.PublishNativeAdc(2,224,1,ms(934));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(935),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(0,128,1,ms(936));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(937),&gear)&&w.state==DAYTONA_WHEEL_CALIBRATED_ADC);
         gear.Finish();gear.Clear();gear.SetSuspended(false);
         gear.Publish(native_read,4,ms(933));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(934),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);

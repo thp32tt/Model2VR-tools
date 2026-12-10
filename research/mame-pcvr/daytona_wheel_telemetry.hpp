@@ -77,8 +77,8 @@ public:
             }
             if(source>1||(source==1&&(value<32||value>224))){ClearAdc();return;}
             if(adc_rejected_){const bool rewind=observed<rejected_at_;ClearAdc();if(rewind)return;}
-            if(adc_mask_&&source!=adc_source_)ClearAdc();
             for(unsigned i=0;i<3;++i)if((adc_mask_&(1u<<i))&&observed<adc_at_[i]){ClearAdc();return;}
+            if(adc_mask_&&source!=adc_source_)ClearAdc();
             adc_source_=source;adc_[channel]=value;adc_at_[channel]=observed;adc_mask_|=1u<<channel;
         }catch(...){}
     }

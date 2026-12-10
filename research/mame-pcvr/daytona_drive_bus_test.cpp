@@ -145,12 +145,13 @@ int main(){
         "6\t2\t100000000000000001\tA\t1\t32\t1\n",
         "7\t2\t100000000000000002\tA\t0\t128\t0\n",
         "8\t2\t100000000000000003\tA\t1\t32\t0\n",
-        "9\t0\t0\tL\t3\t0\t0\n",
-        "10\t0\t0\tA\t0\t128\t0\n",
-        "11\t0\t0\tA\t3\t2\t0\n",
-        "12\t0\t1\tL\t4\t0\t0\n"})
+        "9\t2\t100000000000000004\tA\t3\t2\t0\n",
+        "10\t0\t0\tL\t3\t0\t0\n",
+        "11\t0\t0\tA\t0\t128\t0\n",
+        "12\t0\t0\tA\t3\t2\t0\n",
+        "13\t0\t1\tL\t4\t0\t0\n"})
         if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 51;
-    if(std::fgets(line,sizeof(line),f)||heartbeat.Count()!=12||
+    if(std::fgets(line,sizeof(line),f)||heartbeat.Count()!=13||
        heartbeat.State()!=DaytonaTimelineState::ExitRecorded)return 52;
     std::fclose(f);return 0;
 }
