@@ -75,7 +75,8 @@ inline bool DaytonaDriveEventValid(char kind,unsigned channel,unsigned value,uns
                          ((kind=='R'||kind=='W')&&bus&&source==0)||
                          (kind=='A'&&channel<4&&source<4)||
                          (kind=='L'&&channel<=4&&value==0&&source==0)||
-                         (kind=='V'&&channel>0&&value==0&&source==0));
+                         (kind=='V'&&channel>0&&value==0&&source==0)||
+                         (kind=='G'&&value==0&&(source==2||source==3)));
 }
 // Optional single chronology for real original callbacks. No inferred motor
 // meaning: C=main command, P=board 1 port D, R/W=Z80 bus, A=cabinet ADC/gear.
@@ -116,12 +117,14 @@ class DaytonaDriveTimeline {
         if(elapsed_atto<0){--elapsed_sec;elapsed_atto+=1000000000000000000LL;}
         return elapsed_sec>0||(elapsed_sec==0&&elapsed_atto>=CabinetHeartbeat);
     }
+    bool generation_events_=false,generation_seen_=false,generation_fresh_=false;
+    std::uint64_t generation_=0;
     bool observed_=false;
     unsigned last_camera_parse_=0,camera_markers_=0;
     DaytonaTimelineState state_;
 public:
-    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false) noexcept
-        :file_(file),start_sec_(start_sec),state_(start_sec<0?DaytonaTimelineState::InvalidStart:
+    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false,bool generation_events=false) noexcept
+        :file_(file),start_sec_(start_sec),generation_events_(generation_events),state_(start_sec<0?DaytonaTimelineState::InvalidStart:
             file?DaytonaTimelineState::Waiting:requested?DaytonaTimelineState::OpenFailed:DaytonaTimelineState::Disabled){}
     DaytonaTimelineState State()const noexcept{return state_;}
     std::uint64_t Count()const noexcept{return count_;}
@@ -132,7 +135,7 @@ public:
                 std::int64_t sec,std::int64_t atto) noexcept {
         if(!Active())return false;
         const bool boundary=DaytonaDriveBoundary(kind,channel);
-        if(!DaytonaDriveEventValid(kind,channel,value,source)||sec<0||atto<0||
+        if(!DaytonaDriveEventValid(kind,channel,value,source)||(kind=='G'&&!generation_events_)||sec<0||atto<0||
            atto>=1000000000000000000LL){
             state_=DaytonaTimelineState::InvalidEvent;return false;
         }
@@ -155,7 +158,8 @@ public:
         // Every lifecycle transition starts a new observation segment.
         // Re-emit unchanged ADC/gear values after resume; do not borrow
         // a pre-pause value for native calibration or drive correlation.
-        if(kind=='L'){cabinet_.fill(1024);adc_source_=4;}
+        if(kind=='L'||kind=='G'){cabinet_.fill(1024);adc_source_=4;}
+        if(kind=='L')generation_seen_=false;
         // A source transition invalidates all cached axes, not just the
         // triggering channel. Never retain values from an earlier source run.
         if(kind=='A'&&channel<3&&source!=adc_source_){
@@ -176,7 +180,7 @@ public:
         // No timer-generated input, no reconstructed held values; unchanged
         // gear and ADC use independent emulated-time deadlines.
         if(kind=='A'&&cabinet_[channel]==code&&!CabinetDue(channel,sec,atto))return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE4\tdaytona\n")<0){state_=DaytonaTimelineState::IoError;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE%u\tdaytona\n",generation_events_?5u:4u)<0){state_=DaytonaTimelineState::IoError;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
@@ -188,6 +192,24 @@ public:
         state_=(kind=='L'&&channel==4)?DaytonaTimelineState::ExitRecorded:
             count_==DaytonaDriveBusTrace::Limit?DaytonaTimelineState::LimitReached:DaytonaTimelineState::Recording;
         return true;
+    }
+    // A real committed selected callback carries the sample generation. A
+    // loss/reacquire entirely between two reads still fences previous axes.
+    // G is a boundary observation, not a synthetic ADC or motor event.
+    bool RecordSelectedCabinet(unsigned channel,unsigned value,unsigned source,
+        std::int64_t sec,std::int64_t atto,std::uint64_t generation,bool fresh) noexcept {
+        if(!Active())return false;
+        if(!generation_events_||channel>3||value>255||generation>std::numeric_limits<unsigned>::max()||
+           (generation_seen_&&generation<generation_)||
+           (fresh?(channel==3?(source!=0&&source!=2):source!=2):source!=3)){
+            state_=DaytonaTimelineState::InvalidEvent;return false;
+        }
+        if(!generation_seen_||generation_!=generation||generation_fresh_!=fresh){
+            const auto before=count_;
+            if(!Record('G',static_cast<unsigned>(generation),0,fresh?2u:3u,sec,atto))return false;
+            if(count_!=before){generation_seen_=true;generation_=generation;generation_fresh_=fresh;}
+        }
+        return Record('A',channel,value,source,sec,atto);
     }
 };
 inline std::int64_t DaytonaTimelineStart(const char* value) noexcept {
@@ -202,7 +224,8 @@ inline std::int64_t DaytonaTimelineStart(const char* value) noexcept {
     return seconds;
 }
 inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsigned source,
-                                  std::int64_t sec,std::int64_t atto) noexcept {
+                                  std::int64_t sec,std::int64_t atto,bool selected=false,
+                                  std::uint64_t generation=0,bool fresh=false) noexcept {
     struct Sink {
         std::int64_t start;
         bool requested;
@@ -217,7 +240,7 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
             return start>=0?DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_TIMELINE"):nullptr;
         }
         Sink():start(DaytonaTimelineStart(std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS"))),
-            requested(Requested()),file(requested?Open(start):nullptr),trace(file,start,requested){}
+            requested(Requested()),file(requested?Open(start):nullptr),trace(file,start,requested,true){}
         void Report() noexcept {
             if(!requested||reported)return;
             reported=true;
@@ -227,7 +250,8 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
         ~Sink(){Report();if(file)std::fclose(file);}
     };
     static Sink sink;
-    sink.trace.Record(kind,channel,value,source,sec,atto);
+    if(selected&&kind=='A')sink.trace.RecordSelectedCabinet(channel,value,source,sec,atto,generation,fresh);
+    else sink.trace.Record(kind,channel,value,source,sec,atto);
     if(!sink.trace.Active())sink.Report();
 }
 inline void RecordDaytonaCameraMarker(std::uint64_t parse,std::int64_t sec,std::int64_t atto) noexcept {

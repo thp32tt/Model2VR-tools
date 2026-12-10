@@ -150,6 +150,16 @@ with tempfile.TemporaryDirectory() as tmp:
         b"marker_input_context\tV\t18\t2\t1\t2\t14\t15\t16\t0\t0\t17\t0\t2\t0\t0\tMIXED_BINDINGS",
     ]
     assert [line.split(b"\t")[1] for line in output.splitlines() if line.startswith(b"command_cabinet_adc_set\t")] == [b"5"]
+    generation = ("M2DRIVETIMELINE5\tdaytona\n"
+                  "1\t0\t0\tG\t1\t0\t2\n2\t0\t0\tA\t0\t128\t2\n3\t0\t0\tA\t1\t32\t2\n4\t0\t0\tA\t2\t64\t2\n"
+                  "5\t0\t0\tA\t3\t2\t0\n6\t0\t1\tG\t2\t0\t2\n7\t0\t1\tA\t0\t128\t2\n8\t0\t1\tC\t0\t42\t0\n"
+                  "9\t0\t2\tA\t1\t32\t2\n10\t0\t2\tA\t2\t64\t2\n11\t0\t2\tA\t3\t2\t0\n12\t0\t2\tV\t1\t0\t0\n")
+    result = run(generation)
+    assert [line for line in result.splitlines() if line.startswith(b"marker_input_context\t")] == [
+        b"marker_input_context\tV\t12\t1\t1\t2\t7\t9\t10\t0\t1\t11\t0\t1\t0\t0\tMIXED_BINDINGS"]
+    assert not any(line.startswith(b"command_cabinet_adc_set\t") for line in result.splitlines())
+    run(generation.replace("6\t0\t1\tG\t2\t0\t2", "6\t0\t1\tG\t0\t0\t2"), 1)
+    run(generation.replace("M2DRIVETIMELINE5", "M2DRIVETIMELINE4"), 1)
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

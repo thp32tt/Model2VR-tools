@@ -308,7 +308,7 @@ def patch_driver(original):
         "\t\t\tmodel2vr_mame::DaytonaCommittedGear().Publish(selected,gear,gear_observed);\n"
         "\t\t\tconst auto t=machine().time();\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[gear],source,t.seconds(),t.attoseconds());\n"
-        "\t\t\tmodel2vr_mame::RecordDaytonaTimeline('A',3,gearvalue[gear],source,t.seconds(),t.attoseconds());\n"
+        "\t\t\tmodel2vr_mame::RecordDaytonaTimeline('A',3,gearvalue[gear],source,t.seconds(),t.attoseconds(),selected.mode==model2vr_mame::SelectedWheelMode::Explicit,selected.generation,selected.fresh);\n"
         "\t\t}\n"
         "\t\treturn gearvalue[gear];\n\t}")
     s=replace_once(s,"static INPUT_PORTS_START( daytona )\n\tPORT_INCLUDE(model2)\n\tPORT_INCLUDE(gears)",
@@ -339,7 +339,7 @@ def patch_driver(original):
             "\tif (commit) {\n"
             f"\t\tif (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now());\n"
             f"\t\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds());\n"
-            f"\t\tmodel2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            f"\t\tmodel2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds(),selected.mode==model2vr_mame::SelectedWheelMode::Explicit,selected.generation,selected.fresh);\n"
             "\t}\n"
             f"\treturn input.{field};\n"
             "}\n\n")

@@ -119,10 +119,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     else if(line=="M2DRIVETIMELINE2\tdaytona")version=2;
     else if(line=="M2DRIVETIMELINE3\tdaytona")version=3;
     else if(line=="M2DRIVETIMELINE4\tdaytona")version=4;
+    else if(line=="M2DRIVETIMELINE5\tdaytona")version=5;
     Require(version!=0,"unknown timeline format");
     std::uint64_t count=0;
     std::int64_t sec=0,atto=0;
-    bool exit=false;
+    bool exit=false,generation_seen=false,generation_live=false;
+    unsigned generation=0;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
     std::vector<Observation> window,camera,observed;
@@ -277,7 +279,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         Require(id==count+1&&s>=0&&t>=0&&t<1000000000000000000LL,"invalid sequence or timestamp");
         Require(DaytonaDriveEventValid(kind,channel,value,source)&&
                 (version>=2||(kind!='O'&&kind!='T'))&&(version>=3||kind!='L')&&
-                (version>=4||kind!='V'),"invalid event for timeline version");
+                (version>=4||kind!='V')&&(version>=5||kind!='G'),"invalid event for timeline version");
+        if(kind=='L')generation_seen=false;
+        if(kind=='G'){
+            Require(!generation_seen||channel>=generation,"selected generation rewind");
+            Require(!generation_seen||channel!=generation||generation_live!=(source==2),"duplicate selected generation boundary");
+            generation_seen=true;generation=channel;generation_live=source==2;
+        }
+        if(version>=5&&kind=='A'&&source==2)Require(generation_seen&&generation_live,"selected ADC/gear without live generation");
+        if(version>=5&&kind=='A'&&generation_seen){
+            Require(generation_live?(channel==3?(source==0||source==2):source==2):source==3,
+                    "cabinet source disagrees with selected generation");
+        }
         const bool boundary=DaytonaDriveBoundary(kind,channel);
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
@@ -287,6 +300,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // equal emulated time. Only actual observed callbacks are retained.
         if(version>=4){
             if(kind=='L')latest_callbacks.clear();
+            else if(kind=='G'){for(unsigned i=0;i<4;++i)latest_callbacks.erase({'A',i});}
             else if(CameraCallbackKind(kind))latest_callbacks.insert_or_assign({kind,channel},observation);
         }
         if(kind=='V'){
@@ -301,6 +315,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         if(kind=='L'){
             close_command('L',id);prior_seen.fill(false);adc_mask=0;adc_source=4;
             gear_seen=joint_gear_seen=false;
+        }
+        else if(kind=='G'){
+            // Generation changes do not terminate a motor command; only
+            // cabinet observations are invalidated at this actual boundary.
+            prior_seen.fill(false);adc_mask=0;adc_source=4;gear_seen=joint_gear_seen=false;
         }
         else if(kind=='C'){
             close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
@@ -367,7 +386,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
             // rewinds: same-tick pause/resume must not inherit ADC state.
-            if(kind=='L')cabinet_seen.fill(false);
+            if(kind=='L'||kind=='G')cabinet_seen.fill(false);
             if(kind=='A'){latest_cabinet[channel]=observation;cabinet_seen[channel]=true;}
             if(kind=='V'&&channel==camera_parse){marker_cabinet=latest_cabinet;marker_seen=cabinet_seen;}
             observed.push_back(observation);
