@@ -78,7 +78,7 @@ struct SelectedWheelProfile {
             if(!(in>>b)||b< -1||b>31)return p;
             if(b>=0){const auto bit=std::uint32_t(1)<<b;if(used&bit)return p;used|=bit;}
         }
-        bool deadzone_seen=false,saturation_seen=false,steering_saturation_seen=false;
+        bool deadzone_seen=false,saturation_seen=false,steering_saturation_seen=false,response_seen=false;
         in>>std::ws;
         while(!in.eof()){
             std::string option;
@@ -92,6 +92,9 @@ struct SelectedWheelProfile {
             }else if(option=="steering_saturation"&&!steering_saturation_seen){
                 if(!(in>>p.steering.left_saturation>>p.steering.right_saturation))return p;
                 steering_saturation_seen=true;
+            }else if(option=="response_curve"&&!response_seen){
+                if(!(in>>p.steering.response>>p.gas.response>>p.brake.response))return p;
+                response_seen=true;
             }else if(option=="pedals_release_rearm"&&!p.pedals_release_rearm){
                 p.pedals_release_rearm=true;
             }else if(option=="steering_center_rearm"&&!p.steering_center_rearm){
@@ -349,8 +352,9 @@ private:
         if((direct&&(direct&(direct-1)))||
            ((profile_.hpattern_release_neutral||profile_.shifter_neutral_rearm)&&!direct))
             next.gear_bits=std::uint8_t((next.gear_bits&0x60)|1);
-        if(!MapDaytonaWheel({double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
-             double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
+        const DaytonaWheelSample raw{double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
+             double(axes[profile_.axes[2]]),0,true};
+        if(!MapDaytonaWheel(raw,profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
             Clear(DaytonaWheelAdmission::MappingRejected);return false;
         }
         // In explicit rearm modes, startup and every revocation require
@@ -363,11 +367,19 @@ private:
         // selector are never proof of neutral. Once admitted, a physical
         // selector gap commands safe neutral rather than retaining a gear.
         if(!sample_.fresh){
+            // A response curve must not turn a non-neutral legacy input
+            // into a false release/center observation (or vice versa).
+            auto linear=next.cabinet;
+            if((profile_.steering_center_rearm||profile_.pedals_release_rearm)&&
+               (profile_.steering.response!=1||profile_.gas.response!=1||profile_.brake.response!=1)&&
+               !MapDaytonaWheel(raw,profile_.steering,profile_.gas,profile_.brake,linear,false)){
+                Clear(DaytonaWheelAdmission::MappingRejected);return false;
+            }
             unsigned mask=0;
             if(profile_.paddle_release_rearm&&(next.gear_bits&0x60))mask|=DaytonaRearmPaddles;
-            if(profile_.steering_center_rearm&&next.cabinet.steering!=0x80)mask|=DaytonaRearmSteering;
-            if(profile_.pedals_release_rearm&&next.cabinet.gas!=0x20)mask|=DaytonaRearmGas;
-            if(profile_.pedals_release_rearm&&next.cabinet.brake!=0x20)mask|=DaytonaRearmBrake;
+            if(profile_.steering_center_rearm&&(next.cabinet.steering!=0x80||linear.steering!=0x80))mask|=DaytonaRearmSteering;
+            if(profile_.pedals_release_rearm&&(next.cabinet.gas!=0x20||linear.gas!=0x20))mask|=DaytonaRearmGas;
+            if(profile_.pedals_release_rearm&&(next.cabinet.brake!=0x20||linear.brake!=0x20))mask|=DaytonaRearmBrake;
             if(profile_.shifter_neutral_rearm&&direct!=(profile_.hpattern_release_neutral?0u:1u))mask|=DaytonaRearmShifter;
             if(mask){Clear(DaytonaWheelAdmission::RearmRequired,mask);return false;}
         }

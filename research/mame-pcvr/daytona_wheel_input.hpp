@@ -8,10 +8,18 @@ namespace model2vr_mame {
 // Device raw axis calibration is deliberately independent of vendor IDs.
 // Optional operator-specified deadzones are fractions of calibrated travel,
 // not raw DirectInput units or a presumed MOZA hardware setting.
-struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0,left_saturation=0,right_saturation=0; };
-struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0,saturation=0; };
+struct DaytonaAxisCalibration { double minimum=0,center=0,maximum=0;bool invert=false;double deadzone=0,left_saturation=0,right_saturation=0,response=1; };
+struct DaytonaPedalCalibration { double released=0,pressed=0;double deadzone=0,saturation=0,response=1; };
 inline bool DaytonaValidDeadzone(double fraction) noexcept {
     return std::isfinite(fraction)&&fraction>=0&&fraction<=0.25;
+}
+// Operator-selected response exponent after measured deadzone/saturation.
+// Unity preserves legacy arithmetic. Endpoints stay unchanged.
+inline bool DaytonaValidResponse(double value) noexcept {
+    return std::isfinite(value)&&value>=0.5&&value<=2.0;
+}
+inline double DaytonaResponse(double travel,double exponent) noexcept {
+    return exponent==1||travel==0||travel==1?travel:std::pow(travel,exponent);
 }
 inline double DaytonaRemoveDeadzone(double magnitude,double fraction) noexcept {
     if(fraction==0)return magnitude;
@@ -20,14 +28,14 @@ inline double DaytonaRemoveDeadzone(double magnitude,double fraction) noexcept {
 struct DaytonaWheelSample {double steering=0,gas=0,brake=0;unsigned gear=0;bool connected=false;};
 struct DaytonaCabinetInput {std::uint8_t steering=0x80,gas=0x20,brake=0x20,gear=0;};
 inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalibration& steer,
-    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake,DaytonaCabinetInput& output){
+    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake,DaytonaCabinetInput& output,bool apply_response=true){
     output={};
     if(!raw.connected||raw.gear>4||!std::isfinite(raw.steering)||!std::isfinite(raw.gas)||
        !std::isfinite(raw.brake)||!std::isfinite(steer.minimum)||!std::isfinite(steer.center)||
        !std::isfinite(steer.maximum)||steer.minimum>=steer.center||steer.center>=steer.maximum||
        !std::isfinite(steer.center-steer.minimum)||!std::isfinite(steer.maximum-steer.center)||
        !DaytonaValidDeadzone(steer.deadzone)||!DaytonaValidDeadzone(steer.left_saturation)||
-       !DaytonaValidDeadzone(steer.right_saturation))return false;
+       !DaytonaValidDeadzone(steer.right_saturation)||!DaytonaValidResponse(steer.response))return false;
     const auto clamp=[](double v,double lo,double hi){return std::min(hi,std::max(lo,v));};
     const auto v=clamp(raw.steering,steer.minimum,steer.maximum);
     double x=v<steer.center?(v-steer.center)/(steer.center-steer.minimum):
@@ -38,10 +46,11 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
     const auto steering_margin=x<0?steer.left_saturation:steer.right_saturation;
     x=std::copysign(steering_margin==0?DaytonaRemoveDeadzone(std::abs(x),steer.deadzone):
         clamp((std::abs(x)-steer.deadzone)/(1-steer.deadzone-steering_margin),0,1),x);
+    if(apply_response)x=std::copysign(DaytonaResponse(std::abs(x),steer.response),x);
     auto pedal=[&](double r,const DaytonaPedalCalibration& c,std::uint8_t& dest){
         if(!std::isfinite(c.released)||!std::isfinite(c.pressed)||c.released==c.pressed||
             !std::isfinite(c.pressed-c.released)||!DaytonaValidDeadzone(c.deadzone)||
-            !DaytonaValidDeadzone(c.saturation))return false;
+            !DaytonaValidDeadzone(c.saturation)||!DaytonaValidResponse(c.response))return false;
         r=clamp(r,std::min(c.released,c.pressed),std::max(c.released,c.pressed));
         const auto travel=(r-c.released)/(c.pressed-c.released);
         // Preserve the exact previous arithmetic when the extension is off.
@@ -49,8 +58,9 @@ inline bool MapDaytonaWheel(const DaytonaWheelSample& raw,const DaytonaAxisCalib
         // independent of the release deadzone and raw axis polarity.
         const double mapped=c.saturation==0?DaytonaRemoveDeadzone(travel,c.deadzone):
             clamp((travel-c.deadzone)/(1-c.deadzone-c.saturation),0,1);
-        dest=static_cast<std::uint8_t>(std::lround(c.deadzone==0&&c.saturation==0?
-            32+192*(r-c.released)/(c.pressed-c.released):32+192*mapped));
+        const double response=apply_response?c.response:1;
+        dest=static_cast<std::uint8_t>(std::lround(c.deadzone==0&&c.saturation==0&&response==1?
+            32+192*(r-c.released)/(c.pressed-c.released):32+192*DaytonaResponse(mapped,response)));
         return true;
     };
     DaytonaCabinetInput next;

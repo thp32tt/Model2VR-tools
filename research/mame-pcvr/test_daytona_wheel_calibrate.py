@@ -324,6 +324,22 @@ with tempfile.TemporaryDirectory() as tmp:
     for bad in ("0.26", "-0.01", "nan", "0.1 extra"):
         run(trace, dz, *args, "--deadzone", bad, "0", "0", ok=False)
         assert not dz.exists()
+    curve = root / "curve.txt"
+    run(trace, curve, *args, "--response-curve", "2", "2", "0.5")
+    assert curve.read_text().splitlines()[-1] == "response_curve 2 2 0.5"
+    intermediate.write_text(header + row(1,(-15000,0,-30000)))
+    assert "1\t50\t0\tMAPPED\t152\t80\t128\t0" in run("--preview", intermediate, curve)
+    curve.unlink()
+    for bad in ("0.49", "2.01", "nan", "1 extra"):
+        run(trace, curve, *args, "--response-curve", bad, "1", "1", ok=False)
+        assert not curve.exists()
+    run(trace, curve, *args, "--response-curve", "1", "1", "1", "--response-curve", "1", "1", "1", ok=False)
+    assert not curve.exists()
+    run("--create-native", curve, "200", "120", "40", "220", "40", "32", "224",
+        "--response-curve", "2", "2", "0.5")
+    assert curve.read_text().splitlines()[-1] == "response_curve 2 2 0.5"
+    assert run("--preview-native", curve, "80", "130", "80") == "steering\tgas\tbrake\n152\t80\t128\n"
+    curve.unlink()
     original = out.read_bytes()
     run(trace, out, *args, ok=False)
     assert out.read_bytes() == original

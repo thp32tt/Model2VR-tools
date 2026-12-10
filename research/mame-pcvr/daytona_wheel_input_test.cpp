@@ -27,6 +27,18 @@ int main(){
     if(MapDaytonaWheel({100,100,0,0,true},dz,dg,db,out)||out.steering!=128||out.gas!=32||out.brake!=32)return 18;
     dg.deadzone=0;dz.deadzone=std::numeric_limits<double>::quiet_NaN();
     if(MapDaytonaWheel({0,0,0,0,true},dz,dg,db,out))return 19;
+    // Curve applies after endpoint calibration and is optional per axis.
+    DaytonaAxisCalibration curved{-100,0,100,false,0,0,0,2};
+    DaytonaPedalCalibration cg{0,100,0,0,2},cb{100,0,0,0,0.5};
+    if(!MapDaytonaWheel({-50,50,75,0,true},curved,cg,cb,out)||out.steering!=104||out.gas!=80||out.brake!=128)return 20;
+    if(!MapDaytonaWheel({-50,50,75,0,true},curved,cg,cb,out,false)||out.steering!=80||out.gas!=128||out.brake!=80)return 21;
+    if(!MapDaytonaWheel({100,100,100,0,true},curved,cg,cb,out)||out.steering!=224||out.gas!=224||out.brake!=32)return 22;
+    curved.invert=true;
+    if(!MapDaytonaWheel({-50,0,0,0,true},curved,cg,cb,out)||out.steering!=152||out.gas!=32||out.brake!=224)return 23;
+    cg.response=2.01;
+    if(MapDaytonaWheel({0,0,0,0,true},curved,cg,cb,out)||out.steering!=128||out.gas!=32||out.brake!=32)return 24;
+    cg.response=1;curved.response=std::numeric_limits<double>::quiet_NaN();
+    if(MapDaytonaWheel({0,0,0,0,true},curved,cg,cb,out))return 25;
     std::uint8_t prev=0x60,g=0;
     auto step=[&](std::uint8_t bits){g=DaytonaGearStep(bits,g,prev);return g;};
     if(step(0x40)!=0||step(0)!=0||step(0x40)!=1||step(0x40)!=1)return 7;

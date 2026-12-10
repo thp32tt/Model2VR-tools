@@ -8,6 +8,35 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        // The actual selected provider must not use shaped ADC alone to
+        // establish a safe rearm. Small nonzero linear inputs round to
+        // neutral with exponent 2; the existing linear gate still blocks.
+        using A=DaytonaWheelAdmission;
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\nresponse_curve 2 2 2 steering_center_rearm pedals_release_rearm");
+        CHECK(p.mode==SelectedWheelMode::Explicit);
+        SelectedWheelState state(p);
+        const auto ms=[](int v){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(v);};
+        std::array<std::int32_t,8> raw{3000,57000,-57000};
+        auto poll=[&](int v){return state.PublishFromPoll("ID",raw,7,0,0,ms(v),ms(v+1));};
+        CHECK(!poll(1));
+        auto blocked=state.Read(ms(2));
+        CHECK(blocked.admission==A::RearmRequired&&blocked.rearm_mask==14);
+        raw={0,60000,-60000};CHECK(poll(3));
+        raw={30000,0,0};CHECK(poll(5));
+        auto live=state.Read(ms(6));
+        CHECK(live.fresh&&live.cabinet.steering==152&&live.cabinet.gas==80&&live.cabinet.brake==80);
+        state.Lost("ID",ms(7));raw={3000,57000,-57000};CHECK(!poll(8));
+        CHECK(state.Read(ms(9)).rearm_mask==14);
+        raw={0,60000,-60000};CHECK(poll(10));
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\nresponse_curve 0.49 1 1").mode==SelectedWheelMode::Invalid);
+        CHECK(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\nresponse_curve 1 1 1 response_curve 1 1 1").mode==SelectedWheelMode::Invalid);
+        // Amplifying curves must also satisfy the final mapped neutral.
+        auto amplify=p;amplify.steering.response=amplify.gas.response=amplify.brake.response=0.5;
+        SelectedWheelState second(amplify);raw={100,59900,-59900};
+        CHECK(!second.PublishFromPoll("ID",raw,7,0,0,ms(1),ms(2)));
+        CHECK(second.Read(ms(2)).rearm_mask==14);
+    }
+    {
         using A=DaytonaWheelAdmission;
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm steering_center_rearm pedals_release_rearm");
         const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};

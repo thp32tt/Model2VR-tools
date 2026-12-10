@@ -21,7 +21,7 @@ struct DaytonaNativeCalibration {
         if(!(in>>p.steering.minimum>>p.steering.center>>p.steering.maximum>>invert
             >>p.gas.released>>p.gas.pressed>>p.brake.released>>p.brake.pressed))return p;
         if(invert!=0&&invert!=1)return p;
-        bool deadzone_seen=false,saturation_seen=false,steering_saturation_seen=false;
+        bool deadzone_seen=false,saturation_seen=false,steering_saturation_seen=false,response_seen=false;
         in>>std::ws;
         while(!in.eof()){
             std::string option;
@@ -35,6 +35,9 @@ struct DaytonaNativeCalibration {
             }else if(option=="steering_saturation"&&!steering_saturation_seen){
                 if(!(in>>p.steering.left_saturation>>p.steering.right_saturation))return p;
                 steering_saturation_seen=true;
+            }else if(option=="response_curve"&&!response_seen){
+                if(!(in>>p.steering.response>>p.gas.response>>p.brake.response))return p;
+                response_seen=true;
             }else return p;
             in>>std::ws;
         }
