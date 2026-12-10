@@ -26,6 +26,8 @@ struct PreviewEyePair {
     // Actual immutable resource creations in this successful submission.
     bool material_uploaded=false;
     unsigned plane_upload_mask=0;
+    // New private depth/stencil surfaces allocated for this successful pair.
+    unsigned depth_allocation_mask=0;
 };
 struct PreviewVertex {
     std::array<float,4> position,color;
@@ -261,7 +263,7 @@ float4 PS(P p):SV_Target {
         rt.BlendOp=D3D11_BLEND_OP_ADD;rt.SrcBlendAlpha=D3D11_BLEND_ONE;rt.DestBlendAlpha=D3D11_BLEND_ZERO;
         rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
         if(FAILED(device_->CreateBlendState(&blend,foreground_blend_.ReleaseAndGetAddressOf())))return false;
-        material_cache_={};plane_cache_={};
+        material_cache_={};plane_cache_={};depth_cache_={};
         ready_=true;return true;
     }
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
@@ -274,6 +276,11 @@ float4 PS(P p):SV_Target {
            !DaytonaValidOpacity(opacity)||!ready_||FAILED(device_->GetDeviceRemovedReason())||!p.total||!p.selected||p.selected>p.total)return false;
         for(const auto& e:extents)
             if(!e.width||!e.height||e.width>MaxEyeDimension||e.height>MaxEyeDimension)return false;
+        // Reject corrupt tile capture before allocating any eye resources.
+        if(composite_layers&&!ValidateDaytonaPlanePayload(p,[&](){
+            return DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye)&&
+                SUCCEEDED(device_->GetDeviceRemovedReason());
+        }))return false;
         // Preflight and allocate both eyes before drawing; old output stays
         // untouched unless both new render targets have been produced.
         PreviewEyePair candidate;
@@ -285,6 +292,7 @@ float4 PS(P p):SV_Target {
         candidate.layer_composited=composite_layers;candidate.flat_layers=layers;candidate.foreground_opacity=opacity;
         std::array<ComPtr<ID3D11RenderTargetView>,2> rt;
         std::array<ComPtr<ID3D11DepthStencilView>,2> ds;
+        std::array<DepthScratch,2> pending_depth;
         std::array<ComPtr<ID3D11Buffer>,2> vb;
         std::array<std::vector<PreviewVertex>,2> vertices;
         D3D11_TEXTURE2D_DESC color{};
@@ -307,12 +315,21 @@ float4 PS(P p):SV_Target {
             b.ByteWidth=static_cast<UINT>(vertices[eye].size()*sizeof(PreviewVertex));
             b.Usage=D3D11_USAGE_IMMUTABLE;b.BindFlags=D3D11_BIND_VERTEX_BUFFER;
             D3D11_SUBRESOURCE_DATA data{};data.pSysMem=vertices[eye].data();
-            ComPtr<ID3D11Texture2D> depth_texture;
             if(FAILED(device_->CreateBuffer(&b,&data,vb[eye].GetAddressOf()))||
                FAILED(device_->CreateTexture2D(&color,nullptr,candidate.colors[eye].GetAddressOf()))||
-               FAILED(device_->CreateRenderTargetView(candidate.colors[eye].Get(),nullptr,rt[eye].GetAddressOf()))||
-               FAILED(device_->CreateTexture2D(&depth,nullptr,depth_texture.GetAddressOf()))||
-               FAILED(device_->CreateDepthStencilView(depth_texture.Get(),nullptr,ds[eye].GetAddressOf())))return false;
+               FAILED(device_->CreateRenderTargetView(candidate.colors[eye].Get(),nullptr,rt[eye].GetAddressOf())))return false;
+            const auto& current=depth_cache_[eye];
+            // Only the private stencil scratch can be reused. The published
+            // color textures may still belong to the XR consumer.
+            if(current.view&&current.width==depth.Width&&current.height==depth.Height){
+                ds[eye]=current.view;
+            }else{
+                ComPtr<ID3D11Texture2D> texture;
+                if(FAILED(device_->CreateTexture2D(&depth,nullptr,texture.GetAddressOf()))||
+                   FAILED(device_->CreateDepthStencilView(texture.Get(),nullptr,ds[eye].GetAddressOf())))return false;
+                pending_depth[eye]={depth.Width,depth.Height,ds[eye]};
+                candidate.depth_allocation_mask|=1u<<eye;
+            }
         }
         // Same scene at a new HMD pose needs new geometry and eye targets,
         // not another identical immutable board/plane upload. Compare exact
@@ -344,13 +361,7 @@ float4 PS(P p):SV_Target {
         std::array<ComPtr<ID3D11ShaderResourceView>,2> planes;
         if(composite_layers){
             const auto w=p.layer_width,h=p.layer_height;
-            if(p.layer_left>511||p.layer_top>511||!w||!h||w>512-p.layer_left||h>512-p.layer_top||
-               p.background.size()!=std::size_t(w)*h*4||p.foreground.size()!=p.background.size())return false;
-            for(std::size_t i=3;i<p.background.size();i+=4){
-                if((i%65536)==3&&(!DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye)||
-                   FAILED(device_->GetDeviceRemovedReason())))return false;
-                if(p.background[i]!=255||(p.foreground[i]!=0&&p.foreground[i]!=255))return false;
-            }
+            // Shape and alpha already passed full CPU preflight.
             D3D11_TEXTURE2D_DESC desc=color;
             desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -402,6 +413,9 @@ float4 PS(P p):SV_Target {
             const D3D11_VIEWPORT vp{0,0,float(extents[eye].width),float(extents[eye].height),0,1};
             context_->RSSetViewports(1,&vp);
             context_->ClearRenderTargetView(rt[eye].Get(),clear);
+            // The sole immediate context orders the clear after all prior
+            // draws, including cancelled submissions. No stencil is carried
+            // across frames; no CPU wait or GPU completion claim.
             context_->ClearDepthStencilView(ds[eye].Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
             ID3D11RenderTargetView* target=rt[eye].Get();
             const auto allowed=[&](DaytonaRenderStage stage){
@@ -435,10 +449,20 @@ float4 PS(P p):SV_Target {
         // Immutable SRVs keep their own device resources alive; no write
         // to an in-flight texture or stale hidden-layer binding is needed.
         CommitDaytonaImmutableUpload(material_cache_,pending_material);
-        for(unsigned j=0;j<2;++j)CommitDaytonaImmutableUpload(plane_cache_[j],pending_planes[j]);
+        for(unsigned j=0;j<2;++j){
+            CommitDaytonaImmutableUpload(plane_cache_[j],pending_planes[j]);
+            if(pending_depth[j].view)depth_cache_[j]=std::move(pending_depth[j]);
+        }
         out=std::move(candidate);return true;
     }
 private:
+    struct DepthScratch {
+        unsigned width=0,height=0;
+        ComPtr<ID3D11DepthStencilView> view;
+    };
+    // One bounded private scratch per eye. Resize replaces only on complete
+    // publication; reinitialization clears both. Never exposed to XR.
+    std::array<DepthScratch,2> depth_cache_{};
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11VertexShader> vs_;

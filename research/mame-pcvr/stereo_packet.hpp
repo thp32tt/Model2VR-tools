@@ -32,6 +32,19 @@ struct StereoPacket {
     std::uint32_t layer_left=0,layer_top=0,layer_width=0,layer_height=0;
     std::vector<std::uint8_t> background,foreground;
 };
+// Full flat-plane payload is validated before GPU allocations. The bounds
+// and binary alpha contract are the original captured 512x512 tile space.
+template<class Admit>
+bool ValidateDaytonaPlanePayload(const StereoPacket& p,Admit&& admit){
+    const auto w=p.layer_width,h=p.layer_height;
+    if(p.layer_left>511||p.layer_top>511||!w||!h||w>512-p.layer_left||h>512-p.layer_top||
+       p.background.size()!=std::size_t(w)*h*4||p.foreground.size()!=p.background.size())return false;
+    for(std::size_t i=3;i<p.background.size();i+=4){
+        if((i%65536)==3&&!admit())return false;
+        if(p.background[i]!=255||(p.foreground[i]!=0&&p.foreground[i]!=255))return false;
+    }
+    return admit();
+}
 // Preserve original polygon/triangle order and keep each draw on a complete
 // triangle boundary. This is CPU submission admission, not a GPU fence.
 inline constexpr unsigned DaytonaDrawBatchVertices=1024u*3u;

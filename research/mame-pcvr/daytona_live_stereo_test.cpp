@@ -22,6 +22,24 @@ struct BitmapFixture {
 };
 int main(){
     {
+        StereoPacket planes;
+        planes.layer_left=510;planes.layer_top=510;
+        planes.layer_width=2;planes.layer_height=2;
+        planes.background.assign(16,255);planes.foreground.assign(16,0);
+        unsigned checks=0;
+        CHECK(ValidateDaytonaPlanePayload(planes,[&](){++checks;return true;})&&checks==2);
+        checks=0;
+        CHECK(!ValidateDaytonaPlanePayload(planes,[&](){return ++checks<2;})&&checks==2);
+        planes.foreground.back()=127;
+        CHECK(!ValidateDaytonaPlanePayload(planes,[](){return true;}));
+        planes.foreground.back()=0;planes.background.back()=0;
+        CHECK(!ValidateDaytonaPlanePayload(planes,[](){return true;}));
+        planes.background.back()=255;planes.layer_left=511;
+        CHECK(!ValidateDaytonaPlanePayload(planes,[](){return true;}));
+        planes.layer_left=510;planes.foreground.pop_back();
+        CHECK(!ValidateDaytonaPlanePayload(planes,[](){return true;}));
+    }
+    {
         std::vector<std::pair<unsigned,unsigned>> batches;
         unsigned checks=0;
         const auto draw=[&](unsigned first,unsigned count){batches.emplace_back(first,count);};
@@ -254,7 +272,7 @@ int main(){
     auto fresh=std::make_unique<LiveScene>(*source);fresh->frame=21;CHECK(box.Publish(epoch,std::move(fresh)));
     PreviewEyePair pair;CHECK(live.Render(epoch,profile,eyes,128,128,pair,true));
     CHECK(pair.frame==21&&pair.colors[0].Get()!=pair.colors[1].Get());
-    CHECK(pair.material_uploaded&&pair.plane_upload_mask==3);
+    CHECK(pair.material_uploaded&&pair.plane_upload_mask==3&&pair.depth_allocation_mask==3);
     std::array<std::vector<std::uint8_t>,2> pixels;
     for(unsigned e=0;e<2;++e){
         D3D11_TEXTURE2D_DESC desc{};pair.colors[e]->GetDesc(&desc);
@@ -296,8 +314,37 @@ int main(){
     cached.frame=700;
     PreviewEyePair cached_pair;
     CHECK(renderer.Render(cached,split_extents,cached_pair,true));
-    CHECK(!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0&&cached_pair.frame==700);
+    CHECK(!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0&&cached_pair.frame==700&&cached_pair.depth_allocation_mask==0);
     CHECK(cached_pair.colors[0].Get()!=pair.colors[0].Get());
+    // The per-eye private stencil cache must not retain first-fill from
+    // the previous draw, nor expose/recycle previously published colors.
+    std::array<std::uint8_t,4> scratch_pixel{};
+    const auto center=[&](const PreviewEyePair& result,unsigned eye,std::array<std::uint8_t,4>& rgba){
+        D3D11_TEXTURE2D_DESC desc{};result.colors[eye]->GetDesc(&desc);
+        const unsigned x=desc.Width/2,y=desc.Height/2;
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> staging;
+        if(FAILED(d->CreateTexture2D(&desc,nullptr,staging.GetAddressOf())))return false;
+        c->CopyResource(staging.Get(),result.colors[eye].Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if(FAILED(c->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)))return false;
+        std::memcpy(rgba.data(),static_cast<const std::uint8_t*>(map.pData)+std::size_t(y)*map.RowPitch+x*4,4);
+        c->Unmap(staging.Get(),0);return true;
+    };
+    const std::array<std::uint8_t,4> geometry_pixel{17,91,203,255};
+    for(unsigned e=0;e<2;++e)CHECK(center(cached_pair,e,scratch_pixel)&&scratch_pixel==geometry_pixel);
+    const DaytonaEyeExtents resized{{{128,128},{96,160}}};
+    auto held_right=cached_pair.colors[1];
+    CHECK(!renderer.Render(cached,resized,cached_pair,true,
+        [](DaytonaRenderStage stage,unsigned){return stage!=DaytonaRenderStage::Publish;}));
+    CHECK(cached_pair.colors[1].Get()==held_right.Get()&&cached_pair.depth_allocation_mask==0);
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true)&&cached_pair.depth_allocation_mask==0);
+    CHECK(renderer.Render(cached,resized,cached_pair,true)&&cached_pair.depth_allocation_mask==2);
+    CHECK(renderer.Render(cached,resized,cached_pair,true)&&cached_pair.depth_allocation_mask==0);
+    for(unsigned e=0;e<2;++e)CHECK(center(cached_pair,e,scratch_pixel)&&scratch_pixel==geometry_pixel);
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true)&&cached_pair.depth_allocation_mask==2);
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true)&&cached_pair.depth_allocation_mask==0);
+    for(unsigned e=0;e<2;++e)CHECK(center(pair,e,scratch_pixel)&&scratch_pixel==geometry_pixel);
     auto changed_cache=cached;
     changed_cache.background[0]=0x71;
     changed_cache.material[ColorOffset+2*(256+32)]=77;
@@ -345,6 +392,11 @@ int main(){
     bad_right.triangles.front().vertices.front().clip[1][0]=std::numeric_limits<float>::infinity();
     unsigned allocations=0;
     CHECK(!renderer.Render(bad_right,split_extents,cached_pair,true,
+        [&](DaytonaRenderStage stage,unsigned){if(stage==DaytonaRenderStage::AllocateEye)++allocations;return true;}));
+    CHECK(allocations==0);
+    auto bad_plane=cached;
+    bad_plane.foreground.back()=128;
+    CHECK(!renderer.Render(bad_plane,split_extents,cached_pair,true,
         [&](DaytonaRenderStage stage,unsigned){if(stage==DaytonaRenderStage::AllocateEye)++allocations;return true;}));
     CHECK(allocations==0);
     // Force a second geometry batch with degenerate primitives, then draw the
