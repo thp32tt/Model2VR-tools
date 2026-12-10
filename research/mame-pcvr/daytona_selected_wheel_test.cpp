@@ -51,6 +51,7 @@ int main(){
         CHECK(state.ReadCabinet(false,ms(256)).fresh); // diagnostics do not mutate game
         state.SetSuspended(true,ms(257));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(258),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(1000),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering&&!w.gear_latch);
         state.SetSuspended(false,ms(259));
         gear.SetSuspended(false);
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(259),&gear)&&w.state==DAYTONA_WHEEL_WAITING);

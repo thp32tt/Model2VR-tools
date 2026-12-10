@@ -436,9 +436,9 @@ public:
         out={};if(remaining)*remaining=Clock::duration::zero();
         if(profile_.mode!=SelectedWheelMode::Explicit){
             out=ReadCabinet(false,now);
-            // Native bindings do not provide selected ADC state. Only the
-            // independent emulation-owned gear latch can be observed.
-            if(out.mode==SelectedWheelMode::Native&&visit){
+            // Native and invalid bindings do not provide selected ADC
+            // state, but both must observe the independent owner lifecycle.
+            if(visit){
                 if(now==Clock::time_point::min())now=Clock::now();
                 visit(context,out,now);
             }
@@ -455,7 +455,7 @@ public:
         // Optional read-only companion evidence is sampled while the same
         // selected generation remains locked. Visitor must never block or
         // reenter selected state; gear evidence only uses try_lock.
-        if(visit&&out.fresh)visit(context,out,now);
+        if(visit)visit(context,out,now);
         return true;
     }
     SelectedWheelSample Read(Clock::time_point now=Clock::time_point::min()){
