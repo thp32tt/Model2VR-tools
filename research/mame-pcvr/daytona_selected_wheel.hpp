@@ -898,6 +898,9 @@ inline SelectedWheelState& SelectedDaytonaWheel(){
         auto p=SelectedWheelProfile::Read(std::filesystem::path(path));
         if(p.mode==SelectedWheelMode::Invalid)
             std::cerr<<"DAYTONAVR_WHEEL_PROFILE invalid; selected wheel input disabled\n";
+        else
+            std::cerr<<"DaytonaVR loaded input response: selected "
+                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<"\n";
         return p;
     }());
     return state;

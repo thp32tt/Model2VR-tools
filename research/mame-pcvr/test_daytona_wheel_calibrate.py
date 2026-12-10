@@ -426,4 +426,39 @@ with tempfile.TemporaryDirectory() as tmp:
     native.unlink()
     run("--validate-native", native, ok=False)
     run("--validate-native", root, ok=False)
+    # Compare the exact production mapping and independent rearm on identical
+    # raw observations. A changed endpoint/binding/interlock is not a curve comparison.
+    before, after = root / "compare-before.txt", root / "compare-after.txt"
+    before.write_text("\n".join(expected + ["steering_center_rearm", "pedals_release_rearm"]) + "\n")
+    run("--tune-response", before, after, "2", "2", "0.5")
+    trace.write_text(header + "".join([
+        row(1, (0,60000,-60000)), row(2,(15000,0,0)),
+        row(3,(0,0,0), count=0,event="L",mask=0), row(4,(0,60000,-60000),mask=7),
+        row(5,(0,60000,0),mask=3)]))
+    assert run("--describe-response", before) == "DaytonaVR loaded input response: selected 1 1 1\n"
+    assert run("--describe-response", after) == "DaytonaVR loaded input response: selected 2 2 0.5\n"
+    assert not run("--describe-native-response", after, ok=False)
+    report = run("--compare-response", trace, before, after)
+    assert "1\t50\t0\tMAPPED\t128\t128\t32\t32\t32\t32\tLIVE\tLIVE\t0\t0\n" in report
+    assert "2\t100\t0\tMAPPED\t80\t104\t128\t80\t128\t168\tREARM_REQUIRED\tREARM_REQUIRED\t14\t14\n" in report
+    assert "3\t150\t1\tLOSS\tNA\tNA\tNA\tNA\tNA\tNA\tDEVICE_LOST\tDEVICE_LOST\t0\t0\n" in report
+    assert "5\t250\t2\tREJECTED\tNA\tNA\tNA\tNA\tNA\tNA\tMAPPING_REJECTED\tMAPPING_REJECTED\t0\t0\n" in report
+    assert "mapped_rows\t3\nchanged_adc_rows\t1\neligible_before\t2\neligible_after\t2\n" in report
+    after.write_text(after.read_text().replace("steering_center_rearm\n",""))
+    assert not run("--compare-response", trace, before, after, ok=False)
+    after.write_text(before.read_text().replace("-30000 0 30000","-29000 0 30000"))
+    assert not run("--compare-response", trace, before, after, ok=False)
+    before.write_text("40 120 200 1 220 40 32 224\n")
+    after.unlink()
+    run("--tune-native-response", before, after, "2", "2", "0.5")
+    assert run("--describe-native-response", before) == "DaytonaVR loaded input response: native 1 1 1\n"
+    assert run("--describe-native-response", after) == "DaytonaVR loaded input response: native 2 2 0.5\n"
+    assert not run("--describe-response", after, ok=False)
+    sweep = run("--compare-native-response", before, after).splitlines()
+    assert len(sweep) == 195
+    assert sweep[2] == "32\t224\t224\t224\t224\t32\t32"
+    assert "120\t128\t128\t139\t91\t120\t162" in sweep
+    assert sweep[-1] == "224\t32\t32\t32\t32\t224\t224"
+    after.write_text(after.read_text().replace("40 120 200","40 121 200"))
+    assert not run("--compare-native-response", before, after, ok=False)
 print("wheel calibration executable: selected and native profile checks PASS (synthetic only)")

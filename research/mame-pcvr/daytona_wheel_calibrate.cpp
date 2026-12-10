@@ -133,6 +133,81 @@ void Preview(const Trace& t,const SelectedWheelProfile& p){
                  <<'\t'<<unsigned(s.cabinet.brake)<<'\t'<<unsigned(s.gear_bits)<<'\n';
     }
 }
+// A response comparison must isolate the three response exponents, not
+// silently compare changed calibration, bindings or physical rearm settings.
+bool SameAxis(const DaytonaAxisCalibration& a,const DaytonaAxisCalibration& b){
+    return a.minimum==b.minimum&&a.center==b.center&&a.maximum==b.maximum&&a.invert==b.invert&&
+        a.deadzone==b.deadzone&&a.left_saturation==b.left_saturation&&a.right_saturation==b.right_saturation;
+}
+bool SamePedal(const DaytonaPedalCalibration& a,const DaytonaPedalCalibration& b){
+    return a.released==b.released&&a.pressed==b.pressed&&a.deadzone==b.deadzone&&a.saturation==b.saturation;
+}
+template<class P> bool SameCalibration(const P& a,const P& b){
+    return SameAxis(a.steering,b.steering)&&SamePedal(a.gas,b.gas)&&SamePedal(a.brake,b.brake);
+}
+bool SameSelectedBinding(const SelectedWheelProfile& a,const SelectedWheelProfile& b){
+    return a.id==b.id&&a.axes==b.axes&&a.buttons==b.buttons&&SameCalibration(a,b)&&
+        a.hpattern_release_neutral==b.hpattern_release_neutral&&a.pedals_release_rearm==b.pedals_release_rearm&&
+        a.steering_center_rearm==b.steering_center_rearm&&a.shifter_neutral_rearm==b.shifter_neutral_rearm&&
+        a.paddle_release_rearm==b.paddle_release_rearm;
+}
+SelectedWheelSample FirstPoll(const Trace& t,const Row& r,const SelectedWheelProfile& p){
+    SelectedWheelState selected(p);
+    const auto now=SelectedWheelState::Clock::time_point{};
+    std::array<std::int32_t,8> raw{};
+    std::copy(r.axes.begin(),r.axes.end(),raw.begin());
+    if(r.live)selected.PublishFromPoll(t.id,raw,static_cast<std::uint8_t>(r.available),r.buttons,r.count,now,now);
+    else selected.Lost(t.id,now);
+    return selected.Read(now);
+}
+void CompareResponse(const Trace& t,const SelectedWheelProfile& a,const SelectedWheelProfile& b){
+    Require(a.mode==SelectedWheelMode::Explicit&&b.mode==SelectedWheelMode::Explicit&&
+        a.id==t.id&&SameSelectedBinding(a,b),"response comparison requires the same valid device, calibration, bindings and interlocks");
+    auto bare_a=a,bare_b=b;
+    for(auto* p:{&bare_a,&bare_b})
+        p->steering_center_rearm=p->pedals_release_rearm=p->shifter_neutral_rearm=p->paddle_release_rearm=false;
+    std::cout<<"Independent first-poll and mapped observations only; no live recovery or torque proof.\n"
+        <<"seq\tms\tsegment\tstate\tsteering_before\tsteering_after\tgas_before\tgas_after\tbrake_before\tbrake_after"
+        <<"\tadmission_before\tadmission_after\trearm_mask_before\trearm_mask_after\n";
+    unsigned mapped=0,eligible_before=0,eligible_after=0,changed=0,blocked_new=0,unblocked_new=0;
+    for(std::size_t i=0;i<t.rows.size();++i){
+        const auto& r=t.rows[i];const auto ma=FirstPoll(t,r,bare_a),mb=FirstPoll(t,r,bare_b);
+        const auto sa=FirstPoll(t,r,a),sb=FirstPoll(t,r,b);
+        const bool valid=ma.fresh&&mb.fresh;
+        if(valid){
+            ++mapped;
+            if(ma.cabinet.steering!=mb.cabinet.steering||ma.cabinet.gas!=mb.cabinet.gas||
+               ma.cabinet.brake!=mb.cabinet.brake)++changed;
+        }
+        eligible_before+=sa.fresh;eligible_after+=sb.fresh;
+        blocked_new+=sa.fresh&&!sb.fresh;unblocked_new+=!sa.fresh&&sb.fresh;
+        std::cout<<i+1<<'\t'<<r.ms<<'\t'<<r.segment<<'\t'<<(valid?"MAPPED":r.live?"REJECTED":"LOSS");
+        if(valid)std::cout<<'\t'<<unsigned(ma.cabinet.steering)<<'\t'<<unsigned(mb.cabinet.steering)
+            <<'\t'<<unsigned(ma.cabinet.gas)<<'\t'<<unsigned(mb.cabinet.gas)
+            <<'\t'<<unsigned(ma.cabinet.brake)<<'\t'<<unsigned(mb.cabinet.brake);
+        else std::cout<<"\tNA\tNA\tNA\tNA\tNA\tNA";
+        std::cout<<'\t'<<DaytonaWheelAdmissionLabel(sa.admission)<<'\t'<<DaytonaWheelAdmissionLabel(sb.admission)
+            <<'\t'<<sa.rearm_mask<<'\t'<<sb.rearm_mask<<'\n';
+    }
+    std::cout<<"mapped_rows\t"<<mapped<<"\nchanged_adc_rows\t"<<changed
+        <<"\neligible_before\t"<<eligible_before<<"\neligible_after\t"<<eligible_after
+        <<"\nnewly_blocked\t"<<blocked_new<<"\nnewly_eligible\t"<<unblocked_new<<'\n';
+    Require(bool(std::cout),"response comparison write failed");
+}
+void CompareNativeResponse(const DaytonaNativeCalibration& a,const DaytonaNativeCalibration& b){
+    Require(a.mode==DaytonaNativeCalibration::Mode::Calibrated&&b.mode==DaytonaNativeCalibration::Mode::Calibrated&&
+        SameCalibration(a,b),"native response comparison requires the same valid measured calibration");
+    std::cout<<"Synthetic raw ADC sweep only; no physical travel or torque proof.\n"
+        <<"raw_adc\tsteering_before\tsteering_after\tgas_before\tgas_after\tbrake_before\tbrake_after\n";
+    for(unsigned i=32;i<=224;++i){
+        const auto raw=static_cast<std::uint8_t>(i);
+        const auto x=a.Apply(raw,raw,raw),y=b.Apply(raw,raw,raw);
+        std::cout<<i<<'\t'<<unsigned(x.steering)<<'\t'<<unsigned(y.steering)
+            <<'\t'<<unsigned(x.gas)<<'\t'<<unsigned(y.gas)
+            <<'\t'<<unsigned(x.brake)<<'\t'<<unsigned(y.brake)<<'\n';
+    }
+    Require(bool(std::cout),"native response comparison write failed");
+}
 // Check each actual raw observation as the first poll after startup/loss.
 // Do not replay the sparse trace as a continuous DirectInput journal.
 bool RearmObservation(const Trace& t,const Row& r,const SelectedWheelProfile& profile,
@@ -533,6 +608,27 @@ template<class Char> int Run(int argc,Char** argv){
             Preview(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
         if(argc==4&&std::filesystem::path(argv[1])=="--check-rearm"){
             CheckRearm(ReadTrace(argv[2]),SelectedWheelProfile::Read(std::filesystem::path(argv[3])));return 0;}
+        if(argc==5&&std::filesystem::path(argv[1])=="--compare-response"){
+            const auto trace=ReadTrace(argv[2]);
+            const auto a=SelectedWheelProfile::Read(std::filesystem::path(argv[3]));
+            const auto b=SelectedWheelProfile::Read(std::filesystem::path(argv[4]));
+            CompareResponse(trace,a,b);return 0;}
+        if(argc==4&&std::filesystem::path(argv[1])=="--compare-native-response"){
+            const auto a=DaytonaNativeCalibration::Read(std::filesystem::path(argv[2]));
+            const auto b=DaytonaNativeCalibration::Read(std::filesystem::path(argv[3]));
+            CompareNativeResponse(a,b);return 0;}
+        if(argc==3&&std::filesystem::path(argv[1])=="--describe-response"){
+            const auto p=SelectedWheelProfile::Read(std::filesystem::path(argv[2]));
+            Require(p.mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");
+            std::cout<<"DaytonaVR loaded input response: selected "
+                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<'\n';
+            Require(bool(std::cout),"response description write failed");return 0;}
+        if(argc==3&&std::filesystem::path(argv[1])=="--describe-native-response"){
+            const auto p=DaytonaNativeCalibration::Read(std::filesystem::path(argv[2]));
+            Require(p.mode==DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");
+            std::cout<<"DaytonaVR loaded input response: native "
+                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<'\n';
+            Require(bool(std::cout),"response description write failed");return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
         // The capture launcher must bind FFB evidence to the exact native
@@ -632,7 +728,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=40,"usage: DaytonaWheelCalibrate --tune-response source new steering gas brake | --tune-native-response source new steering gas brake | --inspect wheel.tsv | --preview wheel.tsv profile.txt | --check-rearm wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] [--response-curve steering gas brake] (native creation also accepts both saturation options and response curve)");
+        Require(argc>=18&&argc<=40,"usage: DaytonaWheelCalibrate --describe-response profile | --describe-native-response native-profile | --compare-response wheel.tsv before-profile after-profile | --compare-native-response before-profile after-profile | --tune-response source new steering gas brake | --tune-native-response source new steering gas brake | --inspect wheel.tsv | --preview wheel.tsv profile.txt | --check-rearm wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] [--response-curve steering gas brake] (native creation also accepts both saturation options and response curve)");
         std::optional<std::array<double,3>> deadzones,response;bool release_neutral=false,pedals_release_rearm=false,shifter_neutral_rearm=false,steering_center_rearm=false,paddle_release_rearm=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
         std::optional<std::array<double,2>> saturation,steering_saturation;

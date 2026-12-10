@@ -3,6 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
+#include <string>
 namespace model2vr_mame {
 // Original MAME Daytona input port range 0x20..0xe0, center 0x80.
 // Device raw axis calibration is deliberately independent of vendor IDs.
@@ -17,6 +22,17 @@ inline bool DaytonaValidDeadzone(double fraction) noexcept {
 // Unity preserves legacy arithmetic. Endpoints stay unchanged.
 inline bool DaytonaValidResponse(double value) noexcept {
     return std::isfinite(value)&&value>=0.5&&value<=2.0;
+}
+// Stable ASCII descriptor for the immutable profile actually loaded by the
+// game and the packaged calibrator. No device ID, raw data or force command.
+inline std::string DaytonaResponseProfileDescriptor(const DaytonaAxisCalibration& steering,
+    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake){
+    if(!DaytonaValidResponse(steering.response)||!DaytonaValidResponse(gas.response)||
+       !DaytonaValidResponse(brake.response))return {};
+    std::ostringstream out;out.imbue(std::locale::classic());
+    out<<std::setprecision(std::numeric_limits<double>::max_digits10)
+        <<steering.response<<' '<<gas.response<<' '<<brake.response;
+    return out.str();
 }
 inline double DaytonaResponse(double travel,double exponent) noexcept {
     return exponent==1||travel==0||travel==1?travel:std::pow(travel,exponent);
