@@ -81,6 +81,29 @@ with tempfile.TemporaryDirectory() as tmp:
         b"cabinet_adc_set\t8\t1\t1\t7\t6\t8\t128\t32\t224\t0\t2",
     ]
     assert b"cabinet_adc_set\t" not in run(v3)
+    command_adc = ("M2DRIVETIMELINE4\tdaytona\n"
+                   "1\t0\t900000000000000000\tA\t0\t128\t0\n"
+                   "2\t1\t0\tA\t1\t32\t0\n"
+                   "3\t1\t0\tA\t2\t64\t0\n"
+                   "4\t1\t149999999999999999\tC\t0\t42\t0\n"
+                   "5\t1\t150000000000000000\tC\t0\t42\t0\n"
+                   "6\t1\t150000000000000000\tA\t0\t128\t0\n"
+                   "7\t1\t150000000000000000\tC\t0\t42\t0\n"
+                   "8\t1\t150000000000000001\tA\t1\t32\t3\n"
+                   "9\t1\t150000000000000002\tC\t0\t42\t0\n"
+                   "10\t1\t150000000000000003\tA\t0\t128\t2\n"
+                   "11\t1\t150000000000000004\tA\t1\t32\t2\n"
+                   "12\t1\t150000000000000005\tA\t2\t224\t2\n"
+                   "13\t1\t150000000000000005\tC\t0\t42\t0\n"
+                   "14\t1\t150000000000000006\tL\t0\t0\t0\n"
+                   "15\t1\t150000000000000006\tL\t1\t0\t0\n"
+                   "16\t1\t150000000000000006\tC\t0\t42\t0\n")
+    assert [line for line in run(command_adc).splitlines() if line.startswith(b"command_cabinet_adc_set\t")] == [
+        b"command_cabinet_adc_set\t4\t1\t0\t1\t2\t3\t128\t32\t64\t0\t249999999999999999",
+        b"command_cabinet_adc_set\t7\t1\t0\t6\t2\t3\t128\t32\t64\t0\t150000000000000000",
+        b"command_cabinet_adc_set\t13\t1\t2\t10\t11\t12\t128\t32\t224\t0\t2",
+    ]
+    assert b"command_cabinet_adc_set\t" not in run(v3)
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

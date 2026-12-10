@@ -151,6 +151,11 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
             auto& p=*static_cast<GearPreview*>(context);
             if(p.gear)p.admitted=p.gear->Preview(s,stamp,p.value);
         },&preview)||!preview.admitted)return false;
+    // Lifecycle overrides every profile mode, including a malformed
+    // profile. An invalid configuration must not mask a terminal owner.
+    if(preview.value.state==DAYTONA_WHEEL_PAUSED||preview.value.state==DAYTONA_WHEEL_FINISHED){
+        out->state=preview.value.state;return true;
+    }
     if(sample.mode==SelectedWheelMode::Native){
         out->state=preview.value.state?preview.value.state:static_cast<uint32_t>(DAYTONA_WHEEL_NATIVE);
         out->steering=preview.value.steering;out->gas=preview.value.gas;out->brake=preview.value.brake;
@@ -160,9 +165,6 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
         return true;
     }
     if(sample.mode==SelectedWheelMode::Invalid){out->state=DAYTONA_WHEEL_INVALID;return true;}
-    if(preview.value.state==DAYTONA_WHEEL_PAUSED||preview.value.state==DAYTONA_WHEEL_FINISHED){
-        out->state=preview.value.state;return true;
-    }
     const auto wire=DaytonaWheelWireState(sample.admission);
     if(sample.fresh!=(wire==DAYTONA_WHEEL_LIVE))return false;
     if(sample.fresh){

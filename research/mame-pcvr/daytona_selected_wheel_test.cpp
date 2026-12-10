@@ -103,6 +103,7 @@ int main(){
         gear.PublishNativeAdc(2,32,0,ms(669));
         gear.Publish(native_read,1,ms(669));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(670),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.gear_latch&&!w.fresh_for_ns);
+        CHECK(ReadDaytonaWheelTelemetry(invalid,&w,ms(670),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.gear_latch&&!w.fresh_for_ns);
         gear.SetSuspended(false);
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(671),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.gear_latch&&!w.fresh_for_ns);
         gear.PublishNativeAdc(0,128,0,ms(672));
@@ -123,6 +124,7 @@ int main(){
         gear.Finish();gear.Clear();gear.SetSuspended(false);
         gear.Publish(native_read,4,ms(933));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(934),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);
+        CHECK(ReadDaytonaWheelTelemetry(invalid,&w,ms(934),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);
         w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }

@@ -117,5 +117,40 @@ int main(){
        early_exit.Record('A',0,128,2,90,0)||early_exit.Record('L',4,0,0,90,1))return 46;
     std::rewind(f);if(std::fgets(line,sizeof(line),f))return 47;
     if(std::strcmp(DaytonaTimelineStateName(early_exit.State()),"EXIT_BEFORE_START"))return 48;
+    std::fclose(f);f=std::tmpfile();if(!f)return 49;
+    DaytonaDriveTimeline heartbeat(f);
+    // Exactly 200 ms across the second boundary, independent of gear;
+    // source switch and return re-emit unchanged values of other axes.
+    if(!heartbeat.Record('A',0,128,0,1,900000000000000000LL)||
+       !heartbeat.Record('A',1,32,0,1,900000000000000000LL)||
+       !heartbeat.Record('A',3,2,0,1,900000000000000000LL)||
+       !heartbeat.Record('A',0,128,0,2,99999999999999999LL)||
+       !heartbeat.Record('A',0,128,0,2,100000000000000000LL)||
+       !heartbeat.Record('A',3,2,0,2,100000000000000000LL)||
+       !heartbeat.Record('A',1,32,1,2,100000000000000001LL)||
+       !heartbeat.Record('A',0,128,0,2,100000000000000002LL)||
+       !heartbeat.Record('A',1,32,0,2,100000000000000003LL)||
+       !heartbeat.Record('A',3,2,0,2,100000000000000004LL)||
+       !heartbeat.Record('L',3,0,0,0,0)||
+       !heartbeat.Record('A',0,128,0,0,0)||
+       !heartbeat.Record('A',3,2,0,0,0)||
+       !heartbeat.Record('L',4,0,0,0,1))return 50;
+    std::rewind(f);
+    for(const char* row:{"M2DRIVETIMELINE4\tdaytona\n",
+        "1\t1\t900000000000000000\tA\t0\t128\t0\n",
+        "2\t1\t900000000000000000\tA\t1\t32\t0\n",
+        "3\t1\t900000000000000000\tA\t3\t2\t0\n",
+        "4\t2\t100000000000000000\tA\t0\t128\t0\n",
+        "5\t2\t100000000000000000\tA\t3\t2\t0\n",
+        "6\t2\t100000000000000001\tA\t1\t32\t1\n",
+        "7\t2\t100000000000000002\tA\t0\t128\t0\n",
+        "8\t2\t100000000000000003\tA\t1\t32\t0\n",
+        "9\t0\t0\tL\t3\t0\t0\n",
+        "10\t0\t0\tA\t0\t128\t0\n",
+        "11\t0\t0\tA\t3\t2\t0\n",
+        "12\t0\t1\tL\t4\t0\t0\n"})
+        if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 51;
+    if(std::fgets(line,sizeof(line),f)||heartbeat.Count()!=12||
+       heartbeat.State()!=DaytonaTimelineState::ExitRecorded)return 52;
     std::fclose(f);return 0;
 }

@@ -193,6 +193,14 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::vector<AdcSet> adc_sets;
     std::array<Observation,3> adc_last{};
     unsigned adc_mask=0,adc_source=0;
+    // At most one row per actual C callback; unlike a prior completed
+    // set, re-evaluate the oldest observation at the command timestamp.
+    struct CommandAdcSet {std::uint64_t command_row;std::array<Observation,3> channel;EmulatedOffset oldest_age;};
+    std::vector<CommandAdcSet> command_adc_sets;
+    const auto adc_oldest=[&]() -> const Observation& {
+        return *std::min_element(adc_last.begin(),adc_last.end(),
+            [](const auto& a,const auto& b){return a.id<b.id;});
+    };
     // Latest actual cabinet observation before each command, not a held
     // state. At most four records per command; clear at every lifecycle.
     std::array<Observation,4> prior_cabinet{};
@@ -262,6 +270,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         if(kind=='L'){close_command('L',id);prior_seen.fill(false);adc_mask=0;}
         else if(kind=='C'){
             close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
+            if(adc_mask==7){
+                const auto age=Offset(adc_oldest(),observation);
+                if(age<EmulatedOffset{0,250000000000000000LL})
+                    command_adc_sets.push_back({id,adc_last,age});
+            }
             for(unsigned k=0;k<prior_seen.size();++k)
                 if(prior_seen[k])cabinet_before.push_back({id,prior_cabinet[k],Offset(prior_cabinet[k],observation)});
         }
@@ -295,9 +308,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                     if(adc_mask&&adc_source!=source)adc_mask=0;
                     adc_source=source;adc_last[channel]=observation;adc_mask|=1u<<channel;
                     if(adc_mask==7){
-                        const auto& oldest=*std::min_element(adc_last.begin(),adc_last.end(),
-                            [](const auto& a,const auto& b){return a.id<b.id;});
-                        const auto span=Offset(oldest,observation);
+                        const auto span=Offset(adc_oldest(),observation);
                         // Strictly below 250 ms in EMULATED time. This is
                         // not equivalent to the renderer's wall-clock lease.
                         if(span<EmulatedOffset{0,250000000000000000LL})adc_sets.push_back({adc_last,span});
@@ -427,6 +438,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<set.span.first<<'\t'<<set.span.second<<'\n';
     }
     std::cout<<"ADC sets use last committed A0/A1/A2 rows of one source and lifecycle, span <250 ms EMULATED; not simultaneous samples, F11 host-clock admission or motor evidence\n";
+    std::cout<<"command_cabinet_adc_set_index\tcommand_row\tepoch\tsource\tsteer_row\tgas_row\tbrake_row\tsteering\tgas\tbrake\toldest_age_sec\toldest_age_atto\n";
+    for(const auto& set:command_adc_sets){
+        const auto& a=set.channel;
+        std::cout<<"command_cabinet_adc_set\t"<<set.command_row<<'\t'<<a[0].epoch<<'\t'<<a[0].source
+                 <<'\t'<<a[0].id<<'\t'<<a[1].id<<'\t'<<a[2].id
+                 <<'\t'<<a[0].value<<'\t'<<a[1].value<<'\t'<<a[2].value
+                 <<'\t'<<set.oldest_age.first<<'\t'<<set.oldest_age.second<<'\n';
+    }
+    std::cout<<"Command ADC sets precede actual C callbacks, oldest age <250 ms EMULATED; absent sets are unknown, no causal or motor inference\n";
     // Same mapping used by the actual MAME gearbox callback. Preserve even
     // unrecognized historical values; never invent a valid gear or shift.
     std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";

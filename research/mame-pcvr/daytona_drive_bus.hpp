@@ -108,6 +108,14 @@ class DaytonaDriveTimeline {
     std::uint64_t count_=0;
     std::int64_t seconds_=0,attoseconds_=0;
     std::array<unsigned,4> cabinet_{{1024,1024,1024,1024}};
+    std::array<std::int64_t,4> cabinet_sec_{},cabinet_atto_{};
+    unsigned adc_source_=4; // unknown; source changes fence all three axes
+    static constexpr std::int64_t CabinetHeartbeat=200000000000000000LL;
+    bool CabinetDue(unsigned channel,std::int64_t sec,std::int64_t atto) const noexcept {
+        auto elapsed_sec=sec-cabinet_sec_[channel],elapsed_atto=atto-cabinet_atto_[channel];
+        if(elapsed_atto<0){--elapsed_sec;elapsed_atto+=1000000000000000000LL;}
+        return elapsed_sec>0||(elapsed_sec==0&&elapsed_atto>=CabinetHeartbeat);
+    }
     bool observed_=false;
     unsigned last_camera_parse_=0,camera_markers_=0;
     DaytonaTimelineState state_;
@@ -147,17 +155,26 @@ public:
         // Every lifecycle transition starts a new observation segment.
         // Re-emit unchanged ADC/gear values after resume; do not borrow
         // a pre-pause value for native calibration or drive correlation.
-        if(kind=='L')cabinet_.fill(1024);
+        if(kind=='L'){cabinet_.fill(1024);adc_source_=4;}
+        // A source transition invalidates all cached axes, not just the
+        // triggering channel. Never retain values from an earlier source run.
+        if(kind=='A'&&channel<3&&source!=adc_source_){
+            for(unsigned i=0;i<3;++i)cabinet_[i]=1024;
+            adc_source_=source;
+        }
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
-        if(kind=='A'&&cabinet_[channel]==code)return true;
+        // Actual unchanged callbacks supply bounded heartbeat observations.
+        // No timer-generated input, no reconstructed held values; unchanged
+        // gear and ADC use independent emulated-time deadlines.
+        if(kind=='A'&&cabinet_[channel]==code&&!CabinetDue(channel,sec,atto))return true;
         if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE4\tdaytona\n")<0){state_=DaytonaTimelineState::IoError;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
             state_=DaytonaTimelineState::IoError;return false;
         }
-        if(kind=='A')cabinet_[channel]=code;
+        if(kind=='A'){cabinet_[channel]=code;cabinet_sec_[channel]=sec;cabinet_atto_[channel]=atto;}
         if(kind=='V'){last_camera_parse_=channel;++camera_markers_;}
         ++count_;
         state_=(kind=='L'&&channel==4)?DaytonaTimelineState::ExitRecorded:
