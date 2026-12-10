@@ -45,9 +45,14 @@ int main(){
         gear.Publish(renewed.sample,4,ms(256));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.gear_latch==5);
         gear.Clear();CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&!w.gear_latch);
+        // Emulation owner marks pause before selected provider revokes.
+        gear.SetSuspended(true);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering&&!w.gear_latch);
+        CHECK(state.ReadCabinet(false,ms(256)).fresh); // diagnostics do not mutate game
         state.SetSuspended(true,ms(257));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(258),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering);
         state.SetSuspended(false,ms(259));
+        gear.SetSuspended(false);
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(259),&gear)&&w.state==DAYTONA_WHEEL_WAITING);
         state.Finish();
         CHECK(ReadDaytonaWheelTelemetry(state,&w)&&w.state==DAYTONA_WHEEL_FINISHED);

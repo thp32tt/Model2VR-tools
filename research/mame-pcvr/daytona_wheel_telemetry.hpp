@@ -79,8 +79,9 @@ public:
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         if(!lock.owns_lock())return;
         if(suspended_||finished_){
-            if(sample.mode==SelectedWheelMode::Native)
-                out.state=finished_?DAYTONA_WHEEL_FINISHED:DAYTONA_WHEEL_PAUSED;
+            // A selected sample can still be fresh between the emulation
+            // boundary and the provider's revocation. Never expose it then.
+            out.state=finished_?DAYTONA_WHEEL_FINISHED:DAYTONA_WHEEL_PAUSED;
             return;
         }
         if(sample.mode==SelectedWheelMode::Native)PreviewAdc(now,out);
@@ -141,6 +142,9 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
         return true;
     }
     if(sample.mode==SelectedWheelMode::Invalid){out->state=DAYTONA_WHEEL_INVALID;return true;}
+    if(preview.value.state==DAYTONA_WHEEL_PAUSED||preview.value.state==DAYTONA_WHEEL_FINISHED){
+        out->state=preview.value.state;return true;
+    }
     const auto wire=DaytonaWheelWireState(sample.admission);
     if(sample.fresh!=(wire==DAYTONA_WHEEL_LIVE))return false;
     if(sample.fresh){

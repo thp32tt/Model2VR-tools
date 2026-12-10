@@ -85,7 +85,30 @@ jobs:
           grep -F 'generation!=selected.generation' /tmp/daytona-mame/src/mame/sega/daytona_selected_wheel.hpp
           grep -F 'SelectedDaytonaWheel().ReadGear(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           test "$(grep -Fc 'SelectedDaytonaWheel().ReadCabinet(commit)' /tmp/daytona-mame/src/mame/sega/model2.cpp)" = 3
-          test "$(grep -Fc 'if (commit) { model2vr_mame::RecordDaytonaCabinet(' /tmp/daytona-mame/src/mame/sega/model2.cpp)" = 3
+          python3 - <<'PY'
+          from pathlib import Path
+          s = Path("/tmp/daytona-mame/src/mame/sega/model2.cpp").read_text()
+          for channel, name, field in ((0, "steer", "steering"), (1, "accel", "gas"), (2, "brake", "brake")):
+              begin = s.index(f"u8 model2o_state::daytona_{name}_r()")
+              part = s[begin:s.index("\n}\n", begin)]
+              assert part.count("ReadCabinet(commit)") == 1
+              assert "const bool commit = !machine().side_effects_disabled();" in part
+              gate = part.index("\tif (commit) {\n")
+              publish = f"\t\tif (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now());"
+              cabinet = f"model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source"
+              timeline = f"model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source"
+              assert all(part.count(x) == 1 for x in (publish, cabinet, timeline))
+              assert gate < part.index(publish) < part.index(cabinet) < part.index(timeline) < part.index("\n\t}\n\treturn input.")
+          for name, evidence, selected, first in (
+              ("pause", "SetSuspended(true)", "SetSuspended(true)", "evidence"),
+              ("resume", "SetSuspended(false)", "SetSuspended(false)", "selected"),
+              ("exit", "Finish()", "Finish()", "evidence")):
+              begin = s.index(f"void model2_state::daytona_wheel_{name}()")
+              part = s[begin:s.index("\n}\n", begin)]
+              a = part.index("DaytonaCommittedGear()." + evidence)
+              b = part.index("SelectedDaytonaWheel()." + selected)
+              assert (a < b) == (first == "evidence")
+          PY
           grep -F 'MACHINE_NOTIFY_PAUSE, machine_notify_delegate(&model2_state::daytona_wheel_pause, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'MACHINE_NOTIFY_RESUME, machine_notify_delegate(&model2_state::daytona_wheel_resume, this)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload)' /tmp/daytona-mame/src/mame/sega/model2.cpp

@@ -261,8 +261,8 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_resume()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Resume,t.seconds(),t.attoseconds());\n"
-        "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(false);\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
+        "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(false);\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(false);\n"
         "\tdaytona_scene_pause(false);\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
@@ -336,7 +336,11 @@ def patch_driver(original):
             "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
             "\t}\n"
             "\tconst auto t=machine().time();\n"
-            f"\tif (commit) {{ if (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now()); model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds()); }}\n"
+            "\tif (commit) {\n"
+            f"\t\tif (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now());\n"
+            f"\t\tmodel2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            f"\t\tmodel2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds());\n"
+            "\t}\n"
             f"\treturn input.{field};\n"
             "}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
