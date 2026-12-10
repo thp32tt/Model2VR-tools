@@ -65,9 +65,16 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
     DaytonaCommittedGearEvidence* gear=nullptr){
     if(!out||out->size!=sizeof(*out)||out->version!=DAYTONA_BRIDGE_WHEEL_VERSION)return false;
     *out={sizeof(*out),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
-    if(now==SelectedWheelState::Clock::time_point::min())now=SelectedWheelState::Clock::now();
+    // The production clock is sampled by TryPreviewCabinet under its lock.
+    // Do not sample before a concurrent provider poll has been admitted.
+    struct GearPreview {DaytonaCommittedGearEvidence* gear;DaytonaBridgeWheelTelemetry value{};};
+    GearPreview preview{gear,{}};
     SelectedWheelSample sample;SelectedWheelState::Clock::duration remaining{};
-    if(!selected.TryPreviewCabinet(sample,now,&remaining))return false;
+    if(!selected.TryPreviewCabinet(sample,now,&remaining,
+        [](void* context,const SelectedWheelSample& s,SelectedWheelState::Clock::time_point stamp){
+            auto& p=*static_cast<GearPreview*>(context);
+            if(p.gear)p.gear->Preview(s,stamp,p.value);
+        },&preview))return false;
     if(sample.mode==SelectedWheelMode::Native){out->state=DAYTONA_WHEEL_NATIVE;return true;}
     if(sample.mode==SelectedWheelMode::Invalid){out->state=DAYTONA_WHEEL_INVALID;return true;}
     const auto wire=DaytonaWheelWireState(sample.admission);
@@ -79,7 +86,8 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
         if(ns<=0||ns>DAYTONA_WHEEL_MAX_FRESH_NS)return false;
         out->fresh_for_ns=static_cast<uint32_t>(ns);
         out->steering=sample.cabinet.steering;out->gas=sample.cabinet.gas;out->brake=sample.cabinet.brake;
-        if(gear)gear->Preview(sample,now,*out);
+        out->gear_latch=preview.value.gear_latch;
+        out->gear_fresh_for_ns=preview.value.gear_fresh_for_ns;
     }else if(wire==DAYTONA_WHEEL_REARM)out->rearm_mask=sample.rearm_mask;
     out->state=wire;
     return true;

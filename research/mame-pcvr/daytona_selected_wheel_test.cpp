@@ -35,7 +35,16 @@ int main(){
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.state==DAYTONA_WHEEL_LIVE&&!w.gear_latch);
         gear.Publish(journal.sample,0,ms(252));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(253),&gear)&&w.gear_latch==1);
-        gear.Clear();CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(253),&gear)&&!w.gear_latch);
+        // A selected loss/reconnect between committed gearbox reads must
+        // not resurrect a fresh-looking gear from the preceding generation.
+        state.Lost("ID",ms(254));
+        CHECK(state.PublishFromPoll("ID",raw,7,2,2,ms(255),ms(256)));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.state==DAYTONA_WHEEL_LIVE&&!w.gear_latch);
+        const auto renewed=state.ReadGear(true,ms(256));
+        CHECK(renewed.sample.generation!=journal.sample.generation);
+        gear.Publish(renewed.sample,4,ms(256));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.gear_latch==5);
+        gear.Clear();CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&!w.gear_latch);
         state.SetSuspended(true,ms(257));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(258),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering);
         state.SetSuspended(false,ms(259));

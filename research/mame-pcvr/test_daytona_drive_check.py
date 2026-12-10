@@ -45,6 +45,20 @@ with tempfile.TemporaryDirectory() as tmp:
         b"gear_latch_read\t10\t2\t0\t0\t0\t0\tN\tNATIVE",
     ]
     assert not any(line.startswith(b"gear_latch_read\t") for line in run(v3).splitlines())
+    assert [line for line in run(gears).splitlines() if line.startswith(b"gear_latch_pair\t")] == [
+        b"gear_latch_pair\t4\t5\t1\t2\t3\t4\t0\t0",
+    ]
+    pairs = ("M2DRIVETIMELINE4\tdaytona\n"
+             "1\t0\t999999999999999999\tA\t3\t2\t2\n"
+             "2\t1\t1\tA\t0\t128\t2\n"
+             "3\t1\t2\tA\t3\t2\t2\n"
+             "4\t1\t3\tA\t3\t7\t2\n"
+             "5\t1\t4\tA\t3\t5\t2\n"
+             "6\t0\t0\tL\t3\t0\t0\n"
+             "7\t0\t1\tA\t3\t0\t2\n")
+    assert [line for line in run(pairs).splitlines() if line.startswith(b"gear_latch_pair\t")] == [
+        b"gear_latch_pair\t1\t3\t1\t2\t1\t1\t0\t3",
+    ]
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

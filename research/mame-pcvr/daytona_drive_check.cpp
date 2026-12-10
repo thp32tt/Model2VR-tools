@@ -407,7 +407,23 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         else std::cout<<"UNKNOWN\tUNRECOGNIZED";
         std::cout<<'\n';
     }
-    std::cout<<"Gear reads are recorded callback results, not physical shifter positions, inferred transitions or FFB\n";
+    // Adjacent valid A3 observations only, never interpolate missing rows
+    // or cross a lifecycle, unrecognized callback, or source change.
+    std::cout<<"gear_latch_pair_index\tfrom_row\tto_row\tepoch\tsource\tfrom_gear\tto_gear\tsec\tatto\n";
+    const Observation* previous_gear=nullptr;
+    for(const auto& o:gear_reads){
+        const int g=DaytonaGearFromCabinetCode(o.value);
+        const bool valid=g>=0&&(o.source==0||o.source==2||(o.source==3&&g==0));
+        if(!valid){previous_gear=nullptr;continue;}
+        if(previous_gear&&previous_gear->epoch==o.epoch&&previous_gear->source==o.source){
+            const auto elapsed=Offset(*previous_gear,o);
+            const auto before=DaytonaGearFromCabinetCode(previous_gear->value);
+            std::cout<<"gear_latch_pair\t"<<previous_gear->id<<'\t'<<o.id<<'\t'<<o.epoch
+                     <<'\t'<<o.source<<'\t'<<before<<'\t'<<g<<'\t'<<elapsed.first<<'\t'<<elapsed.second<<'\n';
+        }
+        previous_gear=&o;
+    }
+    std::cout<<"Gear reads and adjacent pairs are recorded callback results, not physical shifter positions, inferred transitions or FFB\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;

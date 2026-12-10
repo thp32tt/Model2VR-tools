@@ -429,8 +429,10 @@ public:
     // Diagnostic reader on the XR owner: never wait for the provider,
     // revoke a generation, renew freshness, or consume a gearbox journal.
     // Contention is explicitly unobserved rather than cached as live.
+    using CabinetPreviewVisitor=void (*)(void*,const SelectedWheelSample&,Clock::time_point);
     bool TryPreviewCabinet(SelectedWheelSample& out,Clock::time_point now=Clock::time_point::min(),
-                           Clock::duration* remaining=nullptr){
+                           Clock::duration* remaining=nullptr,
+                           CabinetPreviewVisitor visit=nullptr,void* context=nullptr){
         out={};if(remaining)*remaining=Clock::duration::zero();
         if(profile_.mode!=SelectedWheelMode::Explicit){out=ReadCabinet(false,now);return true;}
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
@@ -441,6 +443,10 @@ public:
             const auto age=gear_count_?std::max(now-last_,now-gear_first_):now-last_;
             *remaining=std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(250))-age;
         }
+        // Optional read-only companion evidence is sampled while the same
+        // selected generation remains locked. Visitor must never block or
+        // reenter selected state; gear evidence only uses try_lock.
+        if(visit&&out.fresh)visit(context,out,now);
         return true;
     }
     SelectedWheelSample Read(Clock::time_point now=Clock::time_point::min()){
