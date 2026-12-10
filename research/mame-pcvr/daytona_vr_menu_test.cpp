@@ -322,7 +322,7 @@ int main(){
     wheel.state=DAYTONA_WHEEL_LOST;CHECK(DaytonaMenuWheelValid(wheel));
     wheel.gas=32;CHECK(!DaytonaMenuWheelValid(wheel));
     wheel=DaytonaMenuWheelEmpty();wheel.size=0;CHECK(!DaytonaMenuWheelValid(wheel));
-    wheel=DaytonaMenuWheelEmpty();wheel.version=2;CHECK(!DaytonaMenuWheelValid(wheel));
+    wheel=DaytonaMenuWheelEmpty();wheel.version=DAYTONA_BRIDGE_WHEEL_VERSION+1;CHECK(!DaytonaMenuWheelValid(wheel));
     CHECK(!DaytonaMenuWheelEqual(wheel,DaytonaMenuWheelEmpty()));
     return 0;
 }
