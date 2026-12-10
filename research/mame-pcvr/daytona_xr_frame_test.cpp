@@ -615,6 +615,22 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[3]==10);
+    // One-layer F11 now exposes real source metadata failures without
+    // acquiring either eye; restore the same valid key to recover.
+    auto absent_profile=profile;absent_profile.window=255;
+    count=0;box.InvalidateTimeline();CHECK(fresh(8));
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,absent_profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::ViewAbsent&&count==7&&submitted==1&&calls[3]==11&&calls[6]==10);
+    auto mixed_profile=profile;mixed_profile.focus[0]*=2;
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,mixed_profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::ViewMixed&&count==7&&submitted==1&&calls[3]==11&&calls[6]==10);
+    count=0;
+    CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+        XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
+    CHECK(observation==DaytonaSceneStatus::MenuExclusive&&count==7&&submitted==1&&calls[3]==11&&calls[6]==10);
     // The same native period also reaches the real game F11 quad, without
     // acquiring either eye on a single-layer runtime. Invalid timing clears
     // the display-only label; this is not a projection FPS claim.

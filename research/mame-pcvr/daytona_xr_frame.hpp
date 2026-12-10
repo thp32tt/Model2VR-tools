@@ -417,7 +417,11 @@ inline DaytonaXrResult SubmitDaytonaXrFrame(const DaytonaXrCalls& xr,XrSession s
     // Recenter is still processed above. If the optional menu is unavailable,
     // preserve gameplay and do not attempt a second layer later in this frame.
     if(exclusive_menu&&show_menu&&menu){
-        if(!prepare_menu(DaytonaSceneStatus::MenuExclusive))return end(false,DaytonaXrResult::SessionError);
+        // The exclusive quad can inspect a current source lease without
+        // preparing GPU game targets or claiming projection readiness.
+        const auto metadata=live.InspectMenuView(epoch,profile,stop_requested);
+        if(cancelled())return end(false,DaytonaXrResult::Empty);
+        if(!prepare_menu(metadata))return end(false,DaytonaXrResult::SessionError);
         if(menu_ready||cancelled())return end(false,DaytonaXrResult::Empty);
         show_menu=false;
     }

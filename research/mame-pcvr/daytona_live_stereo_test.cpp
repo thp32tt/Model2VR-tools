@@ -138,7 +138,7 @@ int main(){
     mixed.polygons[1].bucket=mixed.polygons[0].bucket;
     mixed.polygons[1].viewport=profile.viewport;
     mixed.polygons[1].center=profile.center;
-    mixed.polygons[0].vertices[0].x=1e12f; // projection is not reached
+    mixed.polygons[0].vertices[0].x=std::numeric_limits<float>::infinity(); // projection is not reached
     CHECK(!BuildLiveStereo(mixed,profile,eyes,packet,nullptr,{},&failure)&&
           failure==DaytonaStereoBuildFailure::ViewMixed&&packet.frame==20);
     auto wrong_focus=profile;wrong_focus.focus[0]=201;
@@ -149,6 +149,10 @@ int main(){
           failure==DaytonaStereoBuildFailure::Projection&&packet.frame==20);
     CHECK(BuildLiveStereo(*source,profile,eyes,packet,nullptr,{},&failure)&&
           failure==DaytonaStereoBuildFailure::None&&packet.frame==20);
+    unsigned selected=99;
+    CHECK(PreflightDaytonaView(*source,profile,[](){return true;},selected)==DaytonaStereoBuildFailure::Cancelled&&selected==99);
+    CHECK(PreflightDaytonaView(mixed,profile,[](){return false;},selected)==DaytonaStereoBuildFailure::ViewMixed&&selected==99);
+    CHECK(PreflightDaytonaView(*source,profile,[](){return false;},selected)==DaytonaStereoBuildFailure::None&&selected==1);
     std::atomic<bool> stop{true};
     CHECK(!BuildLiveStereo(*source,profile,eyes,packet,&stop,{},&failure)&&
           failure==DaytonaStereoBuildFailure::Cancelled);
@@ -479,6 +483,13 @@ int main(){
     auto newest=std::make_unique<LiveScene>(*source);newest->frame=22;CHECK(box.Publish(epoch,std::move(newest)));
     CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(epoch,missing,eyes,128,128,pair)==DaytonaSceneStatus::ViewAbsent&&pair.colors[0].Get()==prior.Get());
+    CHECK(live.InspectMenuView(epoch,profile)==DaytonaSceneStatus::MenuExclusive);
+    CHECK(live.InspectMenuView(epoch,missing)==DaytonaSceneStatus::ViewAbsent);
+    CHECK(live.InspectMenuView(epoch,wrong_focus)==DaytonaSceneStatus::ViewMixed);
+    CHECK(live.InspectMenuView(0,profile)==DaytonaSceneStatus::NoSnapshot);
+    stop.store(true);
+    CHECK(live.InspectMenuView(epoch,profile,&stop)==DaytonaSceneStatus::NotEvaluated);
+    stop.store(false);
     CHECK(live.RenderDetailed(epoch,wrong_focus,eyes,128,128,pair)==DaytonaSceneStatus::ViewMixed&&pair.colors[1].Get()==prior_right.Get());
     CHECK(live.RenderDetailed(epoch,extreme,eyes,128,128,pair)==DaytonaSceneStatus::ProjectionRejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());

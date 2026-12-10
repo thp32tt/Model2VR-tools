@@ -51,6 +51,34 @@ inline bool DaytonaStereoBaselineValid(const std::array<DaytonaEye,2>& eyes) noe
     return std::isfinite(baseline2)&&baseline2>=.01*.01&&baseline2<=.12*.12;
 }
 enum class DaytonaStereoBuildFailure { None, Cancelled, InvalidData, ViewAbsent, ViewMixed, Projection };
+// Metadata-only preflight also serves the one-layer F11 path. It never
+// projects geometry, copies tile/material data or asserts that pixels exist.
+// The count is committed only after complete source-key/order admission.
+template<class Cancelled>
+DaytonaStereoBuildFailure PreflightDaytonaView(const LiveScene& s,const DaytonaViewProfile& p,
+    const Cancelled& cancelled,unsigned& out_selected){
+    using Failure=DaytonaStereoBuildFailure;
+    if(cancelled())return Failure::Cancelled;
+    if(!ValidateView(p)||s.polygons.empty()||s.polygons.size()>32768)return Failure::InvalidData;
+    unsigned selected=0;
+    for(std::size_t idx=0;idx<s.polygons.size();++idx){
+        if((idx%64)==0&&cancelled())return Failure::Cancelled;
+        const auto& poly=s.polygons[idx];
+        if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
+           poly.corners<3||poly.corners>8||poly.luma>255)return Failure::InvalidData;
+        if(idx){
+            const auto& prev=s.polygons[idx-1];
+            if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return Failure::InvalidData;
+        }
+        const auto match=DaytonaClassifyView(p,poly.window,poly.viewport,poly.center,
+            poly.source.kind==GeometryKind::Object,poly.source.focus_x,poly.source.focus_y);
+        if(match==DaytonaViewMatch::Mixed)return Failure::ViewMixed;
+        if(match==DaytonaViewMatch::Match)++selected;
+    }
+    if(cancelled())return Failure::Cancelled;
+    if(!selected)return Failure::ViewAbsent;
+    out_selected=selected;return Failure::None;
+}
 // Source -> both eyes in a single temporary packet. Original bucket/window
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
 inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
@@ -74,26 +102,9 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
     if(!DaytonaStereoBaselineValid(eyes))return false;
     const auto& c=s.clip;
     if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
-    // Complete the source-key and order preflight before projecting either
-    // eye or copying planes. A late mixed polygon cannot be mistaken for a
-    // projection failure or admit a partial selection.
     unsigned selected=0;
-    for(std::size_t idx=0;idx<s.polygons.size();++idx){
-        if((idx%64)==0&&cancelled())return false;
-        const auto& poly=s.polygons[idx];
-        if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
-           poly.corners<3||poly.corners>8||poly.luma>255)return false;
-        if(idx){
-            const auto& prev=s.polygons[idx-1];
-            if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return false;
-        }
-        const auto match=DaytonaClassifyView(p,poly.window,poly.viewport,poly.center,
-            poly.source.kind==GeometryKind::Object,poly.source.focus_x,poly.source.focus_y);
-        if(match==DaytonaViewMatch::Mixed){report(DaytonaStereoBuildFailure::ViewMixed);return false;}
-        if(match==DaytonaViewMatch::Match)++selected;
-    }
-    if(cancelled())return false;
-    if(!selected){report(DaytonaStereoBuildFailure::ViewAbsent);return false;}
+    const auto selection=PreflightDaytonaView(s,p,cancelled,selected);
+    if(selection!=DaytonaStereoBuildFailure::None){report(selection);return false;}
     StereoPacket next;
     next.frame=s.frame;next.total=static_cast<std::uint32_t>(s.polygons.size());next.source_depth=true;
     next.layer_left=static_cast<unsigned>(c[0]);next.layer_top=static_cast<unsigned>(c[1]);

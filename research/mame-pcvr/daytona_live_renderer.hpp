@@ -6,6 +6,14 @@
 namespace model2vr_mame {
 // Render at the consumer's eye-pose cadence, not the emulator's frame cadence.
 // The caller must provide current tracked views and enforce session validity.
+inline DaytonaSceneStatus DaytonaStereoFailureStatus(DaytonaStereoBuildFailure failure) noexcept {
+    switch(failure){
+    case DaytonaStereoBuildFailure::ViewAbsent:return DaytonaSceneStatus::ViewAbsent;
+    case DaytonaStereoBuildFailure::ViewMixed:return DaytonaSceneStatus::ViewMixed;
+    case DaytonaStereoBuildFailure::Projection:return DaytonaSceneStatus::ProjectionRejected;
+    default:return DaytonaSceneStatus::Rejected;
+    }
+}
 class DaytonaLiveRenderer {
     DaytonaSceneMailbox& mailbox_;
     DiagnosticD3D11Renderer& renderer_;
@@ -15,6 +23,24 @@ public:
         std::chrono::milliseconds max_age=std::chrono::milliseconds(100)):
         mailbox_(m),renderer_(r),max_age_(max_age){}
     bool Valid(const DaytonaSceneLease& lease){return mailbox_.Valid(lease);}
+    // Read-only metadata observation for the one-layer F11 runtime.
+    // A matching key still means MENU ONLY, never a ready eye pair.
+    DaytonaSceneStatus InspectMenuView(std::uint64_t epoch,const DaytonaViewProfile& view,
+        const std::atomic<bool>* stop_requested=nullptr){
+        const auto stopped=[&](){return stop_requested&&stop_requested->load();};
+        if(stopped())return DaytonaSceneStatus::NotEvaluated;
+        const auto lease=mailbox_.AcquireLease(epoch,max_age_);
+        if(stopped())return DaytonaSceneStatus::NotEvaluated;
+        if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
+        const auto cancelled=[&](){return stopped()||!mailbox_.Valid(lease)||stopped();};
+        unsigned selected=0;
+        const auto result=PreflightDaytonaView(*lease.scene,view,cancelled,selected);
+        if(stopped())return DaytonaSceneStatus::NotEvaluated;
+        if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
+        if(stopped())return DaytonaSceneStatus::NotEvaluated;
+        return result==DaytonaStereoBuildFailure::None?DaytonaSceneStatus::MenuExclusive:
+            DaytonaStereoFailureStatus(result);
+    }
     DaytonaSceneStatus RenderDetailed(std::uint64_t epoch,const DaytonaViewProfile& view,
         const std::array<DaytonaEye,2>& eyes,unsigned width,unsigned height,
         PreviewEyePair& out,bool composite_layers=false){
@@ -38,12 +64,7 @@ public:
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
             if(!source_admitted())return DaytonaSceneStatus::Expired;
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
-            switch(failure){
-            case DaytonaStereoBuildFailure::ViewAbsent:return DaytonaSceneStatus::ViewAbsent;
-            case DaytonaStereoBuildFailure::ViewMixed:return DaytonaSceneStatus::ViewMixed;
-            case DaytonaStereoBuildFailure::Projection:return DaytonaSceneStatus::ProjectionRejected;
-            default:return DaytonaSceneStatus::Rejected;
-            }
+            return DaytonaStereoFailureStatus(failure);
         }
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;
