@@ -72,7 +72,8 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishDeadline)(const DaytonaBri
  * no cross-module C++ objects, no actual gearbox-latch claim. The caller
  * initializes size/version; the EXE fills one complete value synchronously.
  * The worker never retains an output pointer. A zero return discards it. */
-#define DAYTONA_BRIDGE_WHEEL_VERSION 1u
+#define DAYTONA_BRIDGE_WHEEL_VERSION 2u
+#define DAYTONA_WHEEL_MAX_FRESH_NS 250000000u
 enum {
     DAYTONA_WHEEL_UNOBSERVED=0, DAYTONA_WHEEL_NATIVE=1,
     DAYTONA_WHEEL_WAITING=2, DAYTONA_WHEEL_LIVE=3,
@@ -86,6 +87,8 @@ enum {
 };
 typedef struct DaytonaBridgeWheelTelemetry {
     uint32_t size,version,state,rearm_mask,steering,gas,brake;
+    /* Remaining source lifetime under the host lock; zero for non-live. */
+    uint32_t fresh_for_ns;
 } DaytonaBridgeWheelTelemetry;
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeWheelRead)(DaytonaBridgeWheelTelemetry*);
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeSetWheelReader)(DaytonaBridgeWheelRead);
@@ -96,7 +99,7 @@ enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNI
        DAYTONA_BRIDGE_MENU_ONLY=3, DAYTONA_BRIDGE_ERROR=-1 };
 #ifdef __cplusplus
 }
-static_assert(sizeof(DaytonaBridgeWheelTelemetry)==28);
+static_assert(sizeof(DaytonaBridgeWheelTelemetry)==32);
 static_assert(sizeof(DaytonaBridgeProfile)==80);
 static_assert(sizeof(DaytonaBridgeCalibration)==112);
 static_assert(sizeof(DaytonaBridgePolygon)==280);

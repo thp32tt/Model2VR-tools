@@ -429,13 +429,18 @@ public:
     // Diagnostic reader on the XR owner: never wait for the provider,
     // revoke a generation, renew freshness, or consume a gearbox journal.
     // Contention is explicitly unobserved rather than cached as live.
-    bool TryPreviewCabinet(SelectedWheelSample& out,Clock::time_point now=Clock::time_point::min()){
-        out={};
+    bool TryPreviewCabinet(SelectedWheelSample& out,Clock::time_point now=Clock::time_point::min(),
+                           Clock::duration* remaining=nullptr){
+        out={};if(remaining)*remaining=Clock::duration::zero();
         if(profile_.mode!=SelectedWheelMode::Explicit){out=ReadCabinet(false,now);return true;}
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         if(!lock.owns_lock())return false;
         if(now==Clock::time_point::min())now=Clock::now();
         out=SampleExpired(now)||GearExpired(now)?PreviewExpired(now):sample_;
+        if(remaining&&out.fresh){
+            const auto age=gear_count_?std::max(now-last_,now-gear_first_):now-last_;
+            *remaining=std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(250))-age;
+        }
         return true;
     }
     SelectedWheelSample Read(Clock::time_point now=Clock::time_point::min()){

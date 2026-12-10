@@ -14,12 +14,16 @@ int main(){
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1");
         SelectedWheelState state(p);
         const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
-        auto w=DaytonaBridgeWheelTelemetry{sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,0,0,0,0,0};
+        auto w=DaytonaBridgeWheelTelemetry{sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,0,0,0,0,0,0};
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(1))&&w.state==DAYTONA_WHEEL_WAITING&&!w.gas);
         std::array<std::int32_t,8> raw{30000,0,0};
         CHECK(state.PublishFromPoll("ID",raw,7,0,2,ms(2),ms(3)));
-        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(4))&&w.state==DAYTONA_WHEEL_LIVE&&w.steering==176&&w.gas==128&&w.brake==128);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(4))&&w.state==DAYTONA_WHEEL_LIVE&&w.steering==176&&w.gas==128&&w.brake==128&&w.fresh_for_ns==249000000u);
         CHECK(state.PublishFromPoll("ID",raw,7,2,2,ms(4),ms(5)));
+        // Fresh ADC cannot extend the older unconsumed gear journal lease.
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(6))&&w.state==DAYTONA_WHEEL_LIVE&&w.fresh_for_ns==247000000u);
+        CHECK(!ReadDaytonaWheelTelemetry(state,&w,ms(253))&&w.state==DAYTONA_WHEEL_UNOBSERVED&&!w.fresh_for_ns);
+        CHECK(state.ReadGear(false,ms(253)).sample.fresh);
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(300))&&w.state==DAYTONA_WHEEL_SAMPLE_EXPIRED&&!w.steering&&!w.gas&&!w.brake);
         CHECK(state.ReadGear(false,ms(6)).sample.fresh);
         const auto journal=state.ReadGear(true,ms(6));CHECK(journal.sample.fresh&&journal.count>0);

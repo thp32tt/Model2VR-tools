@@ -293,10 +293,21 @@ int main(){
     }
     auto wheel=DaytonaMenuWheelEmpty();
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
-    wheel.state=DAYTONA_WHEEL_LIVE;wheel.steering=128;wheel.gas=32;wheel.brake=224;
+    wheel.state=DAYTONA_WHEEL_LIVE;wheel.steering=128;wheel.gas=32;wheel.brake=224;wheel.fresh_for_ns=100000000u;
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: LIVE ADC S128 G32 B224");
     const auto live_wheel=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
         DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
+    DaytonaMenuWheelObservation observed;
+    using WheelClock=DaytonaMenuWheelObservation::Clock;
+    const auto at=WheelClock::time_point{}+std::chrono::seconds(1);
+    observed.Observe(wheel,at);
+    CHECK(observed.Current(at-std::chrono::milliseconds(1)).state==DAYTONA_WHEEL_UNOBSERVED);
+    CHECK(observed.Current(at+std::chrono::milliseconds(99)).state==DAYTONA_WHEEL_LIVE);
+    CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
+    auto renewed=wheel;renewed.fresh_for_ns=200000000u;
+    CHECK(DaytonaMenuWheelEqual(wheel,renewed));
+    CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0}));
+    observed.Observe(renewed,at);observed.Clear();CHECK(observed.Current(at).state==DAYTONA_WHEEL_UNOBSERVED);
     wheel.gas=225;CHECK(!DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
     wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_REARM;wheel.rearm_mask=31;
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: REARM PADDLE STEER GAS BRAKE SHIFT");

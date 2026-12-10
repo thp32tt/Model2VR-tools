@@ -18,7 +18,7 @@ std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
 std::atomic<bool> stop_requested{false};
 std::atomic<DaytonaBridgeWheelRead> wheel_reader{nullptr};
 DaytonaBridgeWheelTelemetry ObserveWheel() noexcept {
-    DaytonaBridgeWheelTelemetry sample{sizeof(sample),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0};
+    DaytonaBridgeWheelTelemetry sample{sizeof(sample),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0};
     const auto read=wheel_reader.load();
     if(read&&!stop_requested.load()){
         try{if(read(&sample)==1&&!stop_requested.load()&&DaytonaMenuWheelValid(sample))return sample;}
@@ -97,8 +97,9 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                     }
                     // Read only on an eligible visible game menu; a missing or
                     // contended observation replaces, rather than renews, old data.
+                    const auto wheel_began=DaytonaMenuWheelObservation::Clock::now();
                     runtime.SetMenuWheelTelemetry(menu.Visible()&&focused&&!exiting&&profile.has_value()?
-                        ObserveWheel():DaytonaMenuWheelEmpty());
+                        ObserveWheel():DaytonaMenuWheelEmpty(),wheel_began);
                     flat=menu.FlatTiles();visible=menu.Visible();
                 },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;

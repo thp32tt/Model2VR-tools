@@ -81,7 +81,8 @@ class DaytonaXrMenu {
     DaytonaMenuRecenterStatus uploaded_recenter_=DaytonaMenuRecenterStatus::Unavailable;
     DaytonaMenuTracking uploaded_tracking_{};
     unsigned uploaded_predicted_hz_=0;
-    DaytonaBridgeWheelTelemetry wheel_=DaytonaMenuWheelEmpty(),uploaded_wheel_=DaytonaMenuWheelEmpty();
+    DaytonaMenuWheelObservation wheel_observation_;
+    DaytonaBridgeWheelTelemetry uploaded_wheel_=DaytonaMenuWheelEmpty();
     void Describe(XrCompositionLayerQuad& layer) const noexcept {
         layer={XR_TYPE_COMPOSITION_LAYER_QUAD};
         layer.space=view_;layer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
@@ -94,7 +95,9 @@ class DaytonaXrMenu {
 public:
     DaytonaXrMenu()=default;
     void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
-    void SetWheelTelemetry(DaytonaBridgeWheelTelemetry wheel) noexcept {wheel_=DaytonaMenuWheelValid(wheel)?wheel:DaytonaMenuWheelEmpty();}
+    void SetWheelTelemetry(DaytonaBridgeWheelTelemetry wheel,DaytonaMenuWheelObservation::Clock::time_point began) noexcept {
+        wheel_observation_.Observe(wheel,began);
+    }
     // Size is both quad metadata and its visible current setting. Reupload
     // only when the actual preference changes; never submit stale size text.
     void SetSize(DaytonaMenuSize size) noexcept {if(DaytonaValidMenuSize(size))size_=size;}
@@ -103,7 +106,7 @@ public:
     // Session/focus/event-loss boundaries retire released-image evidence
     // without destroying the swapchain or changing user preferences.
     // The next admitted menu must acquire, copy and release fresh pixels.
-    void InvalidateReleasedImage() noexcept {uploaded_=false;}
+    void InvalidateReleasedImage() noexcept {uploaded_=false;wheel_observation_.Clear();}
     DaytonaXrMenu(const DaytonaXrMenu&)=delete;
     DaytonaXrMenu& operator=(const DaytonaXrMenu&)=delete;
     bool Open(XrSession session,XrSpace view,ID3D11Device* device,DaytonaMenuXrCalls calls={},
@@ -174,12 +177,15 @@ public:
         const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel_)){
+        const auto wheel=wheel_observation_.Current();
+        const auto wheel_current=[&](){return DaytonaMenuWheelEqual(wheel,wheel_observation_.Current());};
+        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel)){
+            if(!wheel_current())return DaytonaMenuFrameResult::Unavailable;
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz,wheel_);
+            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz,wheel);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -191,7 +197,7 @@ public:
         // Texture allocation can outlive the graphics device. Do not begin
         // a new acquisition on a device already known to be removed.
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
-        if(cancelled())return DaytonaMenuFrameResult::Unavailable;
+        if(cancelled()||!wheel_current())return DaytonaMenuFrameResult::Unavailable;
         // Once we acquire another image the last-released content cannot
         // be assumed to match the prior cache, even on cancellation.
         uploaded_=false;
@@ -203,23 +209,25 @@ public:
         // A successful wait transfers image ownership even when stop or
         // device loss occurs inside the runtime. Release without copying
         // on cancellation; the next usable frame must upload fresh pixels.
-        if(ok&&!cancelled()){
+        if(ok&&!cancelled()&&wheel_current()){
             auto* dst=images_[index].texture;
             ok=DaytonaXrTargetTexture(dst,device.Get(),DaytonaMenuWidth,DaytonaMenuHeight,format_);
             if(ok)ok=healthy();
-            if(ok&&!cancelled()){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
+            if(ok&&!cancelled()&&wheel_current()){context->CopyResource(dst,src.Get());context->Flush();ok=SUCCEEDED(device->GetDeviceRemovedReason());}
         }
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok||!healthy())return DaytonaMenuFrameResult::SessionError;
-        if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        uploaded_=true;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;uploaded_wheel_=wheel_;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        // A lease may expire during wait/copy/release. Always balance a
+        // successful image wait, but do not submit its expired diagnostics.
+        if(cancelled()||!wheel_current())return DaytonaMenuFrameResult::Unavailable;
+        uploaded_=true;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;uploaded_wheel_=wheel;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
         chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;graphics_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
         size_=DaytonaMenuSize::Standard;opacity_=DaytonaForegroundOpacity::Full;
-        wheel_=uploaded_wheel_=DaytonaMenuWheelEmpty();
+        wheel_observation_.Clear();uploaded_wheel_=DaytonaMenuWheelEmpty();
     }
 };
 }

@@ -2,6 +2,7 @@
 #pragma once
 #include "daytona_bridge_abi.h"
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -73,19 +74,42 @@ inline std::string DaytonaGameTrackingLabel(DaytonaMenuTracking tracking){
 }
 // Display only: validate the entire additive EXE/DLL value before using it.
 inline constexpr DaytonaBridgeWheelTelemetry DaytonaMenuWheelEmpty() noexcept {
-    return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0};
+    return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0};
 }
 inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w) noexcept {
     if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_JOURNAL_OVERFLOW)return false;
     if(w.state==DAYTONA_WHEEL_LIVE)
-        return !w.rearm_mask&&w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
-    return !w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
+        return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
+            w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
+    return !w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
         w.rearm_mask&&!(w.rearm_mask&~31u):!w.rearm_mask);
 }
+// Equality of visible fields only; a freshly read lease does not dirty the texture.
 inline constexpr bool DaytonaMenuWheelEqual(const DaytonaBridgeWheelTelemetry& a,const DaytonaBridgeWheelTelemetry& b) noexcept {
     return a.size==b.size&&a.version==b.version&&a.state==b.state&&a.rearm_mask==b.rearm_mask&&
         a.steering==b.steering&&a.gas==b.gas&&a.brake==b.brake;
 }
+// Receiver-local time begins BEFORE the synchronous host callback. A
+// remaining duration, not a foreign steady_clock epoch, crosses the ABI.
+// Any callback latency therefore shortens rather than renews source life.
+class DaytonaMenuWheelObservation {
+public:
+    using Clock=std::chrono::steady_clock;
+private:
+    DaytonaBridgeWheelTelemetry value_=DaytonaMenuWheelEmpty();
+    Clock::time_point began_{};
+public:
+    void Clear() noexcept {value_=DaytonaMenuWheelEmpty();began_={};}
+    void Observe(DaytonaBridgeWheelTelemetry value,Clock::time_point began) noexcept {
+        value_=DaytonaMenuWheelValid(value)?value:DaytonaMenuWheelEmpty();began_=began;
+    }
+    DaytonaBridgeWheelTelemetry Current(Clock::time_point now=Clock::now())const noexcept {
+        if(value_.state==DAYTONA_WHEEL_UNOBSERVED||now<began_)return DaytonaMenuWheelEmpty();
+        const auto limit=std::chrono::nanoseconds(value_.state==DAYTONA_WHEEL_LIVE?
+            value_.fresh_for_ns:DAYTONA_WHEEL_MAX_FRESH_NS);
+        return now-began_<limit?value_:DaytonaMenuWheelEmpty();
+    }
+};
 inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
     if(!DaytonaMenuWheelValid(w))return "WHEEL: NOT OBSERVED";
     switch(w.state){

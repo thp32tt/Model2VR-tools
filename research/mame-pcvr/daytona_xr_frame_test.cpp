@@ -659,6 +659,29 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly);
     CHECK(count==7&&submitted==1);
+    // Actual exclusive game quad: distinct diagnostic content uploads once,
+    // a newly read lease with identical pixels reuses the released image,
+    // and an expired observation clears old ADCs without acquiring game eyes.
+    auto wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_LIVE;
+    wheel.steering=128;wheel.gas=32;wheel.brake=224;wheel.fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    using WheelClock=DaytonaMenuWheelObservation::Clock;
+    const auto wheel_frame=[&](){
+        count=0;
+        return SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
+            XR_NULL_HANDLE,nullptr,nullptr,&menu,true,&observation,nullptr,true)==DaytonaXrResult::MenuOnly;
+    };
+    menu.SetWheelTelemetry(wheel,WheelClock::now());
+    CHECK(wheel_frame()&&count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+    menu.SetWheelTelemetry(wheel,WheelClock::now());
+    CHECK(wheel_frame()&&count==4&&submitted==1);
+    menu.SetWheelTelemetry(wheel,WheelClock::now()-std::chrono::seconds(1));
+    CHECK(wheel_frame()&&count==7&&submitted==1);
+    CHECK(wheel_frame()&&count==4&&submitted==1);
+    wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_REARM;wheel.rearm_mask=14;
+    menu.SetWheelTelemetry(wheel,WheelClock::now());
+    CHECK(wheel_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(DaytonaMenuWheelEmpty(),WheelClock::now());
+    CHECK(wheel_frame()&&count==7&&submitted==1);
     count=0;box.InvalidateTimeline();CHECK(fresh(8));quad_submitted=true;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,false,&observation,nullptr,true,DaytonaFlatLayers::Both,
