@@ -5,6 +5,7 @@
 #include <vector>
 #include <array>
 #include <algorithm>
+#include <utility>
 namespace model2vr_mame {
 // Canonical little-endian words, not host memory layout. First 1 MiB
 // per sheet is the addressable 2048x1024 4-bit texture space.
@@ -29,6 +30,53 @@ template<class Admit> inline bool CopyDaytonaSceneBytes(std::vector<std::uint8_t
         offset+=n;
     }
     return admit();
+}
+// GPU upload keys compare all immutable bytes, never a frame number,
+// pointer identity, hash collision, or only the first/last block.
+enum class DaytonaUploadResult { Rejected, Reused, Created };
+template<class Resource> struct DaytonaImmutableUpload {
+    unsigned width=0,height=0;
+    std::vector<std::uint8_t> bytes;
+    Resource resource{};
+};
+template<class Resource,class Admit,class Create>
+DaytonaUploadResult PrepareDaytonaImmutableUpload(
+    const DaytonaImmutableUpload<Resource>& current,DaytonaImmutableUpload<Resource>& pending,
+    const std::vector<std::uint8_t>& bytes,unsigned width,unsigned height,
+    Resource& bound,Admit&& admit,Create&& create){
+    constexpr std::size_t block=64u*1024u;
+    if(bytes.empty()||!width||!height||pending.resource||!admit())return DaytonaUploadResult::Rejected;
+    try{
+        bool match=current.resource&&current.width==width&&current.height==height&&current.bytes.size()==bytes.size();
+        if(match){
+            for(std::size_t off=0;off<bytes.size();){
+                if(!admit())return DaytonaUploadResult::Rejected;
+                const auto n=std::min(block,bytes.size()-off);
+                if(!std::equal(bytes.data()+off,bytes.data()+off+n,current.bytes.data()+off)){
+                    match=false;break;
+                }
+                off+=n;
+            }
+        }
+        if(match){
+            if(!admit())return DaytonaUploadResult::Rejected;
+            bound=current.resource;return DaytonaUploadResult::Reused;
+        }
+        DaytonaImmutableUpload<Resource> candidate;
+        candidate.width=width;candidate.height=height;
+        if(!CopyDaytonaSceneBytes(candidate.bytes,bytes.data(),bytes.size(),admit)||
+           !admit()||!create(candidate.resource)||!candidate.resource||!admit())
+            return DaytonaUploadResult::Rejected;
+        bound=candidate.resource;
+        pending=std::move(candidate);
+        return DaytonaUploadResult::Created;
+    }catch(...){return DaytonaUploadResult::Rejected;}
+}
+// Only a successfully submitted pair may promote pending resources.
+// Hidden layers and cache hits leave existing entries unchanged.
+template<class Resource> void CommitDaytonaImmutableUpload(DaytonaImmutableUpload<Resource>& current,
+    DaytonaImmutableUpload<Resource>& pending){
+    if(pending.resource)current=std::move(pending);
 }
 template<class Admit> inline bool CaptureMaterialWith(std::vector<std::uint8_t>& out,
     const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,

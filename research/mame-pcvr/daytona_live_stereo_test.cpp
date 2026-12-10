@@ -21,6 +21,46 @@ struct BitmapFixture {
     std::uint32_t pix(int,int)const{return fg?0:0xff112233;}
 };
 int main(){
+    {
+        // The exact production upload-key helper, with fake resource handles.
+        using Upload=DaytonaImmutableUpload<unsigned>;
+        using Result=DaytonaUploadResult;
+        Upload current,pending;
+        std::vector<std::uint8_t> bytes(3*65536+7,17);
+        unsigned bound=0,created=0,checks=0;
+        auto allow=[](){return true;};
+        auto create=[&](unsigned& id){id=++created;return true;};
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,1,bound,allow,create)==Result::Created);
+        CHECK(!current.resource&&pending.resource==1&&bound==1);
+        CommitDaytonaImmutableUpload(current,pending);pending={};
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,1,bound,allow,create)==Result::Reused);
+        CHECK(created==1&&!pending.resource&&bound==1);
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,1,bound,
+            [&](){return ++checks<4;},create)==Result::Rejected);
+        CHECK(checks==4&&created==1&&!pending.resource&&bound==1);
+        // Last block change cannot reuse old resource even if frame/shape is identical.
+        bytes.back()=29;
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,1,bound,allow,create)==Result::Created);
+        CHECK(current.resource==1&&pending.resource==2&&bound==2&&current.bytes.back()==17);
+        // Simulate a revoked render: drop pending and retry old data.
+        pending={};bytes.back()=17;
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,1,bound,allow,create)==Result::Reused);
+        CHECK(created==2&&bound==1);
+        // Equal byte count but a different image shape is not a valid hit.
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,2,bound,allow,create)==Result::Created);
+        CHECK(created==3&&pending.height==2);
+        pending={};
+        unsigned phase=0;
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,2,bound,
+            [&](){return phase==0;},[&](unsigned& id){id=4;phase=1;return true;})==Result::Rejected);
+        CHECK(!pending.resource&&current.resource==1&&bound==3);
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,2,bound,allow,
+            [](unsigned&){return false;})==Result::Rejected);
+        CHECK(!pending.resource&&current.resource==1);
+        CHECK(PrepareDaytonaImmutableUpload(current,pending,bytes,1,2,bound,allow,create)==Result::Created);
+        CommitDaytonaImmutableUpload(current,pending);
+        CHECK(current.resource==4&&current.height==2&&current.bytes==bytes);
+    }
     auto& box=DaytonaScenes();const auto epoch=box.Subscribe();CHECK(epoch);
     SceneFrame frame(20,0,0,0,0,1,1,true,true);
     static std::uint16_t palette[PaletteBytes/2]{},colors[ColorBytes/2]{};
@@ -192,6 +232,7 @@ int main(){
     auto fresh=std::make_unique<LiveScene>(*source);fresh->frame=21;CHECK(box.Publish(epoch,std::move(fresh)));
     PreviewEyePair pair;CHECK(live.Render(epoch,profile,eyes,128,128,pair,true));
     CHECK(pair.frame==21&&pair.colors[0].Get()!=pair.colors[1].Get());
+    CHECK(pair.material_uploaded&&pair.plane_upload_mask==3);
     std::array<std::vector<std::uint8_t>,2> pixels;
     for(unsigned e=0;e<2;++e){
         D3D11_TEXTURE2D_DESC desc{};pair.colors[e]->GetDesc(&desc);
@@ -226,6 +267,39 @@ int main(){
         std::memcpy(rgba.data(),map.pData,rgba.size());c->Unmap(staging.Get(),0);return true;
     };
     const DaytonaEyeExtents split_extents{{{128,128},{128,128}}};
+    // Production D3D11 resource reuse across a new frame/pose. Eye images
+    // remain separate, while all byte-identical board and tile SRVs hit.
+    StereoPacket cached;
+    CHECK(BuildLiveStereo(*source,profile,eyes,cached));
+    cached.frame=700;
+    PreviewEyePair cached_pair;
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true));
+    CHECK(!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0&&cached_pair.frame==700);
+    CHECK(cached_pair.colors[0].Get()!=pair.colors[0].Get());
+    auto changed_cache=cached;
+    changed_cache.background[0]=0x71;
+    changed_cache.material[ColorOffset+2*(256+32)]=77;
+    // Rejected after both immutable creates but before publishing: neither
+    // candidate may evict the prior exact byte match.
+    CHECK(!renderer.Render(changed_cache,split_extents,cached_pair,true,
+        [](DaytonaRenderStage stage,unsigned){return stage!=DaytonaRenderStage::Publish;}));
+    CHECK(cached_pair.frame==700&&!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0);
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true));
+    CHECK(!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0);
+    CHECK(renderer.Render(changed_cache,split_extents,cached_pair,true));
+    CHECK(cached_pair.material_uploaded&&cached_pair.plane_upload_mask==1);
+    std::array<std::uint8_t,4> changed_pixel{};
+    CHECK(corner(cached_pair,0,changed_pixel)&&changed_pixel[0]==0x71);
+    CHECK(renderer.Render(changed_cache,split_extents,cached_pair,true));
+    CHECK(!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0);
+    // Geometry-only and hidden layers never bind a cached plane.
+    CHECK(renderer.Render(changed_cache,split_extents,cached_pair,false));
+    CHECK(!cached_pair.layer_composited&&!cached_pair.material_uploaded&&cached_pair.plane_upload_mask==0);
+    CHECK(corner(cached_pair,0,changed_pixel)&&changed_pixel[0]==0);
+    CHECK(renderer.Render(cached,split_extents,cached_pair,true));
+    CHECK(cached_pair.material_uploaded&&cached_pair.plane_upload_mask==1);
+    CHECK(corner(cached_pair,0,changed_pixel)&&changed_pixel[0]==17);
+
     for(auto mode:{DaytonaFlatLayers::Foreground,DaytonaFlatLayers::Background,DaytonaFlatLayers::Both}){
         PreviewEyePair split_pair;
         unsigned uploads=0;

@@ -23,6 +23,9 @@ struct PreviewEyePair {
     DaytonaForegroundOpacity foreground_opacity=DaytonaForegroundOpacity::Full;
     DaytonaEyeExtents extents{};
     std::array<ComPtr<ID3D11Texture2D>,2> colors{};
+    // Actual immutable resource creations in this successful submission.
+    bool material_uploaded=false;
+    unsigned plane_upload_mask=0;
 };
 struct PreviewVertex {
     std::array<float,4> position,color;
@@ -81,6 +84,7 @@ public:
     explicit DiagnosticD3D11Renderer(ID3D11Device* device,ID3D11DeviceContext* context)
         :device_(device),context_(context){}
     bool Initialize(){
+        ready_=false;
         if(!device_||!context_||context_->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         ComPtr<ID3D11Device> owner;
         context_->GetDevice(owner.GetAddressOf());
@@ -257,6 +261,7 @@ float4 PS(P p):SV_Target {
         rt.BlendOp=D3D11_BLEND_OP_ADD;rt.SrcBlendAlpha=D3D11_BLEND_ONE;rt.DestBlendAlpha=D3D11_BLEND_ZERO;
         rt.BlendOpAlpha=D3D11_BLEND_OP_ADD;rt.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
         if(FAILED(device_->CreateBlendState(&blend,foreground_blend_.ReleaseAndGetAddressOf())))return false;
+        material_cache_={};plane_cache_={};
         ready_=true;return true;
     }
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
@@ -306,38 +311,61 @@ float4 PS(P p):SV_Target {
                FAILED(device_->CreateTexture2D(&depth,nullptr,depth_texture.GetAddressOf()))||
                FAILED(device_->CreateDepthStencilView(depth_texture.Get(),nullptr,ds[eye].GetAddressOf())))return false;
         }
-        ComPtr<ID3D11Buffer> board;
+        // Same scene at a new HMD pose needs new geometry and eye targets,
+        // not another identical immutable board/plane upload. Compare exact
+        // contents across frame IDs and timelines; never cache by identity.
+        using Upload=DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>>;
+        Upload pending_material;
+        std::array<Upload,2> pending_planes;
         ComPtr<ID3D11ShaderResourceView> material_view;
         if(!p.material.empty()){
-            if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadMaterial)||FAILED(device_->GetDeviceRemovedReason()))return false;
-            D3D11_BUFFER_DESC b{};
-            b.ByteWidth=static_cast<UINT>(p.material.size());b.Usage=D3D11_USAGE_IMMUTABLE;
-            b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            D3D11_SUBRESOURCE_DATA data{};data.pSysMem=p.material.data();
-            D3D11_SHADER_RESOURCE_VIEW_DESC view{};
-            view.Format=DXGI_FORMAT_R32_UINT;view.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
-            view.Buffer.NumElements=b.ByteWidth/4;
-            if(FAILED(device_->CreateBuffer(&b,&data,board.GetAddressOf()))||
-               FAILED(device_->CreateShaderResourceView(board.Get(),&view,material_view.GetAddressOf())))return false;
+            const auto allowed=[&](){return DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadMaterial)&&
+                SUCCEEDED(device_->GetDeviceRemovedReason());};
+            const auto result=PrepareDaytonaImmutableUpload(material_cache_,pending_material,
+                p.material,static_cast<unsigned>(p.material.size()/4),1,material_view,allowed,
+                [&](ComPtr<ID3D11ShaderResourceView>& srv){
+                    ComPtr<ID3D11Buffer> board;
+                    D3D11_BUFFER_DESC b{};
+                    b.ByteWidth=static_cast<UINT>(p.material.size());b.Usage=D3D11_USAGE_IMMUTABLE;
+                    b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+                    D3D11_SUBRESOURCE_DATA data{};data.pSysMem=p.material.data();
+                    D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+                    view.Format=DXGI_FORMAT_R32_UINT;view.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+                    view.Buffer.NumElements=b.ByteWidth/4;
+                    return SUCCEEDED(device_->CreateBuffer(&b,&data,board.GetAddressOf()))&&
+                        SUCCEEDED(device_->CreateShaderResourceView(board.Get(),&view,srv.GetAddressOf()));
+                });
+            if(result==DaytonaUploadResult::Rejected)return false;
+            candidate.material_uploaded=result==DaytonaUploadResult::Created;
         }
         std::array<ComPtr<ID3D11ShaderResourceView>,2> planes;
         if(composite_layers){
             const auto w=p.layer_width,h=p.layer_height;
             if(p.layer_left>511||p.layer_top>511||!w||!h||w>512-p.layer_left||h>512-p.layer_top||
                p.background.size()!=std::size_t(w)*h*4||p.foreground.size()!=p.background.size())return false;
-            for(std::size_t i=3;i<p.background.size();i+=4)
+            for(std::size_t i=3;i<p.background.size();i+=4){
+                if((i%65536)==3&&(!DaytonaRenderAllowed(admit,DaytonaRenderStage::PrepareEye)||
+                   FAILED(device_->GetDeviceRemovedReason())))return false;
                 if(p.background[i]!=255||(p.foreground[i]!=0&&p.foreground[i]!=255))return false;
+            }
             D3D11_TEXTURE2D_DESC desc=color;
             desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             for(unsigned j=0;j<2;++j){
                 if(!DaytonaDrawFlatLayer(layers,j))continue;
-                if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadPlane,j)||FAILED(device_->GetDeviceRemovedReason()))return false;
-                D3D11_SUBRESOURCE_DATA data{};
-                data.pSysMem=(j?p.foreground:p.background).data();data.SysMemPitch=w*4;
-                ComPtr<ID3D11Texture2D> texture;
-                if(FAILED(device_->CreateTexture2D(&desc,&data,texture.GetAddressOf()))||
-                   FAILED(device_->CreateShaderResourceView(texture.Get(),nullptr,planes[j].GetAddressOf())))return false;
+                const auto& bytes=j?p.foreground:p.background;
+                const auto allowed=[&](){return DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadPlane,j)&&
+                    SUCCEEDED(device_->GetDeviceRemovedReason());};
+                const auto result=PrepareDaytonaImmutableUpload(plane_cache_[j],pending_planes[j],bytes,w,h,
+                    planes[j],allowed,[&](ComPtr<ID3D11ShaderResourceView>& srv){
+                        D3D11_SUBRESOURCE_DATA data{};
+                        data.pSysMem=bytes.data();data.SysMemPitch=w*4;
+                        ComPtr<ID3D11Texture2D> texture;
+                        return SUCCEEDED(device_->CreateTexture2D(&desc,&data,texture.GetAddressOf()))&&
+                            SUCCEEDED(device_->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
+                    });
+                if(result==DaytonaUploadResult::Rejected)return false;
+                if(result==DaytonaUploadResult::Created)candidate.plane_upload_mask|=1u<<j;
             }
         }
         context_->ClearState();
@@ -387,6 +415,11 @@ float4 PS(P p):SV_Target {
         }
         if(!DaytonaRenderAllowed(admit,DaytonaRenderStage::Publish)||FAILED(device_->GetDeviceRemovedReason()))return false;
         // Submission only, not an OpenXR frame or completed GPU fence.
+        // Failed/cancelled submissions cannot replace the prior cache.
+        // Immutable SRVs keep their own device resources alive; no write
+        // to an in-flight texture or stale hidden-layer binding is needed.
+        CommitDaytonaImmutableUpload(material_cache_,pending_material);
+        for(unsigned j=0;j<2;++j)CommitDaytonaImmutableUpload(plane_cache_[j],pending_planes[j]);
         out=std::move(candidate);return true;
     }
 private:
@@ -399,6 +432,8 @@ private:
     ComPtr<ID3D11RasterizerState> raster_;
     ComPtr<ID3D11DepthStencilState> order_;
     ComPtr<ID3D11BlendState> foreground_blend_;
+    DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>> material_cache_;
+    std::array<DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>>,2> plane_cache_;
     bool ready_=false;
 };
 }
