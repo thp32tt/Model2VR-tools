@@ -21,6 +21,7 @@ private:
     std::array<Clock::time_point,3> adc_at_{};
     std::array<uint32_t,3> adc_{};
     unsigned adc_mask_=0,adc_source_=0;
+    bool suspended_=false,finished_=false;
     void ClearAdc() noexcept {adc_mask_=0;}
     void PreviewAdc(Clock::time_point now,DaytonaBridgeWheelTelemetry& out) const noexcept {
         if(adc_mask_!=7)return;
@@ -41,9 +42,23 @@ public:
     }
     // Only the committed MAME ADC callback publishes its actual returned channel.
     // A calibration rejection, source switch or clock reversal invalidates the set.
+    void SetSuspended(bool suspended) noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(finished_||suspended_==suspended)return;
+            suspended_=suspended;latch_=0;ClearAdc();
+        }catch(...){}
+    }
+    void Finish() noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            finished_=true;suspended_=true;latch_=0;ClearAdc();
+        }catch(...){}
+    }
     void PublishNativeAdc(unsigned channel,unsigned value,unsigned source,Clock::time_point observed) noexcept {
         try {
             std::lock_guard<std::mutex> lock(mutex_);
+            if(suspended_||finished_)return;
             if(channel>=3||source>1||value>255||(source==1&&(value<32||value>224))){ClearAdc();return;}
             if(adc_mask_&&source!=adc_source_)ClearAdc();
             for(unsigned i=0;i<3;++i)if((adc_mask_&(1u<<i))&&observed<adc_at_[i]){ClearAdc();return;}
@@ -53,6 +68,7 @@ public:
     void Publish(const SelectedWheelSample& sample,unsigned gear,Clock::time_point observed) noexcept {
         try {
             std::lock_guard<std::mutex> lock(mutex_);
+            if(suspended_||finished_)return;
             const bool admitted=sample.mode==SelectedWheelMode::Native||
                 (sample.mode==SelectedWheelMode::Explicit&&sample.fresh);
             latch_=admitted&&gear<=4?gear+1:0;
@@ -62,6 +78,11 @@ public:
     void Preview(const SelectedWheelSample& sample,Clock::time_point now,DaytonaBridgeWheelTelemetry& out) {
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         if(!lock.owns_lock())return;
+        if(suspended_||finished_){
+            if(sample.mode==SelectedWheelMode::Native)
+                out.state=finished_?DAYTONA_WHEEL_FINISHED:DAYTONA_WHEEL_PAUSED;
+            return;
+        }
         if(sample.mode==SelectedWheelMode::Native)PreviewAdc(now,out);
         if(!latch_||sample.mode!=mode_||
            (sample.mode!=SelectedWheelMode::Native&&

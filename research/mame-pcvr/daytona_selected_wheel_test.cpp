@@ -90,6 +90,24 @@ int main(){
         gear.PublishNativeAdc(2,32,0,ms(665));
         gear.Clear(); // actual reset/pause/postload/exit path
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(666),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.gear_latch&&!w.fresh_for_ns);
+        // Pause and finish are persistent owner boundaries, not just a clear.
+        // A committed read arriving while suspended must not restore evidence.
+        gear.SetSuspended(true);
+        gear.PublishNativeAdc(0,128,0,ms(667));
+        gear.PublishNativeAdc(1,32,0,ms(668));
+        gear.PublishNativeAdc(2,32,0,ms(669));
+        gear.Publish(native_read,1,ms(669));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(670),&gear)&&w.state==DAYTONA_WHEEL_PAUSED&&!w.gear_latch&&!w.fresh_for_ns);
+        gear.SetSuspended(false);
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(671),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.gear_latch&&!w.fresh_for_ns);
+        gear.PublishNativeAdc(0,128,0,ms(672));
+        gear.PublishNativeAdc(1,32,0,ms(673));
+        gear.PublishNativeAdc(2,32,0,ms(674));
+        gear.Publish(native_read,2,ms(674));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(675),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_ADC&&w.gear_latch==3);
+        gear.Finish();gear.Clear();gear.SetSuspended(false);
+        gear.Publish(native_read,4,ms(676));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(677),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);
         w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }
