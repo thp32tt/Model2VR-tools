@@ -127,8 +127,31 @@ int main(){
     }
     StereoPacket packet;CHECK(BuildLiveStereo(*source,profile,eyes,packet));
     CHECK(packet.frame==20&&packet.selected==1&&packet.total==2&&packet.triangles.size()==2);
+    // Actual preflight distinguishes an absent exact key from mixed
+    // source geometry; neither can replace the previous complete packet.
+    DaytonaStereoBuildFailure failure{};
+    auto missing=profile;missing.window=2;
+    CHECK(!BuildLiveStereo(*source,missing,eyes,packet,nullptr,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::ViewAbsent&&packet.frame==20);
+    auto mixed=*source;mixed.frame=90;
+    mixed.polygons[1].window=profile.window;
+    mixed.polygons[1].bucket=mixed.polygons[0].bucket;
+    mixed.polygons[1].viewport=profile.viewport;
+    mixed.polygons[1].center=profile.center;
+    mixed.polygons[0].vertices[0].x=1e12f; // projection is not reached
+    CHECK(!BuildLiveStereo(mixed,profile,eyes,packet,nullptr,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::ViewMixed&&packet.frame==20);
+    auto wrong_focus=profile;wrong_focus.focus[0]=201;
+    CHECK(!BuildLiveStereo(*source,wrong_focus,eyes,packet,nullptr,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::ViewMixed&&packet.frame==20);
+    auto extreme=profile;extreme.units_per_m=1e-6;extreme.origin_source[0]=1e12;
+    CHECK(!BuildLiveStereo(*source,extreme,eyes,packet,nullptr,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::Projection&&packet.frame==20);
+    CHECK(BuildLiveStereo(*source,profile,eyes,packet,nullptr,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::None&&packet.frame==20);
     std::atomic<bool> stop{true};
-    CHECK(!BuildLiveStereo(*source,profile,eyes,packet,&stop));
+    CHECK(!BuildLiveStereo(*source,profile,eyes,packet,&stop,{},&failure)&&
+          failure==DaytonaStereoBuildFailure::Cancelled);
     CHECK(packet.frame==20&&packet.selected==1&&packet.triangles.size()==2);
     stop.store(false);
     CHECK(BuildLiveStereo(*source,profile,eyes,packet,&stop));
@@ -174,9 +197,8 @@ int main(){
         stop.store(false);
         CHECK(BuildLiveStereo(newer,profile,eyes,probe_packet,&stop)&&probe_packet.frame==100);
     }
-    // The sixth check is inside material copying (after initial shape,
-    // alpha, polygon, selection and pre-reserve admission). Cancel later
-    // blocks as well and verify that no partial new packet escapes.
+    // Cancel during bounded conversion/copy admission and verify that
+    // no partial new packet escapes.
     {
         auto changed=*source;changed.frame=101;
         changed.material[65535]=17;changed.material[65536]=29;changed.material.back()=43;
@@ -456,6 +478,9 @@ int main(){
     CHECK(renderer.Render(packet,same_extents,retry,true)&&retry.colors[0]&&retry.colors[1]);
     auto newest=std::make_unique<LiveScene>(*source);newest->frame=22;CHECK(box.Publish(epoch,std::move(newest)));
     CHECK(live.RenderDetailed(epoch,profile,invalid,128,128,pair)==DaytonaSceneStatus::Rejected&&pair.colors[0].Get()==prior.Get());
+    CHECK(live.RenderDetailed(epoch,missing,eyes,128,128,pair)==DaytonaSceneStatus::ViewAbsent&&pair.colors[0].Get()==prior.Get());
+    CHECK(live.RenderDetailed(epoch,wrong_focus,eyes,128,128,pair)==DaytonaSceneStatus::ViewMixed&&pair.colors[1].Get()==prior_right.Get());
+    CHECK(live.RenderDetailed(epoch,extreme,eyes,128,128,pair)==DaytonaSceneStatus::ProjectionRejected&&pair.colors[0].Get()==prior.Get());
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
     auto cancelled_lease=box.AcquireLease(epoch,std::chrono::seconds(5));CHECK(cancelled_lease.scene);
     stop.store(true);

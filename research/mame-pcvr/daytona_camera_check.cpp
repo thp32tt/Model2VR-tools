@@ -92,9 +92,9 @@ Match MatchRecord(const Record& r,const DaytonaViewProfile& p){
     bool found=false;
     for(const auto& g:r.groups){
         const auto q=ConvertDaytonaBridgeProfile(g.p);
-        if(!SameDaytonaView(p,q.window,q.viewport,q.center))continue;
-        if(!DaytonaObjectFocusMatches(p,g.kind==1,q.focus[0],q.focus[1]))return Match::Mixed;
-        found=true;
+        const auto match=DaytonaClassifyView(p,q.window,q.viewport,q.center,g.kind==1,q.focus[0],q.focus[1]);
+        if(match==DaytonaViewMatch::Mixed)return Match::Mixed;
+        if(match==DaytonaViewMatch::Match)found=true;
     }
     return found?Match::Match:Match::Absent;
 }

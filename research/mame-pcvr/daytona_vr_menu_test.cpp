@@ -189,6 +189,12 @@ int main(){
     const auto ready=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready);
     CHECK(waiting!=rejected&&rejected!=failed&&failed!=ready&&waiting!=ready);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Ready)=="SCENE: BOTH EYES READY");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ViewAbsent)=="SCENE: CAMERA VIEW ABSENT");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ViewMixed)=="SCENE: VIEW OR FOCUS MIXED");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ProjectionRejected)=="SCENE: PROJECTION REJECTED");
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewAbsent)!=rejected);
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewMixed)!=rejected);
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ProjectionRejected)!=rejected);
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::Expired)=="SCENE: FRAME EXPIRED");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::StereoBaselineUnsupported)=="SCENE: EYE GAP UNSUPPORTED");
     // A rejected stereo baseline is distinct from missing tracking, while

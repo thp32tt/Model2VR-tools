@@ -33,9 +33,17 @@ public:
         if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
         StereoPacket packet;
         const auto source_admitted=[&](){return mailbox_.Valid(lease);};
-        if(!BuildLiveStereo(*lease.scene,view,eyes,packet,stop_requested,source_admitted)){
+        DaytonaStereoBuildFailure failure{};
+        if(!BuildLiveStereo(*lease.scene,view,eyes,packet,stop_requested,source_admitted,&failure)){
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
-            return source_admitted()?DaytonaSceneStatus::Rejected:DaytonaSceneStatus::Expired;
+            if(!source_admitted())return DaytonaSceneStatus::Expired;
+            if(cancelled())return DaytonaSceneStatus::NotEvaluated;
+            switch(failure){
+            case DaytonaStereoBuildFailure::ViewAbsent:return DaytonaSceneStatus::ViewAbsent;
+            case DaytonaStereoBuildFailure::ViewMixed:return DaytonaSceneStatus::ViewMixed;
+            case DaytonaStereoBuildFailure::Projection:return DaytonaSceneStatus::ProjectionRejected;
+            default:return DaytonaSceneStatus::Rejected;
+            }
         }
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!mailbox_.Valid(lease))return DaytonaSceneStatus::Expired;

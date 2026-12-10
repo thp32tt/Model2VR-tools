@@ -43,6 +43,16 @@ inline bool SameDaytonaView(const DaytonaViewProfile& p,int window,
 inline bool DaytonaObjectFocusMatches(const DaytonaViewProfile& p,bool object,float fx,float fy) noexcept {
     return object&&fx==p.focus[0]&&fy==p.focus[1];
 }
+// Exact source-view admission shared by native stereo and the trace checker.
+// Other windows are not classified as HUD; incompatible geometry inside the
+// chosen key revokes the entire selection, not just that polygon.
+enum class DaytonaViewMatch { Absent, Match, Mixed };
+inline DaytonaViewMatch DaytonaClassifyView(const DaytonaViewProfile& p,int window,
+    const std::array<int,4>& viewport,const std::array<int,2>& center,
+    bool object,float fx,float fy) noexcept {
+    if(!SameDaytonaView(p,window,viewport,center))return DaytonaViewMatch::Absent;
+    return DaytonaObjectFocusMatches(p,object,fx,fy)?DaytonaViewMatch::Match:DaytonaViewMatch::Mixed;
+}
 inline bool Bounded(double x){return std::isfinite(x)&&std::abs(x)<=1e12;}
 inline bool ValidateView(const DaytonaViewProfile& p){
     if(!DaytonaWindowKeyValid(p)||!Bounded(p.focus[0])||!Bounded(p.focus[1])||

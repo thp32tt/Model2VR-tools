@@ -50,22 +50,50 @@ inline bool DaytonaStereoBaselineValid(const std::array<DaytonaEye,2>& eyes) noe
     for(unsigned i=0;i<3;++i){const double d=eyes[0].position_m[i]-eyes[1].position_m[i];baseline2+=d*d;}
     return std::isfinite(baseline2)&&baseline2>=.01*.01&&baseline2<=.12*.12;
 }
+enum class DaytonaStereoBuildFailure { None, Cancelled, InvalidData, ViewAbsent, ViewMixed, Projection };
 // Source -> both eyes in a single temporary packet. Original bucket/window
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
 inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                             std::array<DaytonaEye,2> eyes,StereoPacket& out,
                             const std::atomic<bool>* stop_requested=nullptr,
-                            const std::function<bool()>& admit={}){
+                            const std::function<bool()>& admit={},DaytonaStereoBuildFailure* failure=nullptr){
+    const auto report=[&](DaytonaStereoBuildFailure reason){if(failure)*failure=reason;};
+    report(DaytonaStereoBuildFailure::InvalidData);
     const auto stopped=[&](){return stop_requested&&stop_requested->load();};
     // Admission may wait on the scene mailbox. Recheck stop after it
     // returns, including the final check immediately before publishing.
-    const auto cancelled=[&](){return stopped()||(admit&&!admit())||stopped();};
+    const auto cancelled=[&](){
+        if(stopped()||(admit&&!admit())||stopped()){
+            report(DaytonaStereoBuildFailure::Cancelled);return true;
+        }
+        return false;
+    };
     if(cancelled())return false;
     if(!ValidateView(p)||!NormalizeEye(eyes[0])||!NormalizeEye(eyes[1])||
        s.polygons.empty()||s.polygons.size()>32768||s.material.size()!=MaterialBytes)return false;
     if(!DaytonaStereoBaselineValid(eyes))return false;
     const auto& c=s.clip;
     if(c[0]<0||c[1]<0||c[2]<c[0]||c[3]<c[1]||c[2]>=512||c[3]>=512)return false;
+    // Complete the source-key and order preflight before projecting either
+    // eye or copying planes. A late mixed polygon cannot be mistaken for a
+    // projection failure or admit a partial selection.
+    unsigned selected=0;
+    for(std::size_t idx=0;idx<s.polygons.size();++idx){
+        if((idx%64)==0&&cancelled())return false;
+        const auto& poly=s.polygons[idx];
+        if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
+           poly.corners<3||poly.corners>8||poly.luma>255)return false;
+        if(idx){
+            const auto& prev=s.polygons[idx-1];
+            if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return false;
+        }
+        const auto match=DaytonaClassifyView(p,poly.window,poly.viewport,poly.center,
+            poly.source.kind==GeometryKind::Object,poly.source.focus_x,poly.source.focus_y);
+        if(match==DaytonaViewMatch::Mixed){report(DaytonaStereoBuildFailure::ViewMixed);return false;}
+        if(match==DaytonaViewMatch::Match)++selected;
+    }
+    if(cancelled())return false;
+    if(!selected){report(DaytonaStereoBuildFailure::ViewAbsent);return false;}
     StereoPacket next;
     next.frame=s.frame;next.total=static_cast<std::uint32_t>(s.polygons.size());next.source_depth=true;
     next.layer_left=static_cast<unsigned>(c[0]);next.layer_top=static_cast<unsigned>(c[1]);
@@ -82,15 +110,7 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             // without exposing a partially constructed stereo packet.
             if((idx%64)==0&&cancelled())return false;
             const auto& poly=s.polygons[idx];
-            if(poly.bucket<0||poly.bucket>65535||poly.window<0||poly.window>255||
-               poly.corners<3||poly.corners>8||poly.luma>255)return false;
-            if(idx){
-                const auto& prev=s.polygons[idx-1];
-                if(poly.window>prev.window||(poly.window==prev.window&&poly.bucket<prev.bucket))return false;
-            }
             if(!SameDaytonaView(p,poly.window,poly.viewport,poly.center))continue;
-            if(!DaytonaObjectFocusMatches(p,poly.source.kind==GeometryKind::Object,
-                poly.source.focus_x,poly.source.focus_y))return false;
             for(float x:poly.source.matrix)if(!std::isfinite(x))return false;
             Triangle t;
             t.polygon=idx;t.bucket=static_cast<std::uint16_t>(poly.bucket);
@@ -108,10 +128,14 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                 std::array<double,3> point{};
                 // Same signed origin/scale transform as the packaged
                 // nominal depth-envelope diagnostic; preserve source UV/Z.
-                if(!DaytonaSourceToTracking(p,raw,point))return false;
+                if(!DaytonaSourceToTracking(p,raw,point)){
+                    report(DaytonaStereoBuildFailure::Projection);return false;
+                }
                 auto& dest=projected[j];
                 for(unsigned e=0;e<2;++e)
-                    if(!ProjectDaytonaEye(eyes[e],point,p.near_m,p.far_m,dest.clip[e]))return false;
+                    if(!ProjectDaytonaEye(eyes[e],point,p.near_m,p.far_m,dest.clip[e])){
+                        report(DaytonaStereoBuildFailure::Projection);return false;
+                    }
                 dest.uv={v.u,v.v};dest.source_z=v.z;
             }
             for(unsigned j=1;j+1<poly.corners;++j){
@@ -119,7 +143,7 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             }
             ++next.selected;
         }
-        if(!next.selected||cancelled())return false;
+        if(next.selected!=selected||cancelled())return false;
         // The source lease may expire during a multi-megabyte CPU copy.
         // Preserve the previous complete packet until all three buffers and
         // both eyes are admitted. Reuse the receiving ABI copy contract.
@@ -129,6 +153,6 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
            !CopyDaytonaSceneBytes(next.foreground,s.foreground.data(),s.foreground.size(),copy_admitted))return false;
     }catch(...){return false;}
     if(cancelled())return false;
-    out=std::move(next);return true;
+    out=std::move(next);report(DaytonaStereoBuildFailure::None);return true;
 }
 }
