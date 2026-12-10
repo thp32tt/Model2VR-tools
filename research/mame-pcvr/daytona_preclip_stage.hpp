@@ -70,14 +70,28 @@ class DaytonaPreclipStage {
     std::uint64_t epoch_=0;
     bool sealed_=false;
 public:
-    void Invalidate() noexcept {polygons_.clear();epoch_=0;sealed_=false;}
-    void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;}
+    using StagingCheck=bool (*)(std::uint64_t);
+private:
+    StagingCheck check_=nullptr;
+    bool Current() noexcept {
+        if(!epoch_)return false;
+        if(check_&&!check_(epoch_)){Invalidate();return false;}
+        return true;
+    }
+public:
+    void Invalidate() noexcept {polygons_.clear();epoch_=0;sealed_=false;check_=nullptr;}
+    void Begin(std::uint64_t epoch,StagingCheck check=nullptr) noexcept {
+        Invalidate();epoch_=epoch;check_=check;
+    }
     bool Active()const noexcept{return epoch_&&!sealed_;}
     bool HasSealed()const noexcept{return epoch_&&sealed_&&!polygons_.empty();}
     template<class Object,class View,class Center>
     void Capture(const Object& object,unsigned corners,int bucket,int window,
         const View& viewport,const Center& center,const GeometrySource& source) noexcept {
         if(!Active())return;
+        // Bound remote polling cost while collecting the original parse.
+        // A revoked stage never restarts until the next explicit Begin.
+        if(polygons_.size()%64==0&&!Current())return;
         if(polygons_.size()>=32768||corners<3||corners>4||
            bucket<0||bucket>65535||window<0||window>255||
            !DaytonaWindowDataValid(viewport,center)||!DaytonaGeometrySourceValid(source)||
@@ -102,7 +116,7 @@ public:
         }catch(...){Invalidate();}
     }
     void Seal(bool complete) noexcept {
-        if(!Active()||!complete||polygons_.empty()){Invalidate();return;}
+        if(!Active()||!complete||polygons_.empty()||!Current()){Invalidate();return;}
         try{
             // Original linked list inserts each polygon at the bucket head.
             // Original traversal: descending window, ascending bucket, newest
@@ -112,11 +126,12 @@ public:
                 if(a.window!=b.window)return a.window>b.window;
                 return a.bucket<b.bucket;
             });
+            if(!Current())return;
             sealed_=true;
         }catch(...){Invalidate();}
     }
     bool Transfer(std::uint64_t epoch,std::vector<LivePolygon>& out) noexcept {
-        if(!HasSealed()||!epoch||epoch!=epoch_||!out.empty()){Invalidate();return false;}
+        if(!HasSealed()||!epoch||epoch!=epoch_||!out.empty()||!Current()){Invalidate();return false;}
         out.swap(polygons_);Invalidate();return true;
     }
 };

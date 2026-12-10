@@ -113,11 +113,14 @@ def patch_video(original):
         "#ifdef _WIN32\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().BeginCapture();\n"
+        "\tconst auto daytona_parse_check = +[](std::uint64_t epoch){return model2vr_mame::DaytonaBridge().CheckStaging(epoch);};\n"
+        "#else\n"
+        "\tconst model2vr_mame::DaytonaPreclipStage::StagingCheck daytona_parse_check = nullptr;\n"
         "#endif\n"
         "\tconst auto daytona_parse_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0;\n"
         "\tmodel2vr_mame::RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse, [this](){return machine().time();});\n"
         "\traster->model2vr_geometry_ticket.Begin(daytona_parse_epoch);\n"
-        "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0);\n"
+        "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0, daytona_parse_check);\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") { const auto t=machine().time(); model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds()); }\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",

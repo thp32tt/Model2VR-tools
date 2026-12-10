@@ -233,6 +233,19 @@ with tempfile.TemporaryDirectory() as tmp:
         b"command_occurrence_cabinet\t2\t4\t0\t128\t3\t1\t0",
         b"command_occurrence_cabinet\t8\t9\t3\t2\t2\t1\t1",
     ]
+    assert [line for line in run(cabinet_commands).splitlines() if line.startswith(b"command_occurrence_cabinet_offset\t")] == [
+        b"command_occurrence_cabinet_offset\t2\t3\t0\t2\t0\t0",
+        b"command_occurrence_cabinet_offset\t2\t4\t0\t3\t0\t0",
+        b"command_occurrence_cabinet_offset\t8\t9\t3\t2\t0\t1",
+    ]
+    cabinet_offset = ("M2DRIVETIMELINE4\tdaytona\n1\t1\t999999999999999999\tC\t0\t7\t0\n"
+                      "2\t2\t0\tA\t0\t100\t1\n3\t0\t0\tL\t2\t0\t0\n"
+                      "4\t0\t0\tA\t0\t100\t1\n5\t0\t0\tC\t0\t7\t0\n"
+                      "6\t9223372036854775807\t999999999999999999\tA\t0\t100\t1\n")
+    assert [line for line in run(cabinet_offset).splitlines() if line.startswith(b"command_occurrence_cabinet_offset\t")] == [
+        b"command_occurrence_cabinet_offset\t1\t2\t0\t1\t0\t1",
+        b"command_occurrence_cabinet_offset\t5\t6\t0\t1\t9223372036854775807\t999999999999999999",
+    ]
     huge = ("M2DRIVETIMELINE4\tdaytona\n1\t0\t0\tC\t0\t7\t0\n"
             "2\t9223372036854775807\t999999999999999999\tO\t64\t1\t0\n")
     assert b"command_first_offset\t7\tTRACE_END\tO\t64\t1\t9223372036854775807\t999999999999999999\t9223372036854775807\t999999999999999999" in run(huge)

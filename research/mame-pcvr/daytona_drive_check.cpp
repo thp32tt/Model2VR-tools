@@ -183,7 +183,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::vector<OccurrenceKey> occurrence_keys;
     // Cabinet ADC/gear observations are separate from motor callbacks.
     // Keep the original row, channel and source under the open command only.
-    struct CabinetOccurrence {std::uint64_t command_row;Observation sample;};
+    struct CabinetOccurrence {std::uint64_t command_row;Observation sample;EmulatedOffset offset;};
     std::vector<CabinetOccurrence> cabinet_occurrences;
     std::uint64_t first_callback=0,last_callback=0;
     auto close_command=[&](char reason,std::uint64_t close_row){
@@ -270,7 +270,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             }
         }
         if(kind=='A'&&current_command!=unknown_command)
-            cabinet_occurrences.push_back({command_start.id,observation});
+            cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -369,6 +369,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<"command_occurrence_cabinet\t"<<entry.command_row<<'\t'<<o.id<<'\t'<<o.channel
                  <<'\t'<<o.value<<'\t'<<o.source<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
     }
+    std::cout<<"command_occurrence_cabinet_offset_index\tcommand_row\trow\tchannel\tsource\toffset_sec\toffset_atto\n";
+    for(const auto& entry:cabinet_occurrences)
+        std::cout<<"command_occurrence_cabinet_offset\t"<<entry.command_row<<'\t'<<entry.sample.id
+                 <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.source
+                 <<'\t'<<entry.offset.first<<'\t'<<entry.offset.second<<'\n';
     std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){

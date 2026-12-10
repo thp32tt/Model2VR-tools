@@ -18,6 +18,8 @@ struct Rect {
     int left()const{return l;}int top()const{return t;}
     int right()const{return r;}int bottom()const{return b;}
 };
+static unsigned preclip_checks=0,preclip_allow=0;
+static bool CheckPreclip(std::uint64_t epoch){return epoch==1&&++preclip_checks<=preclip_allow;}
 int main(){
     const Rect visible{0,0,495,383};
     CHECK(DaytonaFullVisibleClip(visible,visible));
@@ -172,6 +174,21 @@ int main(){
     stage.Seal(true);CHECK(!stage.Transfer(1,output));o.texheader[0]=1;
     stage.Begin(1);capture(2,1,10);capture(2,1,1e13f);stage.Seal(true);
     CHECK(!stage.Transfer(1,output));
+    // A revoked owner cannot finish, transfer or restart an old parse.
+    preclip_checks=0;preclip_allow=1;stage.Begin(1,CheckPreclip);
+    for(unsigned i=0;i<130;++i)capture(2,1,float(i));
+    CHECK(preclip_checks==2&&!stage.Active());
+    stage.Seal(true);CHECK(!stage.Transfer(1,output)&&output.empty());
+    preclip_checks=0;preclip_allow=2;stage.Begin(1,CheckPreclip);
+    capture(2,1,10);stage.Seal(true);
+    CHECK(preclip_checks==3&&!stage.HasSealed());
+    preclip_checks=0;preclip_allow=3;stage.Begin(1,CheckPreclip);
+    capture(2,1,10);stage.Seal(true);CHECK(stage.HasSealed());
+    CHECK(!stage.Transfer(1,output)&&output.empty()&&preclip_checks==4);
+    preclip_checks=0;preclip_allow=4;stage.Begin(1,CheckPreclip);
+    capture(2,1,20);stage.Seal(true);CHECK(stage.Transfer(1,output));
+    CHECK(output.size()==1&&output[0].vertices[0].x==20&&preclip_checks==4);
+    output.clear();
     auto& box=DaytonaScenes();auto epoch=box.Subscribe();CHECK(epoch);
     stage.Begin(epoch);capture(2,1,-10000);stage.Seal(true);
     SceneFrame frame(30,0,0,0,0,1,1,true,true);
