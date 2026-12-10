@@ -138,5 +138,29 @@ int main(){
     auto last_error=[&](){return ++status_reads==3?DAYTONA_BRIDGE_ERROR:DAYTONA_BRIDGE_RUNNING;};
     if(gate.ObserveSession(last_error,changing,observed)||gate.Armed()||
        observed!=DAYTONA_BRIDGE_ERROR||gate.MatchesCapture(before_final)||box.active)return 63;
+    // Production export checkpoint is revoke-only. A newer observed token
+    // retires the old capture even if a stale observation appears next.
+    gate.Arm();if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,10))return 64;
+    const auto original=gate.CaptureEpoch();const auto original_subs=box.subs;
+    status_reads=epoch_reads=0;
+    auto ten=[&](){++epoch_reads;return uint64_t(10);};
+    if(!gate.CheckCapture(original,10,running,ten)||status_reads!=2||
+       epoch_reads!=1||box.subs!=original_subs)return 65;
+    auto eleven=[](){return uint64_t(11);};
+    if(gate.CheckCapture(original,10,running,eleven)||box.active||!gate.Armed()||
+       box.subs!=original_subs||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,10))return 66;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,11)||gate.MatchesCapture(original))return 67;
+    const auto next=gate.CaptureEpoch();
+    status_reads=0;
+    if(gate.CheckCapture(next,11,ending_status,eleven)||gate.Armed()||box.active)return 68;
+    gate.Arm();if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,20))return 69;
+    const auto last=gate.CaptureEpoch();status_reads=0;
+    auto transient=[&](){return ++status_reads==1?DAYTONA_BRIDGE_RUNNING:DAYTONA_BRIDGE_STARTING;};
+    auto twenty_one=[](){return uint64_t(21);};
+    if(gate.CheckCapture(last,20,transient,twenty_one)||!gate.Armed()||box.active||
+       gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,20))return 70;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,21)||gate.MatchesCapture(last))return 71;
+    status_reads=epoch_reads=0;
+    if(gate.CheckCapture(last,20,running,ten)||status_reads||epoch_reads)return 72;
     return 0;
 }

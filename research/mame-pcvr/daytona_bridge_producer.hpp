@@ -55,6 +55,21 @@ public:
         remote_epoch_=remote;
         return true;
     }
+    // During a bounded export, observations may only revoke the original
+    // owner, never subscribe a new one. Retain a newer remote token even
+    // when the status changes around its read.
+    template<class Status,class Epoch>
+    bool CheckCapture(uint64_t capture,uint64_t remote,Status&& status_read,Epoch&& epoch_read){
+        if(!MatchesCapture(capture)||!remote||remote!=remote_epoch_)return false;
+        const int before=status_read();
+        if(before!=DAYTONA_BRIDGE_RUNNING){Admit(before);return false;}
+        const uint64_t observed=epoch_read();
+        if(observed>remote_high_water_)remote_high_water_=observed;
+        const int after=status_read();
+        if(after!=DAYTONA_BRIDGE_RUNNING){Admit(after);return false;}
+        if(observed!=remote){Suspend();return false;}
+        return MatchesCapture(capture)&&remote_epoch_==remote;
+    }
     // The ABI exposes status and epoch as separate reads. Reject a torn
     // observation before acquiring expensive MAME geometry. A terminal
     // second status disarms; a changed/zero epoch only suspends. Final

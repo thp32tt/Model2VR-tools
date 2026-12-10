@@ -160,6 +160,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         CallbackKey key;
         std::uint64_t from_row,to_row;
         unsigned from_value,to_value;
+        EmulatedOffset elapsed;
     };
     std::vector<OccurrenceEdge> occurrence_edges;
     std::map<TransitionKey,std::uint64_t> occurrence_transitions;
@@ -259,7 +260,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 if(previous!=previous_values.end()){
                     const auto& prior=previous->second;
                     ++occurrence_transitions[{key,{prior.value,value}}];
-                    occurrence_edges.push_back({command_start.id,key,prior.id,id,prior.value,value});
+                    occurrence_edges.push_back({command_start.id,key,prior.id,id,prior.value,value,Offset(prior,observation)});
                 }
                 previous_values.insert_or_assign(key,observation);
             }
@@ -341,6 +342,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<edge.from_row<<'\t'<<edge.to_row<<'\t'<<edge.from_value<<'\t'<<edge.to_value<<'\n';
     }
     std::cout<<"Edges join adjacent same-key raw callbacks within one command occurrence; equal values are observations, not motor changes\n";
+    std::cout<<"command_occurrence_edge_time_index\tcommand_row\tkind\tchannel\tfrom_row\tto_row\telapsed_sec\telapsed_atto\n";
+    for(const auto& edge:occurrence_edges){
+        std::cout<<"command_occurrence_edge_time\t"<<edge.command_row<<'\t'<<edge.key.first<<'\t'<<edge.key.second
+                 <<'\t'<<edge.from_row<<'\t'<<edge.to_row<<'\t'<<edge.elapsed.first<<'\t'<<edge.elapsed.second<<'\n';
+    }
+    std::cout<<"Edge times are normalized emulated-clock differences, not physical motor latency\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;

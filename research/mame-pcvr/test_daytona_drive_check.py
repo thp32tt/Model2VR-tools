@@ -199,6 +199,18 @@ with tempfile.TemporaryDirectory() as tmp:
         b"command_occurrence_edge\t11\tO\t64\t12\t13\t8\t9",
         b"command_occurrence_edge\t16\tO\t64\t17\t18\t8\t9",
     ]
+    edge_times = [line for line in changes.splitlines() if line.startswith(b"command_occurrence_edge_time\t")]
+    assert edge_times == [b"command_occurrence_edge_time\t" + b"\t".join(edge.split(b"\t")[1:6]) + b"\t0\t0" for edge in edges]
+    timed_edges = ("M2DRIVETIMELINE4\tdaytona\n"
+                   "1\t0\t0\tC\t0\t42\t0\n2\t0\t999999999999999990\tO\t64\t8\t0\n"
+                   "3\t1\t1\tO\t65\t4\t0\n4\t1\t2\tO\t64\t8\t0\n"
+                   "5\t0\t0\tL\t0\t0\t0\n6\t0\t0\tC\t0\t42\t0\n"
+                   "7\t0\t0\tO\t64\t9\t0\n8\t9223372036854775807\t999999999999999999\tO\t64\t9\t0\n")
+    timed = run(timed_edges).replace(b"\r\n", b"\n")
+    assert [line for line in timed.splitlines() if line.startswith(b"command_occurrence_edge_time\t")] == [
+        b"command_occurrence_edge_time\t1\tO\t64\t2\t4\t0\t12",
+        b"command_occurrence_edge_time\t6\tO\t64\t7\t8\t9223372036854775807\t999999999999999999",
+    ]
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t3\t2\n" in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t8\t1\t1\n" in changes
     assert b"command_transition\t42\tLIFECYCLE\tO\t64\t8\t9\t1\t1\n" in changes

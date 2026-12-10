@@ -141,10 +141,9 @@ public:
             // session may subscribe, but the old capture must not follow it.
             return BeginCapture()==capture_epoch&&producer_.RemoteEpoch()==remote;
         },[&](){
-            // A read-only early cancellation check, not a new admission.
+            // Revoke on observed loss, never admit a new owner during export.
             // Full status/epoch reconciliation remains at BeginCapture.
-            return producer_.MatchesCapture(capture_epoch)&&
-                status_()==DAYTONA_BRIDGE_RUNNING&&scene_epoch_()==remote;
+            return producer_.CheckCapture(capture_epoch,remote,status_,scene_epoch_);
         });
     }
     // Called by the same MAME owner as Forward, never concurrently with

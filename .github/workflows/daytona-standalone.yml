@@ -127,7 +127,10 @@ jobs:
           grep -F 'producer_.ObserveSession(status_,scene_epoch_,status)' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'return AdmitSession(status,second);' /tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp
           python3 -c 'from pathlib import Path; s=Path("/tmp/daytona-mame/src/mame/sega/daytona_bridge_producer.hpp").read_text(); part=s[s.index("bool ObserveSession("):s.index("bool Admit(int status)")]; assert part.count("status=status_read();")==3 and part.count("=epoch_read();")==2; assert part.rindex("status=status_read();") < part.index("return AdmitSession(status,second);"); assert part.rindex("if(status!=DAYTONA_BRIDGE_RUNNING)return Admit(status);") < part.index("return AdmitSession(status,second);")'
-          grep -F 'ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch()' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'const auto remote=producer_.RemoteEpoch();' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'ExportBridgeLeaseWithDeadline(source,lease,frame,remote,' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'return BeginCapture()==capture_epoch&&producer_.RemoteEpoch()==remote;' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
+          grep -F 'return producer_.CheckCapture(capture_epoch,remote,status_,scene_epoch_);' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'DaytonaVRPublishDeadline' /tmp/daytona-mame/src/mame/sega/daytona_bridge_client.hpp
           grep -F 'StepSelectedDaytonaGear(batch,res,m_gearsel,previous,generation)' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'm_gearsel=gear; m_daytona_paddle_previous=previous; m_daytona_wheel_generation=generation;' /tmp/daytona-mame/src/mame/sega/model2.cpp
