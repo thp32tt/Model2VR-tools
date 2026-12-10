@@ -26,3 +26,7 @@ For the calibrator command-line syntax run the executable with no arguments.
 Use simple ASCII local paths (the current MAME environment/file path bridge uses
 narrow strings). Do not share traces containing device identifiers publicly.
 No physical HMD, wheel response, or drive-board motor semantics are certified.
+
+### Selected wheel admission (ITER132)
+
+Actual committed Daytona cabinet ADC and gearbox reads emit a bounded transition-only `DaytonaVR wheel admission` diagnostic. `REARM_REQUIRED` includes a bitmask of currently unmet configured conditions: paddles released (1), steering centered (2), accelerator released (4), brake released (8), shifter neutral (16). Combined bits mean joint admission is still blocked. `LIVE` means software cabinet input admitted, not physical FFB acceptance. Pause, provider close, reset, loss, expiry, malformed poll, capability change, mapping rejection and journal overflow are distinguished. No debugger read or force output is introduced.

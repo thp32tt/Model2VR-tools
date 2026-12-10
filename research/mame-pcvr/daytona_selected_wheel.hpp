@@ -126,12 +126,41 @@ struct SelectedWheelProfile {
         return DaytonaReadInputProfile(path,std::move(invalid));
     }
 };
+// Software input admission only. Never implies a physical actuator state.
+enum class DaytonaWheelAdmission { Waiting, Live, InvalidProfile, DeviceLost, Paused,
+    ProviderClosed, Reset, Finished, SampleExpired, GearExpired, PollRejected,
+    CapabilityChanged, MappingRejected, RearmRequired, JournalOverflow };
+enum DaytonaWheelRearmBit : unsigned {
+    DaytonaRearmPaddles=1,DaytonaRearmSteering=2,DaytonaRearmGas=4,
+    DaytonaRearmBrake=8,DaytonaRearmShifter=16
+};
+inline const char* DaytonaWheelAdmissionLabel(DaytonaWheelAdmission state) noexcept {
+    switch(state){
+    case DaytonaWheelAdmission::Live:return "LIVE";
+    case DaytonaWheelAdmission::InvalidProfile:return "INVALID_PROFILE";
+    case DaytonaWheelAdmission::DeviceLost:return "DEVICE_LOST";
+    case DaytonaWheelAdmission::Paused:return "PAUSED";
+    case DaytonaWheelAdmission::ProviderClosed:return "PROVIDER_CLOSED";
+    case DaytonaWheelAdmission::Reset:return "RESET";
+    case DaytonaWheelAdmission::Finished:return "FINISHED";
+    case DaytonaWheelAdmission::SampleExpired:return "SAMPLE_EXPIRED";
+    case DaytonaWheelAdmission::GearExpired:return "GEAR_EXPIRED";
+    case DaytonaWheelAdmission::PollRejected:return "POLL_REJECTED";
+    case DaytonaWheelAdmission::CapabilityChanged:return "CAPABILITY_CHANGED";
+    case DaytonaWheelAdmission::MappingRejected:return "MAPPING_REJECTED";
+    case DaytonaWheelAdmission::RearmRequired:return "REARM_REQUIRED";
+    case DaytonaWheelAdmission::JournalOverflow:return "JOURNAL_OVERFLOW";
+    default:return "WAITING";
+    }
+}
 struct SelectedWheelSample {
     SelectedWheelMode mode=SelectedWheelMode::Native;
     bool fresh=false,gear_override=false;
     DaytonaCabinetInput cabinet{};
     std::uint8_t gear_bits=0;
     std::uint64_t generation=0; // increments at live-to-lost and explicit reset boundaries
+    DaytonaWheelAdmission admission=DaytonaWheelAdmission::Waiting;
+    unsigned rearm_mask=0; // configured conditions not satisfied by the latest admitted poll
 };
 // Preserve transitions between MAME gearbox reads. This is a bounded
 // chronological journal, not a second DirectInput owner or force producer.
@@ -193,16 +222,16 @@ private:
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
     std::size_t gear_count_=0;
     Clock::time_point gear_first_{};
-    void Clear()noexcept {
+    void Clear(DaytonaWheelAdmission reason=DaytonaWheelAdmission::Waiting,unsigned mask=0)noexcept {
         if(sample_.fresh)++generation_;
         paddle_conflict_=false;
-        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_};last_={};gear_count_=0;gear_first_={};
+        sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_,reason,mask};last_={};gear_count_=0;gear_first_={};
     }
     // Revocation timestamps survive Clear(): a poll started before a loss,
     // expired read or reset must not restore input after that boundary.
-    void RevokeAt(Clock::time_point now)noexcept {
+    void RevokeAt(Clock::time_point now,DaytonaWheelAdmission reason,unsigned mask=0)noexcept {
         admission_floor_=std::max(admission_floor_,now);
-        revocation_floor_=std::max(revocation_floor_,now);revoked_=true;Clear();
+        revocation_floor_=std::max(revocation_floor_,now);revoked_=true;Clear(reason,mask);
     }
     bool SampleExpired(Clock::time_point now)const noexcept {
         return sample_.fresh&&(now<last_||now-last_>std::chrono::milliseconds(250));
@@ -211,16 +240,17 @@ private:
         return gear_count_&&(now<gear_first_||now-gear_first_>std::chrono::milliseconds(250));
     }
     void Expire(Clock::time_point now)noexcept{
-        if(SampleExpired(now))RevokeAt(now);
+        if(SampleExpired(now))RevokeAt(now,DaytonaWheelAdmission::SampleExpired);
     }
     // Fresh analog polls must not keep an unconsumed old gear journal alive.
     void ExpireGear(Clock::time_point now)noexcept {
-        if(GearExpired(now))RevokeAt(now);
+        if(GearExpired(now))RevokeAt(now,DaytonaWheelAdmission::GearExpired);
     }
     // Debugger reads must see fail-closed values without revoking the
     // actual provider sample or consuming its journal.
-    SelectedWheelSample PreviewExpired()const noexcept {
-        return {profile_.mode,false,profile_.GearOverride(),{},0,generation_+(sample_.fresh?1u:0u)};
+    SelectedWheelSample PreviewExpired(Clock::time_point now)const noexcept {
+        return {profile_.mode,false,profile_.GearOverride(),{},0,generation_+(sample_.fresh?1u:0u),
+            SampleExpired(now)?DaytonaWheelAdmission::SampleExpired:DaytonaWheelAdmission::GearExpired,0};
     }
 public:
     explicit SelectedWheelState(SelectedWheelProfile profile={}):profile_(std::move(profile)){Clear();}
@@ -241,7 +271,7 @@ public:
         if(finished_)return;
         if(now==Clock::time_point::min())now=Clock::now();
         if(now<admission_floor_)return;
-        RevokeAt(now);
+        RevokeAt(now,DaytonaWheelAdmission::DeviceLost);
     }
     // Failed provider polls carry their original start as well as completion.
     // A delayed failure must not revoke a newer completed sample or reset.
@@ -251,7 +281,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_||suspended_||!provider_available_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return;
         const auto admitted=clock?clock():finished;
-        RevokeAt(std::max({started,finished,admitted}));
+        RevokeAt(std::max({started,finished,admitted}),DaytonaWheelAdmission::DeviceLost);
     }
     // MAME pause/resume runs on the emulation owner. Polls during pause
     // must not publish or accumulate shifts for subsequent gameplay.
@@ -263,7 +293,7 @@ public:
         // as publication. A poll that began during lock contention must
         // not enter gameplay after a pause/resume transition.
         if(now==Clock::time_point::min())now=Clock::now();
-        suspended_=suspended;RevokeAt(now);
+        suspended_=suspended;RevokeAt(now,suspended?DaytonaWheelAdmission::Paused:DaytonaWheelAdmission::Waiting);
     }
     // DirectInput module ownership is separate from machine pause.
     // Neither an in-flight poll nor resume may revive a closed provider.
@@ -272,7 +302,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_||provider_available_==available)return;
         if(now==Clock::time_point::min())now=Clock::now();
-        provider_available_=available;RevokeAt(now);
+        provider_available_=available;RevokeAt(now,available?DaytonaWheelAdmission::Waiting:DaytonaWheelAdmission::ProviderClosed);
     }
     // The standalone process owns one Daytona machine. Exit is terminal,
     // unlike pause; a late resume/poll must never re-arm selected controls.
@@ -280,7 +310,7 @@ public:
         if(profile_.mode!=SelectedWheelMode::Explicit)return;
         std::lock_guard<std::mutex> lock(mutex_);
         if(finished_)return;
-        finished_=true;suspended_=true;RevokeAt(Clock::now());
+        finished_=true;suspended_=true;RevokeAt(Clock::now(),DaytonaWheelAdmission::Finished);
     }
 private:
     bool PublishLocked(const std::array<std::int32_t,8>& axes,std::uint8_t available,
@@ -291,15 +321,15 @@ private:
         // Keep a monotonic floor even after invalid samples or loss. Older
         // callbacks must not revoke a newer valid sample either.
         admission_floor_=now;
-        for(int a:profile_.axes)if(!(available&(1u<<a))||axes[a]< -65536||axes[a]>65536){Clear();return false;}
+        for(int a:profile_.axes)if(!(available&(1u<<a))||axes[a]< -65536||axes[a]>65536){Clear(DaytonaWheelAdmission::MappingRejected);return false;}
         const auto count=std::min(button_count,32u);
         if(sample_.fresh&&(now-last_>std::chrono::milliseconds(250)||
             available!=last_available_||count!=last_button_count_))Clear();
         ExpireGear(now);
-        SelectedWheelSample next{profile_.mode,true,profile_.GearOverride(),{},0,generation_};
+        SelectedWheelSample next{profile_.mode,true,profile_.GearOverride(),{},0,generation_,DaytonaWheelAdmission::Live,0};
         for(unsigned i=0;i<profile_.buttons.size();++i){
             const auto b=profile_.buttons[i];if(b<0)continue;
-            if(static_cast<unsigned>(b)>=button_count){Clear();return false;}
+            if(static_cast<unsigned>(b)>=button_count){Clear(DaytonaWheelAdmission::MappingRejected);return false;}
             if(buttons&(std::uint32_t(1)<<b))next.gear_bits|=std::uint8_t(1u<<i);
         }
         // Explicit selected switches are physical observations, not an
@@ -312,7 +342,7 @@ private:
             next.gear_bits=std::uint8_t((next.gear_bits&0x60)|1);
         if(!MapDaytonaWheel({double(axes[profile_.axes[0]]),double(axes[profile_.axes[1]]),
              double(axes[profile_.axes[2]]),0,true},profile_.steering,profile_.gas,profile_.brake,next.cabinet)){
-            Clear();return false;
+            Clear(DaytonaWheelAdmission::MappingRejected);return false;
         }
         // In explicit rearm modes, startup and every revocation require
         // one new joint observation of the configured cabinet-safe values.
@@ -323,13 +353,14 @@ private:
         // mapping: multiple asserted switches or a gap on a five-switch
         // selector are never proof of neutral. Once admitted, a physical
         // selector gap commands safe neutral rather than retaining a gear.
-        if(!sample_.fresh&&((profile_.paddle_release_rearm&&(next.gear_bits&0x60))||
-           (profile_.steering_center_rearm&&next.cabinet.steering!=0x80)||
-           (profile_.pedals_release_rearm&&
-           (next.cabinet.gas!=0x20||next.cabinet.brake!=0x20))||
-           (profile_.shifter_neutral_rearm&&
-            direct!=(profile_.hpattern_release_neutral?0u:1u)))){
-            Clear();return false;
+        if(!sample_.fresh){
+            unsigned mask=0;
+            if(profile_.paddle_release_rearm&&(next.gear_bits&0x60))mask|=DaytonaRearmPaddles;
+            if(profile_.steering_center_rearm&&next.cabinet.steering!=0x80)mask|=DaytonaRearmSteering;
+            if(profile_.pedals_release_rearm&&next.cabinet.gas!=0x20)mask|=DaytonaRearmGas;
+            if(profile_.pedals_release_rearm&&next.cabinet.brake!=0x20)mask|=DaytonaRearmBrake;
+            if(profile_.shifter_neutral_rearm&&direct!=(profile_.hpattern_release_neutral?0u:1u))mask|=DaytonaRearmShifter;
+            if(mask){Clear(DaytonaWheelAdmission::RearmRequired,mask);return false;}
         }
         // A simultaneous physical paddle assertion is ambiguous. With the
         // opt-in release interlock, suppress paddle levels until a subsequent
@@ -347,7 +378,7 @@ private:
         if(next.gear_override&&(!sample_.fresh||next.gear_bits!=sample_.gear_bits)){
             // Overflow means the ordering is no longer trustworthy. Fail
             // closed for the entire sample and re-arm on the next generation.
-            if(gear_count_==gear_transitions_.size()){Clear();return false;}
+            if(gear_count_==gear_transitions_.size()){Clear(DaytonaWheelAdmission::JournalOverflow);return false;}
             if(!gear_count_)gear_first_=now;
             gear_transitions_[gear_count_++]=next.gear_bits;
         }
@@ -365,10 +396,10 @@ public:
     // otherwise precede a newer valid poll and falsely revoke that input.
     // Explicit timestamps remain available for deterministic fixtures.
     SelectedWheelSample ReadCabinet(bool commit,Clock::time_point now=Clock::time_point::min()){
-        if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0};
+        if(profile_.mode!=SelectedWheelMode::Explicit)return {profile_.mode,false,profile_.GearOverride(),{},0,0,profile_.mode==SelectedWheelMode::Invalid?DaytonaWheelAdmission::InvalidProfile:DaytonaWheelAdmission::Waiting,0};
         std::lock_guard<std::mutex> lock(mutex_);
         if(now==Clock::time_point::min())now=Clock::now();
-        if(!commit)return SampleExpired(now)||GearExpired(now)?PreviewExpired():sample_;
+        if(!commit)return SampleExpired(now)||GearExpired(now)?PreviewExpired(now):sample_;
         // Analog and gear reads share the same admission boundary. An
         // expired gear journal must not leave accelerator/steering live.
         Expire(now);ExpireGear(now);
@@ -385,7 +416,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         if(now==Clock::time_point::min())now=Clock::now();
         if(!consume&&(SampleExpired(now)||GearExpired(now))){
-            batch.sample=PreviewExpired();return batch;
+            batch.sample=PreviewExpired(now);return batch;
         }
         Expire(now);
         ExpireGear(now);
@@ -405,7 +436,7 @@ public:
         // the provider was already neutral. A restored gearbox can contain
         // a nonzero saved gear with the last consumed loss generation.
         if(!sample_.fresh)++generation_;
-        RevokeAt(now);
+        RevokeAt(now,DaytonaWheelAdmission::Reset);
     }
     static bool PollTimely(Clock::time_point started,Clock::time_point finished) noexcept {
         return finished>=started&&finished-started<=std::chrono::milliseconds(250);
@@ -430,7 +461,7 @@ public:
         const auto boundary=std::max({started,finished,admitted});
         if(!PollTimely(started,finished)||admitted<finished||!PollTimely(started,admitted)||
            !DaytonaValidWheelPollPayload(axes,available,buttons,button_count)){
-            RevokeAt(boundary);
+            RevokeAt(boundary,DaytonaWheelAdmission::PollRejected);
             return false;
         }
         // A pending shift or analog sample can expire while DirectInput
@@ -448,13 +479,15 @@ public:
             (available!=last_available_||button_count!=last_button_count_);
         if(capability_changed||GearExpired(admitted)||
            (SampleExpired(admitted)&&!SampleExpired(started))){
-            RevokeAt(boundary);return false;
+            RevokeAt(boundary,capability_changed?DaytonaWheelAdmission::CapabilityChanged:
+                GearExpired(admitted)?DaytonaWheelAdmission::GearExpired:DaytonaWheelAdmission::SampleExpired);
+            return false;
         }
         // A malformed capability/sample or overflowing gear journal also
         // revokes the production poll at its completion boundary. Do not
         // allow another overlapping or equal-tick poll to restore it.
         if(!PublishLocked(axes,available,buttons,button_count,started)){
-            RevokeAt(boundary);return false;
+            RevokeAt(boundary,sample_.admission,sample_.rearm_mask);return false;
         }
         // Keep sample/journal age anchored at poll start, but fence any
         // subsequent callback against the completed locked admission interval.
@@ -464,6 +497,32 @@ public:
         return true;
     }
 };
+// Emulation-owner observation only: never log debugger peeks or every ADC
+// callback. Bound the count per thread/process even with intermittent input.
+// Captured values are software state, not measured physical force.
+class DaytonaWheelAdmissionJournal {
+    bool seen_=false;
+    unsigned count_=0;
+    DaytonaWheelAdmission state_=DaytonaWheelAdmission::Waiting;
+    unsigned mask_=0;
+    std::uint64_t generation_=0;
+public:
+    bool Observe(const SelectedWheelSample& s) noexcept {
+        if(s.mode==SelectedWheelMode::Native||count_>=256)return false;
+        if(seen_&&state_==s.admission&&mask_==s.rearm_mask&&generation_==s.generation)return false;
+        seen_=true;state_=s.admission;mask_=s.rearm_mask;generation_=s.generation;++count_;
+        return true;
+    }
+    unsigned Count()const noexcept{return count_;}
+};
+inline void RecordDaytonaWheelAdmission(const SelectedWheelSample& sample){
+    static thread_local DaytonaWheelAdmissionJournal journal;
+    if(!journal.Observe(sample))return;
+    std::fprintf(stderr,"DaytonaVR wheel admission: seq=%u generation=%llu status=%s rearm_mask=%u\n",
+        journal.Count(),static_cast<unsigned long long>(sample.generation),
+        DaytonaWheelAdmissionLabel(sample.admission),sample.rearm_mask);
+    if(journal.Count()==256)std::fprintf(stderr,"DaytonaVR wheel admission limit: 256\n");
+}
 // Read-only calibration of an explicitly selected existing DirectInput device.
 // Records native normalized axes, capability bits and first 32 buttons. No
 // device acquisition, force effects or automatic assignment of axis semantics.

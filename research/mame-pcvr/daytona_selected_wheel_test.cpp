@@ -8,6 +8,37 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        using A=DaytonaWheelAdmission;
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm steering_center_rearm pedals_release_rearm");
+        const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        SelectedWheelState state(p);DaytonaWheelAdmissionJournal journal;
+        std::array<std::int32_t,8> raw{30000,-60000,60000};
+        auto poll=[&](int n,unsigned buttons){return state.PublishFromPoll("ID",raw,7,buttons,2,ms(n),ms(n+1));};
+        CHECK(!poll(1,1));
+        auto blocked=state.Read(ms(2));
+        CHECK(!blocked.fresh&&blocked.admission==A::RearmRequired&&blocked.rearm_mask==15);
+        CHECK(blocked.cabinet.steering==128&&blocked.cabinet.gas==32&&blocked.cabinet.brake==32);
+        CHECK(journal.Observe(blocked)&&!journal.Observe(blocked));
+        raw[0]=0;raw[1]=60000;CHECK(!poll(3,0));
+        blocked=state.Read(ms(4));CHECK(blocked.rearm_mask==DaytonaRearmBrake&&journal.Observe(blocked));
+        raw[2]=-60000;CHECK(poll(5,0));
+        auto live=state.Read(ms(6));CHECK(live.fresh&&live.admission==A::Live&&live.rearm_mask==0&&journal.Observe(live));
+        const auto preview=state.ReadCabinet(false,ms(300));CHECK(preview.admission==A::SampleExpired&&!preview.fresh);
+        CHECK(state.Read(ms(6)).fresh);
+        state.SetSuspended(true,ms(7));CHECK(state.Read(ms(7)).admission==A::Paused);
+        state.SetSuspended(false,ms(8));CHECK(state.Read(ms(8)).admission==A::Waiting);
+        CHECK(!poll(8,0));CHECK(poll(9,0));
+        state.SetProviderAvailable(false,ms(11));CHECK(state.Read(ms(11)).admission==A::ProviderClosed);
+        state.SetProviderAvailable(true,ms(12));CHECK(poll(13,0));
+        state.Lost("ID",ms(15));CHECK(state.Read(ms(15)).admission==A::DeviceLost);
+        CHECK(poll(16,0));state.ResetGear(ms(18));CHECK(state.Read(ms(18)).admission==A::Reset);
+        CHECK(poll(19,0));state.Finish();CHECK(state.Read(ms(21)).admission==A::Finished);
+        SelectedWheelState invalid(Parse("invalid"));CHECK(invalid.Read().admission==A::InvalidProfile);
+        for(unsigned i=0;i<300;++i){live.generation=i+1;journal.Observe(live);}
+        CHECK(journal.Count()==256&&!journal.Observe(blocked));
+        CHECK(!journal.Observe(SelectedWheelSample{}));
+    }
+    {
         const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm pedals_release_rearm");
         using Clock=SelectedWheelState::Clock;
         const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
