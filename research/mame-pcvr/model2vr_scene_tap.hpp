@@ -131,7 +131,7 @@ public:
     SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false,
         std::optional<std::uint64_t> admitted_epoch=std::nullopt,
         Clock::time_point geometry_expires=Clock::time_point::max(),
-        StagingCheck staging_check=nullptr) noexcept
+        StagingCheck staging_check=nullptr,DaytonaPublicationTicket parse_publication={}) noexcept
         :geometry_expires_(geometry_expires),staging_check_(staging_check),
          left_(l),top_(t),right_(r),bottom_(b) {
         if(!enabled)return;
@@ -139,8 +139,9 @@ public:
             // Production caller binds the completed parse's already checked token.
             // Never relabel it with a newer subscriber between admission and construction.
             live_epoch_=admitted_epoch?*admitted_epoch:DaytonaScenes().ProducerEpoch();
-            publication_=DaytonaScenes().BeginPublication(live_epoch_);
-            if(publication_.epoch&&Clock::now()<geometry_expires_) {
+            publication_=parse_publication.owner?parse_publication:DaytonaScenes().BeginPublication(live_epoch_);
+            if(publication_.epoch==live_epoch_&&DaytonaScenes().PublicationCurrent(publication_)&&
+               Clock::now()<geometry_expires_) {
                 live_=std::make_unique<LiveScene>();
                 live_->frame=frame;live_->crtc={cx,cy};live_->clip={l,t,r,b};
             }

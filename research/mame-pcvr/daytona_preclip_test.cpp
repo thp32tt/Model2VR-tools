@@ -297,5 +297,34 @@ int main(){
     SceneFrame fresh(44,0,0,0,0,1,1,true,true,epoch);
     CHECK(fill_candidate(fresh));
     live=box.Acquire(epoch,std::chrono::seconds(5));CHECK(live&&live->frame==44);
+    // Production parse ticket survives neither a same-epoch reset before
+    // admission nor a reset after admission but before SceneFrame construction.
+    auto original=box.BeginPublication(epoch);
+    CHECK(original.epoch==epoch);
+    ticket.BeginCaptured(original);ticket.Seal(true);CHECK(ticket.AttachCameraParse(99));
+    stage.Begin(epoch,nullptr,original);capture(2,1,111);stage.Seal(true);
+    box.InvalidateTimeline();
+    auto retired=ticket.TakeAdmission(epoch);
+    CHECK(retired.outcome==Outcome::EpochMismatch&&retired.camera_parse==99&&!retired.publication.owner);
+    CHECK(!stage.Transfer(epoch,output)&&output.empty());
+    original=box.BeginPublication(epoch);
+    ticket.BeginCaptured(original);ticket.Seal(true);
+    auto admitted=ticket.TakeAdmission(epoch);
+    CHECK(admitted.outcome==Outcome::Ready&&admitted.publication.timeline==original.timeline);
+    box.InvalidateTimeline();
+    // Timeline regression is independent of debug-build material copy speed.
+    // The exact 100 ms admission deadline is tested separately above.
+    SceneFrame old_parse(45,0,0,0,0,1,1,true,true,epoch,SceneFrame::Clock::time_point::max(),nullptr,admitted.publication);
+    CHECK(!fill_candidate(old_parse)&&!box.Acquire(epoch));
+    original=box.BeginPublication(epoch);
+    ticket.BeginCaptured(original);ticket.Seal(true);
+    admitted=ticket.TakeAdmission(epoch);
+    CHECK(admitted.outcome==Outcome::Ready);
+    SceneFrame new_parse(45,0,0,0,0,1,1,true,true,epoch,SceneFrame::Clock::time_point::max(),nullptr,admitted.publication);
+    CHECK(fill_candidate(new_parse));
+    live=box.Acquire(epoch,std::chrono::seconds(5));CHECK(live&&live->frame==45);
+    ticket.BeginCaptured({});ticket.Seal(true);CHECK(ticket.AttachCameraParse(100));
+    retired=ticket.TakeAdmission(epoch);
+    CHECK(retired.outcome==Outcome::NoAdmission&&retired.camera_parse==100);
     box.Unsubscribe(epoch);return 0;
 }

@@ -21,6 +21,7 @@ struct DaytonaGeometryAdmission {
     DaytonaGeometryOutcome outcome=DaytonaGeometryOutcome::NoParse;
     DaytonaGeometryClock::time_point expires=DaytonaGeometryClock::time_point::max();
     std::uint64_t camera_parse=0;
+    DaytonaPublicationTicket publication{};
 };
 class DaytonaGeometryTicket {
     enum class State { Empty, Parsing, Incomplete, Complete };
@@ -28,13 +29,20 @@ class DaytonaGeometryTicket {
     State state_=State::Empty;
     DaytonaGeometryClock::time_point sealed_at_{};
     std::uint64_t camera_parse_=0;
+    DaytonaPublicationTicket publication_{};
 public:
     using Clock=DaytonaGeometryClock;
-    void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};camera_parse_=0;}
+    void Invalidate() noexcept {epoch_=0;state_=State::Empty;sealed_at_={};camera_parse_=0;publication_={};}
     // A successfully written sample must have exactly one terminal disposition:
     // screen callback, or explicit retirement by a newer parse/lifecycle boundary.
     std::uint64_t RetireCameraParse() noexcept {const auto id=camera_parse_;Invalidate();return id;}
     void Begin(std::uint64_t epoch) noexcept {Invalidate();epoch_=epoch;state_=State::Parsing;}
+    // Real parse admission snapshots the original mailbox timeline, before
+    // geometry is produced. An empty ticket still permits camera diagnostics.
+    void BeginCaptured(const DaytonaPublicationTicket& publication) noexcept {
+        Begin(publication.owner?publication.epoch:0);
+        publication_=publication;
+    }
     void Seal(bool complete,Clock::time_point now=Clock::now()) noexcept {
         // A repeated seal cannot revive an incomplete or consumed parse,
         // nor renew the lifetime of a successfully completed parse.
@@ -54,10 +62,12 @@ public:
         const auto expires=sealed_at_+std::chrono::milliseconds(100);
         const auto result=state_==State::Empty?Outcome::NoParse:
             state_!=State::Complete?Outcome::Incomplete:
-            !epoch_?Outcome::NoAdmission:epoch!=epoch_?Outcome::EpochMismatch:
+            !epoch_?Outcome::NoAdmission:
+            epoch!=epoch_||(publication_.owner&&!publication_.owner->PublicationCurrent(publication_))?Outcome::EpochMismatch:
             now<sealed_at_||now>=expires?Outcome::Expired:Outcome::Ready;
         const auto camera_parse=camera_parse_;
-        Invalidate();return {result,result==Outcome::Ready?expires:Clock::time_point::max(),camera_parse};
+        const auto publication=result==Outcome::Ready?publication_:DaytonaPublicationTicket{};
+        Invalidate();return {result,result==Outcome::Ready?expires:Clock::time_point::max(),camera_parse,publication};
     }
     DaytonaGeometryOutcome TakeOutcome(std::uint64_t epoch) noexcept {return TakeAdmission(epoch).outcome;}
     bool Take(std::uint64_t epoch) noexcept {return TakeOutcome(epoch)==DaytonaGeometryOutcome::Ready;}
@@ -73,15 +83,18 @@ public:
     using StagingCheck=bool (*)(std::uint64_t);
 private:
     StagingCheck check_=nullptr;
+    DaytonaPublicationTicket publication_{};
     bool Current() noexcept {
         if(!epoch_)return false;
-        if(check_&&!check_(epoch_)){Invalidate();return false;}
+        const auto current=[this](){return !publication_.owner||
+            (publication_.epoch==epoch_&&publication_.owner->PublicationCurrent(publication_));};
+        if(!current()||(check_&&!check_(epoch_))||!current()){Invalidate();return false;}
         return true;
     }
 public:
-    void Invalidate() noexcept {polygons_.clear();epoch_=0;sealed_=false;check_=nullptr;}
-    void Begin(std::uint64_t epoch,StagingCheck check=nullptr) noexcept {
-        Invalidate();epoch_=epoch;check_=check;
+    void Invalidate() noexcept {polygons_.clear();epoch_=0;sealed_=false;check_=nullptr;publication_={};}
+    void Begin(std::uint64_t epoch,StagingCheck check=nullptr,DaytonaPublicationTicket publication={}) noexcept {
+        Invalidate();epoch_=epoch;check_=check;publication_=publication;
     }
     bool Active()const noexcept{return epoch_&&!sealed_;}
     bool HasSealed()const noexcept{return epoch_&&sealed_&&!polygons_.empty();}

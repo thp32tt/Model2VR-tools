@@ -238,6 +238,22 @@ with tempfile.TemporaryDirectory() as tmp:
         b"command_occurrence_cabinet_offset\t2\t4\t0\t3\t0\t0",
         b"command_occurrence_cabinet_offset\t8\t9\t3\t2\t0\t1",
     ]
+    assert [line for line in run(cabinet_commands).splitlines() if line.startswith(b"command_cabinet_before\t")] == [
+        b"command_cabinet_before\t2\t1\t0\t1\t1\t0\t0",
+        b"command_cabinet_before\t8\t7\t1\t4\t1\t0\t0",
+    ]
+    cabinet_prior = ("M2DRIVETIMELINE4\tdaytona\n"
+                     "1\t1\t999999999999999999\tA\t0\t100\t1\n"
+                     "2\t2\t0\tC\t0\t7\t0\n3\t2\t0\tA\t0\t101\t2\n"
+                     "4\t2\t0\tC\t0\t7\t0\n5\t2\t0\tL\t0\t0\t0\n"
+                     "6\t2\t0\tC\t0\t7\t0\n7\t0\t0\tL\t2\t0\t0\n"
+                     "8\t0\t0\tC\t0\t7\t0\n9\t0\t0\tA\t1\t10\t1\n"
+                     "10\t9223372036854775807\t999999999999999999\tC\t0\t7\t0\n")
+    assert [line for line in run(cabinet_prior).splitlines() if line.startswith(b"command_cabinet_before\t")] == [
+        b"command_cabinet_before\t2\t1\t0\t100\t1\t0\t1",
+        b"command_cabinet_before\t4\t3\t0\t101\t2\t0\t0",
+        b"command_cabinet_before\t10\t9\t1\t10\t1\t9223372036854775807\t999999999999999999",
+    ]
     cabinet_offset = ("M2DRIVETIMELINE4\tdaytona\n1\t1\t999999999999999999\tC\t0\t7\t0\n"
                       "2\t2\t0\tA\t0\t100\t1\n3\t0\t0\tL\t2\t0\t0\n"
                       "4\t0\t0\tA\t0\t100\t1\n5\t0\t0\tC\t0\t7\t0\n"

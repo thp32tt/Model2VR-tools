@@ -119,8 +119,9 @@ def patch_video(original):
         "#endif\n"
         "\tconst auto daytona_parse_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0;\n"
         "\tmodel2vr_mame::RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse, [this](){return machine().time();});\n"
-        "\traster->model2vr_geometry_ticket.Begin(daytona_parse_epoch);\n"
-        "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_epoch : 0, daytona_parse_check);\n"
+        "\tconst auto daytona_parse_publication = model2vr_mame::DaytonaScenes().BeginPublication(daytona_parse_epoch);\n"
+        "\traster->model2vr_geometry_ticket.BeginCaptured(daytona_parse_publication);\n"
+        "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_publication.epoch : 0, daytona_parse_check, daytona_parse_publication);\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") { const auto t=machine().time(); model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds()); }\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
@@ -147,7 +148,7 @@ def patch_video(original):
     # Only complete visible screen updates may publish a live VR scene.
     # Partial updates still retain original desktop and optional trace behavior.
     s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
-        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch, daytona_admission.expires, daytona_staging_check);\n\tmodel2vr_trace.Plane(bitmap, false);')
+        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch, daytona_admission.expires, daytona_staging_check, daytona_admission.publication);\n\tmodel2vr_trace.Plane(bitmap, false);')
     # Admission must precede SceneFrame construction; recheck at export.
     s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
         "#ifdef _WIN32\n"

@@ -185,6 +185,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // Keep the original row, channel and source under the open command only.
     struct CabinetOccurrence {std::uint64_t command_row;Observation sample;EmulatedOffset offset;};
     std::vector<CabinetOccurrence> cabinet_occurrences;
+    // Latest actual cabinet observation before each command, not a held
+    // state. At most four records per command; clear at every lifecycle.
+    std::array<Observation,4> prior_cabinet{};
+    std::array<bool,4> prior_seen{};
+    struct CabinetBefore {std::uint64_t command_row;Observation sample;EmulatedOffset age;};
+    std::vector<CabinetBefore> cabinet_before;
     std::uint64_t first_callback=0,last_callback=0;
     auto close_command=[&](char reason,std::uint64_t close_row){
         if(current_command!=unknown_command){
@@ -245,9 +251,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
-        if(kind=='L')close_command('L',id);
+        if(kind=='L'){close_command('L',id);prior_seen.fill(false);}
         else if(kind=='C'){
             close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
+            for(unsigned k=0;k<prior_seen.size();++k)
+                if(prior_seen[k])cabinet_before.push_back({id,prior_cabinet[k],Offset(prior_cabinet[k],observation)});
         }
         else if(kind=='P'||kind=='O'||kind=='T'){
             command_callbacks[{current_command,{kind,channel}}].Add(observation);
@@ -269,8 +277,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 previous_values.insert_or_assign(key,observation);
             }
         }
-        if(kind=='A'&&current_command!=unknown_command)
-            cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
+        if(kind=='A'){
+            prior_cabinet[channel]=observation;prior_seen[channel]=true;
+            if(current_command!=unknown_command)
+                cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
+        }
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -374,6 +385,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<"command_occurrence_cabinet_offset\t"<<entry.command_row<<'\t'<<entry.sample.id
                  <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.source
                  <<'\t'<<entry.offset.first<<'\t'<<entry.offset.second<<'\n';
+    std::cout<<"command_cabinet_before_index\tcommand_row\trow\tchannel\tvalue\tsource\tage_sec\tage_atto\n";
+    for(const auto& entry:cabinet_before)
+        std::cout<<"command_cabinet_before\t"<<entry.command_row<<'\t'<<entry.sample.id
+                 <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.value<<'\t'<<entry.sample.source
+                 <<'\t'<<entry.age.first<<'\t'<<entry.age.second<<'\n';
     std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
