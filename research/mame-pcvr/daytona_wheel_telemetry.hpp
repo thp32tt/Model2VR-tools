@@ -15,6 +15,7 @@ private:
     std::mutex mutex_;
     Clock::time_point observed_{};
     uint64_t generation_=0;
+    SelectedWheelMode mode_=SelectedWheelMode::Invalid;
     uint32_t latch_=0;
 public:
     void Clear() noexcept {
@@ -23,13 +24,17 @@ public:
     void Publish(const SelectedWheelSample& sample,unsigned gear,Clock::time_point observed) noexcept {
         try {
             std::lock_guard<std::mutex> lock(mutex_);
-            latch_=sample.mode==SelectedWheelMode::Explicit&&sample.fresh&&gear<=4?gear+1:0;
-            generation_=sample.generation;observed_=observed;
+            const bool admitted=sample.mode==SelectedWheelMode::Native||
+                (sample.mode==SelectedWheelMode::Explicit&&sample.fresh);
+            latch_=admitted&&gear<=4?gear+1:0;
+            mode_=sample.mode;generation_=sample.generation;observed_=observed;
         }catch(...){}
     }
     void Preview(const SelectedWheelSample& sample,Clock::time_point now,DaytonaBridgeWheelTelemetry& out) {
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
-        if(!lock.owns_lock()||!latch_||!sample.fresh||sample.mode!=SelectedWheelMode::Explicit||
+        if(!lock.owns_lock()||!latch_||sample.mode!=mode_||
+           (sample.mode!=SelectedWheelMode::Native&&
+            (sample.mode!=SelectedWheelMode::Explicit||!sample.fresh))||
            sample.generation!=generation_||now<observed_)return;
         const auto age=now-observed_;
         const auto limit=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
@@ -75,7 +80,12 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
             auto& p=*static_cast<GearPreview*>(context);
             if(p.gear)p.gear->Preview(s,stamp,p.value);
         },&preview))return false;
-    if(sample.mode==SelectedWheelMode::Native){out->state=DAYTONA_WHEEL_NATIVE;return true;}
+    if(sample.mode==SelectedWheelMode::Native){
+        out->state=DAYTONA_WHEEL_NATIVE;
+        out->gear_latch=preview.value.gear_latch;
+        out->gear_fresh_for_ns=preview.value.gear_fresh_for_ns;
+        return true;
+    }
     if(sample.mode==SelectedWheelMode::Invalid){out->state=DAYTONA_WHEEL_INVALID;return true;}
     const auto wire=DaytonaWheelWireState(sample.admission);
     if(sample.fresh!=(wire==DAYTONA_WHEEL_LIVE))return false;

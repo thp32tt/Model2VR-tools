@@ -320,6 +320,15 @@ int main(){
     CHECK(DaytonaMenuWheelEqual(observed.Current(at+std::chrono::milliseconds(50)),wheel));
     with_gear.gear_latch=6;CHECK(!DaytonaMenuWheelValid(with_gear));
     with_gear.gear_latch=0;CHECK(!DaytonaMenuWheelValid(with_gear));
+    auto native_gear=DaytonaMenuWheelEmpty();native_gear.state=DAYTONA_WHEEL_NATIVE;
+    native_gear.gear_latch=3;native_gear.gear_fresh_for_ns=50000000u;
+    CHECK(DaytonaMenuWheelValid(native_gear)&&DaytonaMenuWheelLabel(native_gear)=="WHEEL: NATIVE ADC UNKNOWN LAST GEAR 2");
+    observed.Observe(native_gear,at);
+    CHECK(observed.Current(at+std::chrono::milliseconds(49)).gear_latch==3);
+    CHECK(observed.Current(at+std::chrono::milliseconds(50)).state==DAYTONA_WHEEL_NATIVE&&
+        !observed.Current(at+std::chrono::milliseconds(50)).gear_latch);
+    native_gear.gas=32;CHECK(!DaytonaMenuWheelValid(native_gear));native_gear.gas=0;
+    native_gear.state=DAYTONA_WHEEL_LOST;CHECK(!DaytonaMenuWheelValid(native_gear));
     auto renewed=wheel;renewed.fresh_for_ns=200000000u;
     CHECK(DaytonaMenuWheelEqual(wheel,renewed));
     CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0,0,0}));

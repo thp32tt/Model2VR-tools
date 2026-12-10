@@ -82,7 +82,7 @@ inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w
     if(w.state==DAYTONA_WHEEL_LIVE)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
             w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
-    return !w.gear_latch&&!w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
+    return (!w.gear_latch||w.state==DAYTONA_WHEEL_NATIVE)&&!w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
         w.rearm_mask&&!(w.rearm_mask&~31u):!w.rearm_mask);
 }
 // Equality of visible fields only; a freshly read lease does not dirty the texture.
@@ -124,7 +124,9 @@ inline constexpr bool DaytonaMenuWheelEligible(bool visible,bool focused,bool ex
 inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
     if(!DaytonaMenuWheelValid(w))return "WHEEL: NOT OBSERVED";
     switch(w.state){
-    case DAYTONA_WHEEL_NATIVE:return "WHEEL: NATIVE INPUT - NOT OBSERVED";
+    case DAYTONA_WHEEL_NATIVE:return w.gear_latch?
+        "WHEEL: NATIVE ADC UNKNOWN LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):
+        "WHEEL: NATIVE INPUT - NOT OBSERVED";
     case DAYTONA_WHEEL_LIVE:return "WHEEL: LIVE ADC S"+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake)+
         (w.gear_latch?" LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):std::string{});
     case DAYTONA_WHEEL_WAITING:return "WHEEL: WAITING";

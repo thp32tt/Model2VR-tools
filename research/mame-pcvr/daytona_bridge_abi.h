@@ -89,7 +89,8 @@ typedef struct DaytonaBridgeWheelTelemetry {
     uint32_t size,version,state,rearm_mask,steering,gas,brake;
     /* Remaining source lifetime under the host lock; zero for non-live. */
     uint32_t fresh_for_ns;
-    /* 0 unknown, 1 neutral, 2..5 first..fourth; independent remaining life. */
+    /* 0 unknown, 1 neutral, 2..5 first..fourth; independent remaining life.
+     * Native state may report a committed gear with no selected ADC. */
     uint32_t gear_latch,gear_fresh_for_ns;
 } DaytonaBridgeWheelTelemetry;
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeWheelRead)(DaytonaBridgeWheelTelemetry*);

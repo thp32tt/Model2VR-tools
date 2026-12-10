@@ -434,7 +434,16 @@ public:
                            Clock::duration* remaining=nullptr,
                            CabinetPreviewVisitor visit=nullptr,void* context=nullptr){
         out={};if(remaining)*remaining=Clock::duration::zero();
-        if(profile_.mode!=SelectedWheelMode::Explicit){out=ReadCabinet(false,now);return true;}
+        if(profile_.mode!=SelectedWheelMode::Explicit){
+            out=ReadCabinet(false,now);
+            // Native bindings do not provide selected ADC state. Only the
+            // independent emulation-owned gear latch can be observed.
+            if(out.mode==SelectedWheelMode::Native&&visit){
+                if(now==Clock::time_point::min())now=Clock::now();
+                visit(context,out,now);
+            }
+            return true;
+        }
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
         if(!lock.owns_lock())return false;
         if(now==Clock::time_point::min())now=Clock::now();

@@ -53,7 +53,17 @@ int main(){
         CHECK(ReadDaytonaWheelTelemetry(state,&w)&&w.state==DAYTONA_WHEEL_FINISHED);
         SelectedWheelState native,invalid(Parse("invalid"));
         CHECK(ReadDaytonaWheelTelemetry(native,&w)&&w.state==DAYTONA_WHEEL_NATIVE);
-        CHECK(ReadDaytonaWheelTelemetry(invalid,&w)&&w.state==DAYTONA_WHEEL_INVALID);
+        const auto native_read=native.ReadGear(true,ms(300)).sample;
+        gear.Publish(native_read,2,ms(300));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(301),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&
+            w.gear_latch==3&&w.gear_fresh_for_ns==249000000u&&!w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake);
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(550),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.gear_latch);
+        CHECK(ReadDaytonaWheelTelemetry(invalid,&w,ms(301),&gear)&&w.state==DAYTONA_WHEEL_INVALID&&!w.gear_latch);
+        gear.Clear();CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(302),&gear)&&!w.gear_latch);
+        gear.Publish(journal.sample,3,ms(303));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(304),&gear)&&!w.gear_latch);
+        gear.Publish(invalid.ReadGear(true,ms(304)).sample,0,ms(304));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(305),&gear)&&!w.gear_latch);
         w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }
