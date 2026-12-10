@@ -181,6 +181,10 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         OffsetSpan span;
     };
     std::vector<OccurrenceKey> occurrence_keys;
+    // Cabinet ADC/gear observations are separate from motor callbacks.
+    // Keep the original row, channel and source under the open command only.
+    struct CabinetOccurrence {std::uint64_t command_row;Observation sample;};
+    std::vector<CabinetOccurrence> cabinet_occurrences;
     std::uint64_t first_callback=0,last_callback=0;
     auto close_command=[&](char reason,std::uint64_t close_row){
         if(current_command!=unknown_command){
@@ -265,6 +269,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 previous_values.insert_or_assign(key,observation);
             }
         }
+        if(kind=='A'&&current_command!=unknown_command)
+            cabinet_occurrences.push_back({command_start.id,observation});
         ++counts[{kind,channel}];
         if(camera_parse){
             // Invalidate at every actual L callback, not merely clock
@@ -357,6 +363,13 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<edge.from_row<<'\t'<<edge.to_row<<'\t'<<edge.elapsed.first<<'\t'<<edge.elapsed.second<<'\n';
     }
     std::cout<<"Edge times are normalized emulated-clock differences, not physical motor latency\n";
+    std::cout<<"command_occurrence_cabinet_index\tcommand_row\trow\tchannel\tvalue\tsource\tsec\tatto\n";
+    for(const auto& entry:cabinet_occurrences){
+        const auto& o=entry.sample;
+        std::cout<<"command_occurrence_cabinet\t"<<entry.command_row<<'\t'<<o.id<<'\t'<<o.channel
+                 <<'\t'<<o.value<<'\t'<<o.source<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
+    }
+    std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;

@@ -126,15 +126,21 @@ template<class Time> void RetireDaytonaGeometry(DaytonaGeometryTicket& ticket,
 }
 class SceneFrame {
 public:
+    using Clock=std::chrono::steady_clock;
+    using StagingCheck=bool (*)(std::uint64_t);
     SceneFrame(std::uint64_t frame,int cx,int cy,int l,int t,int r,int b,bool enabled=true,bool daytona_live=false,
-        std::optional<std::uint64_t> admitted_epoch=std::nullopt) noexcept
-        :left_(l),top_(t),right_(r),bottom_(b) {
+        std::optional<std::uint64_t> admitted_epoch=std::nullopt,
+        Clock::time_point geometry_expires=Clock::time_point::max(),
+        StagingCheck staging_check=nullptr) noexcept
+        :geometry_expires_(geometry_expires),staging_check_(staging_check),
+         left_(l),top_(t),right_(r),bottom_(b) {
         if(!enabled)return;
         if(daytona_live)try {
             // Production caller binds the completed parse's already checked token.
             // Never relabel it with a newer subscriber between admission and construction.
             live_epoch_=admitted_epoch?*admitted_epoch:DaytonaScenes().ProducerEpoch();
-            if(live_epoch_&&DaytonaScenes().SubscriberEpoch()==live_epoch_) {
+            publication_=DaytonaScenes().BeginPublication(live_epoch_);
+            if(publication_.epoch&&Clock::now()<geometry_expires_) {
                 live_=std::make_unique<LiveScene>();
                 live_->frame=frame;live_->crtc={cx,cy};live_->clip={l,t,r,b};
             }
@@ -157,6 +163,7 @@ public:
         // the subscriber was lost/busy or the scene was already rejected.
         // A diagnostic-only/disabled frame must not leave it sealed for a
         // later screen-update to pair with a different resource snapshot.
+        RefreshLive();
         if(!live_){stage.Invalidate();return false;}
         if(live_preclip_){stage.Invalidate();return false;}
         live_preclip_=stage.Transfer(live_epoch_,live_->polygons);
@@ -167,12 +174,13 @@ public:
         const std::uint32_t* sheet1,std::size_t bytes1) noexcept {
         // A second material snapshot cannot be paired with geometry/planes
         // captured against the first. Treat it exactly like a duplicate plane.
-        if(Active()&&(!material_.empty()||
-            !CaptureMaterial(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1)))Invalidate();
+        if(CaptureActive()&&(!material_.empty()||
+            !CaptureMaterialWith(material_,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1,
+                [this](){return CaptureActive();})))Invalidate();
     }
     template<class Bitmap>
     void Plane(const Bitmap& bitmap,bool foreground) noexcept {
-        if(!Active())return;
+        if(!CaptureActive())return;
         if(left_<0||top_<0||right_<left_||bottom_<top_||
            right_>=bitmap.width()||bottom_>=bitmap.height()||
            right_-left_>=512||bottom_-top_>=512){Invalidate();return;}
@@ -180,19 +188,24 @@ public:
             auto& bytes=foreground?foreground_:background_;
             if(!bytes.empty()){Invalidate();return;}
             bytes.reserve(std::size_t(right_-left_+1)*std::size_t(bottom_-top_+1)*4);
-            for(int y=top_;y<=bottom_;++y)for(int x=left_;x<=right_;++x){
-                const std::uint32_t pixel=bitmap.pix(y,x);
-                bytes.push_back(std::uint8_t(pixel>>16));
-                bytes.push_back(std::uint8_t(pixel>>8));
-                bytes.push_back(std::uint8_t(pixel));
-                bytes.push_back((!foreground||pixel!=0)?255:0);
+            for(int y=top_;y<=bottom_;++y){
+                if((y-top_)%16==0&&!CaptureActive())return;
+                for(int x=left_;x<=right_;++x){
+                    const std::uint32_t pixel=bitmap.pix(y,x);
+                    bytes.push_back(std::uint8_t(pixel>>16));
+                    bytes.push_back(std::uint8_t(pixel>>8));
+                    bytes.push_back(std::uint8_t(pixel));
+                    bytes.push_back((!foreground||pixel!=0)?255:0);
+                }
             }
+            RefreshLive();
         }catch(...){Invalidate();}
     }
     template<class Polygon>
     void PolygonBeforeProjection(const Polygon& p,int bucket,int window) noexcept {
         // A transferred preclip scene already owns complete geometry. The
         // subsequent clipped traversal is only an optional diagnostic.
+        if(count_%64==0)RefreshLive();
         if(!Active()||(live_preclip_&&!rows_))return;
         if(count_>=32768u||p.num_vertices<3u||p.num_vertices>8u){InvalidatePolygon();return;}
         // The diagnostic and clipped-live paths describe the same traversal.
@@ -245,10 +258,9 @@ public:
             if(!*rows_)InvalidatePolygon();else ++count_;
         }catch(...){InvalidatePolygon();}
     }
-    using Clock=std::chrono::steady_clock;
     bool Finish(Clock::time_point completed=Clock::time_point::min(),
         Clock::time_point geometry_expires=Clock::time_point::max()) noexcept {
-        if(!Active())return false;
+        if(!CaptureActive())return false;
         // Finish is terminal even for incomplete frames: later calls cannot
         // fill missing buffers or revive a rejected frame.
         if((!count_&&(!live_||live_->polygons.empty()))||
@@ -267,7 +279,7 @@ public:
             Clock::time_point::max();
         // The geometry parse may precede this callback (or its slow
         // diagnostics). Never renew its original lease at screen completion.
-        const auto source_expires=std::min(screen_expires,geometry_expires);
+        const auto source_expires=std::min({screen_expires,geometry_expires,geometry_expires_});
         if(rows_&&count_)try{
             // M records follow all polygon rows; the final END publishes
             // geometry and material together. Legacy geometry-only remains V2.
@@ -295,18 +307,34 @@ public:
             }
         }catch(...){}
         rows_.reset();
+        RefreshLive();
         if(live_)try{
             live_->material=std::move(material_);
             live_->background=std::move(background_);
             live_->foreground=std::move(foreground_);
-            return DaytonaScenes().Publish(live_epoch_,std::move(live_),source_expires);
+            return DaytonaScenes().PublishCaptured(publication_,std::move(live_),source_expires,[]() noexcept{return true;});
         }catch(...){live_.reset();}
         return false;
     }
 private:
     bool Active()const noexcept{return bool(rows_)||bool(live_);}
+    // Revocation affects live staging only; an explicitly requested offline
+    // trace can still complete. No callback executes under the mailbox lock.
+    void RefreshLive() noexcept {
+        if(!live_)return;
+        try{
+            if(Clock::now()<geometry_expires_&&DaytonaScenes().PublicationCurrent(publication_)&&
+               (!staging_check_||staging_check_(live_epoch_))&&
+               DaytonaScenes().PublicationCurrent(publication_)&&Clock::now()<geometry_expires_)return;
+        }catch(...){}
+        live_.reset();
+    }
+    bool CaptureActive() noexcept {RefreshLive();return Active();}
     void Invalidate()noexcept{rows_.reset();live_.reset();}
     void InvalidatePolygon()noexcept{rows_.reset();if(!live_preclip_)live_.reset();}
+    Clock::time_point geometry_expires_;
+    StagingCheck staging_check_;
+    DaytonaPublicationTicket publication_{};
     std::uint64_t live_epoch_=0;
     bool live_preclip_=false;
     std::unique_ptr<LiveScene> live_;

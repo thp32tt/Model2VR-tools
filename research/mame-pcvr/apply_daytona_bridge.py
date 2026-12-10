@@ -144,11 +144,14 @@ def patch_video(original):
     # Only complete visible screen updates may publish a live VR scene.
     # Partial updates still retain original desktop and optional trace behavior.
     s=replace_once(s,'std::string_view(machine().system().name) == "daytona");\n\tmodel2vr_trace.Plane(bitmap, false);',
-        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch);\n\tmodel2vr_trace.Plane(bitmap, false);')
+        'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch, daytona_admission.expires, daytona_staging_check);\n\tmodel2vr_trace.Plane(bitmap, false);')
     # Admission must precede SceneFrame construction; recheck at export.
     s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
+        "\tconst auto daytona_staging_check = +[](std::uint64_t epoch){return model2vr_mame::DaytonaBridge().CheckStaging(epoch);};\n"
+        "#else\n"
+        "\tconst model2vr_mame::SceneFrame::StagingCheck daytona_staging_check = nullptr;\n"
         "#endif\n"
         "\tconst auto daytona_screen_epoch = model2vr_mame::DaytonaScenes().ProducerEpoch();\n"
         "\tconst auto daytona_admission = m_raster->model2vr_geometry_ticket.TakeAdmission(daytona_screen_epoch);\n"

@@ -125,6 +125,9 @@ public:
             std::cerr<<"DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)\n";
         return producer_.CaptureEpoch();
     }
+    bool CheckStaging(uint64_t capture_epoch){
+        return status_&&scene_epoch_&&producer_.CheckCapture(capture_epoch,producer_.RemoteEpoch(),status_,scene_epoch_);
+    }
     bool Forward(uint64_t frame,bool published_this_update,uint64_t capture_epoch){
         // Always observe transitions, even on partial/no-scene updates.
         if(!BeginCapture()||!published_this_update||!producer_.MatchesCapture(capture_epoch))return false;

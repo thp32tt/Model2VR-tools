@@ -22,6 +22,16 @@ struct Bitmap {
         return x<100&&y<100?0xffa1b2c3:0;
     }
 };
+static unsigned stage_checks=0;
+static bool CancelStaging(std::uint64_t epoch){
+    return epoch&&++stage_checks<4;
+}
+struct CountedBitmap {
+    unsigned& reads;
+    int width()const{return 496;}
+    int height()const{return 384;}
+    std::uint32_t pix(int,int)const{++reads;return 0xff112233;}
+};
 static int SetTracePath(const char* path){
 #ifdef _WIN32
     return _putenv_s("MODEL2VR_MAME_SCENE_TRACE",path);
@@ -274,6 +284,30 @@ int main(){
     if(admission.outcome!=DaytonaGeometryOutcome::Ready||!renewed_geometry.Finish(SceneFrame::Clock::now(),admission.expires))return 40;
     auto limited=mailbox.AcquireLease(epoch,std::chrono::seconds(5));
     if(!limited.scene||limited.scene->frame!=70||limited.expires!=parse_completed+Ms(100))return 41;
+    // Bounded plane copy aborts before reading the whole layer.
+    unsigned reads=0;stage_checks=0;
+    SceneFrame cancelled(71,0,0,0,0,495,383,true,true,epoch,
+        SceneFrame::Clock::time_point::max(),CancelStaging);
+    cancelled.Plane(CountedBitmap{reads},false);
+    if(stage_checks!=4||!reads||reads>=496*384||cancelled.Finish())return 42;
+    // Material capture is transactional: no partial bytes replace output.
+    std::vector<std::uint8_t> cancelled_material{7};
+    unsigned checks=0;
+    if(CaptureMaterialWith(cancelled_material,palette,colors,luma,gamma,sheet0,SheetBytes,sheet1,SheetBytes,
+        [&](){return ++checks<8;})||checks!=8||cancelled_material!=std::vector<std::uint8_t>{7})return 43;
+    // An already expired geometry ticket never starts reading live pixels.
+    reads=0;
+    SceneFrame old(72,0,0,0,0,1,1,true,true,epoch,SceneFrame::Clock::now()-Ms(1));
+    old.Plane(CountedBitmap{reads},false);
+    if(reads||old.Finish())return 44;
+    SceneFrame reset(73,0,0,0,0,1,1,true,true,epoch);
+    reset.Plane(Bitmap{},false);
+    mailbox.InvalidateTimeline();
+    reads=0;reset.Plane(CountedBitmap{reads},true);
+    if(reads||reset.Finish()||mailbox.Acquire(epoch))return 45;
+    SceneFrame restored(74,0,0,0,0,1,1,true,true,epoch);
+    fill(restored);
+    if(!mailbox.Acquire(epoch)||mailbox.Acquire(epoch)->frame!=74)return 46;
     mailbox.Unsubscribe(epoch);
     if(mailbox.Acquire(epoch)||mailbox.ProducerEpoch())return 9;
     auto next=mailbox.Subscribe();

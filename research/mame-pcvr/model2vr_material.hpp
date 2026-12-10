@@ -30,26 +30,35 @@ template<class Admit> inline bool CopyDaytonaSceneBytes(std::vector<std::uint8_t
     }
     return admit();
 }
-inline bool CaptureMaterial(std::vector<std::uint8_t>& out,
+template<class Admit> inline bool CaptureMaterialWith(std::vector<std::uint8_t>& out,
     const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
     const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
-    const std::uint32_t* sheet1,std::size_t bytes1){
-    if(!palette||!colors||!luma||!gamma||!sheet0||!sheet1||
+    const std::uint32_t* sheet1,std::size_t bytes1,Admit&& admit){
+    if(!admit()||!palette||!colors||!luma||!gamma||!sheet0||!sheet1||
        bytes0<SheetBytes||bytes1<SheetBytes)return false;
     try{
         std::vector<std::uint8_t> b;
         b.reserve(MaterialBytes);
         auto words=[&](auto p,std::size_t n){
-            for(std::size_t i=0;i<n;++i)
+            for(std::size_t i=0;i<n;++i){
+                if(i%16384==0&&!admit())return false;
                 for(unsigned j=0;j<sizeof(*p);++j)
                     b.push_back(static_cast<std::uint8_t>(p[i]>>(8*j)));
+            }
+            return admit();
         };
-        words(palette,PaletteBytes/2);words(colors,ColorBytes/2);
+        if(!words(palette,PaletteBytes/2)||!words(colors,ColorBytes/2))return false;
         b.insert(b.end(),luma,luma+LumaBytes);b.insert(b.end(),gamma,gamma+GammaBytes);
-        words(sheet0,SheetBytes/4);words(sheet1,SheetBytes/4);
-        if(b.size()!=MaterialBytes)return false;
+        if(!words(sheet0,SheetBytes/4)||!words(sheet1,SheetBytes/4))return false;
+        if(b.size()!=MaterialBytes||!admit())return false;
         out.swap(b);return true;
     }catch(...){return false;}
+}
+inline bool CaptureMaterial(std::vector<std::uint8_t>& out,
+    const std::uint16_t* palette,const std::uint16_t* colors,const std::uint8_t* luma,
+    const std::uint8_t* gamma,const std::uint32_t* sheet0,std::size_t bytes0,
+    const std::uint32_t* sheet1,std::size_t bytes1){
+    return CaptureMaterialWith(out,palette,colors,luma,gamma,sheet0,bytes0,sheet1,bytes1,[](){return true;});
 }
 inline bool SolidColor(const std::vector<std::uint8_t>& b,
     unsigned header3,unsigned luma,std::array<std::uint8_t,4>& rgba){

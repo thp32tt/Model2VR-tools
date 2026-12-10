@@ -222,6 +222,17 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_transition\t42\tTRACE_END\tO\t64\t8\t9\t1\t1\n" in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t65" not in changes
     assert b"command_transition\t42\tTRACE_END\tO\t64\t7\t8" not in changes
+    cabinet_commands = ("M2DRIVETIMELINE4\tdaytona\n"
+                        "1\t1\t0\tA\t0\t1\t1\n2\t1\t0\tC\t0\t42\t0\n"
+                        "3\t1\t0\tA\t0\t128\t2\n4\t1\t0\tA\t0\t128\t3\n"
+                        "5\t1\t0\tO\t64\t7\t0\n6\t1\t0\tL\t0\t0\t0\n"
+                        "7\t1\t0\tA\t1\t4\t1\n8\t1\t0\tC\t0\t42\t0\n"
+                        "9\t1\t1\tA\t3\t2\t2\n")
+    assert [line for line in run(cabinet_commands).splitlines() if line.startswith(b"command_occurrence_cabinet\t")] == [
+        b"command_occurrence_cabinet\t2\t3\t0\t128\t2\t1\t0",
+        b"command_occurrence_cabinet\t2\t4\t0\t128\t3\t1\t0",
+        b"command_occurrence_cabinet\t8\t9\t3\t2\t2\t1\t1",
+    ]
     huge = ("M2DRIVETIMELINE4\tdaytona\n1\t0\t0\tC\t0\t7\t0\n"
             "2\t9223372036854775807\t999999999999999999\tO\t64\t1\t0\n")
     assert b"command_first_offset\t7\tTRACE_END\tO\t64\t1\t9223372036854775807\t999999999999999999\t9223372036854775807\t999999999999999999" in run(huge)
