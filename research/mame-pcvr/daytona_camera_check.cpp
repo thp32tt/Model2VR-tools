@@ -210,6 +210,46 @@ void MatchTrace(const std::vector<Record>& records,const DaytonaViewProfile& p){
         <<"\nMetadata only; "<<(records.front().epoch?"native callback epoch IDs observed. ":"legacy trace has no lifecycle epoch IDs. ")
         <<"Actual live geometry, camera axes and metric calibration UNTESTED\n";
 }
+// Report whether aggregate observed geometry is in front of the operator's
+// nominal clip range. No HMD pose, visibility, near/far inference or world
+// classification is asserted. Only the exact live view/focus key participates.
+void DepthEnvelope(const std::vector<Record>& records,const DaytonaViewProfile& p){
+    std::cout.imbue(std::locale::classic());
+    std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
+    std::cout<<"parse\tmetadata_match\tnominal_depth_min_m\tnominal_depth_max_m\tclip_relation\tepoch\n";
+    const auto axis=static_cast<unsigned>(std::abs(p.axes[2])-1);
+    for(const auto& r:records){
+        std::cout<<r.id<<'\t';
+        const auto match=MatchRecord(r,p);
+        const auto epoch=r.epoch?std::to_string(r.epoch):"UNKNOWN";
+        if(match!=Match::Match){
+            std::cout<<(match==Match::Absent?"ABSENT":"MIXED_OR_FOCUS_MISMATCH")
+                <<"\tNA\tNA\tUNOBSERVED\t"<<epoch<<'\n';continue;
+        }
+        double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+        bool observed=true;
+        for(const auto& g:r.groups){
+            const auto q=ConvertDaytonaBridgeProfile(g.p);
+            if(!SameDaytonaView(p,q.window,q.viewport,q.center))continue;
+            if(axis!=2&&!g.xy_observed){observed=false;break;}
+            const double a=axis==0?double(g.xmin)/p.focus[0]:
+                           axis==1?double(g.ymin)/p.focus[1]:double(g.zmin);
+            const double b=axis==0?double(g.xmax)/p.focus[0]:
+                           axis==1?double(g.ymax)/p.focus[1]:double(g.zmax);
+            lo=std::min(lo,std::min(a,b));hi=std::max(hi,std::max(a,b));
+        }
+        std::array<double,2> range{};
+        if(!observed||!DaytonaNominalDepthRange(p,lo,hi,range)){
+            std::cout<<"MATCH\tNA\tNA\tUNOBSERVED\t"<<epoch<<'\n';continue;
+        }
+        const char* relation=range[1]<p.near_m?"BEFORE_NEAR":
+            range[0]>p.far_m?"BEYOND_FAR":
+            range[0]>=p.near_m&&range[1]<=p.far_m?"WITHIN":
+            "INTERSECTS_CLIP";
+        std::cout<<"MATCH\t"<<range[0]<<'\t'<<range[1]<<'\t'<<relation<<'\t'<<epoch<<'\n';
+    }
+    std::cout<<"Nominal aggregate source bounds only; actual eye visibility, camera axes, origin and metric calibration UNTESTED\n";
+}
 void WriteNew(const std::filesystem::path& path,const std::string& profile){
 #ifdef _WIN32
     auto* f=_wfopen(path.c_str(),L"wx");
@@ -235,12 +275,16 @@ template<class Char> int Run(int argc,Char** argv){
             else Candidates(records);
             return 0;
         }
-        if((argc==4||argc==6)&&std::filesystem::path(argv[1])=="--match"){
+        if((argc==4||argc==6)&&(std::filesystem::path(argv[1])=="--match"||
+                              std::filesystem::path(argv[1])=="--depth-envelope")){
             DaytonaBridgeCalibration c{};
             Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[2]),c),"invalid camera profile");
             auto records=ReadTrace(std::filesystem::path(argv[3]));
             if(argc==6)records=SelectEpoch(std::move(records),std::filesystem::path(argv[4]).string(),std::filesystem::path(argv[5]).string());
-            MatchTrace(records,ConvertDaytonaBridgeCalibration(c));return 0;
+            if(std::filesystem::path(argv[1])=="--depth-envelope")
+                DepthEnvelope(records,ConvertDaytonaBridgeCalibration(c));
+            else MatchTrace(records,ConvertDaytonaBridgeCalibration(c));
+            return 0;
         }
         if((argc==12||argc==16)&&std::filesystem::path(argv[1])=="--build"){
             const auto records=ReadTrace(std::filesystem::path(argv[2]));
@@ -267,7 +311,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

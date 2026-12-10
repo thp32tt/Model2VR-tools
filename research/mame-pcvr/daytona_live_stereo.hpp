@@ -39,8 +39,9 @@ inline bool ProjectDaytonaEye(const DaytonaEye& e,const std::array<double,3>& p,
     const auto& f=e.fov_tangents;
     const std::array<double,4> clip{(2*v[0]-(f[1]+f[0])*d)/(f[1]-f[0]),
         (2*v[1]-(f[3]+f[2])*d)/(f[3]-f[2]),far_m/(far_m-near_m)*(d-near_m),d};
-    for(unsigned i=0;i<4;++i){if(!Bounded(clip[i]))return false;result[i]=static_cast<float>(clip[i]);}
-    return true;
+    std::array<float,4> candidate{};
+    for(unsigned i=0;i<4;++i){if(!Bounded(clip[i]))return false;candidate[i]=static_cast<float>(clip[i]);}
+    result=candidate;return true;
 }
 // Shared game stereo admission, including recenter. This is the existing
 // renderer's supported separation range, not a physical IPD measurement.
@@ -105,12 +106,9 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
                 // x/y are already focus-scaled; object matrix is already applied.
                 const std::array<double,3> raw{double(v.x)/p.focus[0],double(v.y)/p.focus[1],v.z};
                 std::array<double,3> point{};
-                for(unsigned k=0;k<3;++k){
-                    const int a=p.axes[k];const auto source_axis=static_cast<unsigned>(std::abs(a)-1);
-                    // Operator-measured source origin; default zero retains
-                    // the original camera transform and original UV/depth.
-                    point[k]=(raw[source_axis]-p.origin_source[source_axis])*(a>0?1:-1)/p.units_per_m;
-                }
+                // Same signed origin/scale transform as the packaged
+                // nominal depth-envelope diagnostic; preserve source UV/Z.
+                if(!DaytonaSourceToTracking(p,raw,point))return false;
                 auto& dest=projected[j];
                 for(unsigned e=0;e<2;++e)
                     if(!ProjectDaytonaEye(eyes[e],point,p.near_m,p.far_m,dest.clip[e]))return false;

@@ -61,6 +61,37 @@ inline bool ValidateView(const DaytonaViewProfile& p){
     return mask==7;
 }
 
+// Caller validates the profile once. Keep the original signed source axis,
+// origin and units in one mapping shared by real stereo and offline checks.
+inline double DaytonaTrackingAxis(const DaytonaViewProfile& p,unsigned axis,double source_value) noexcept {
+    const int a=p.axes[axis];
+    return (source_value-p.origin_source[static_cast<unsigned>(std::abs(a)-1)])*
+        (a>0?1:-1)/p.units_per_m;
+}
+inline bool DaytonaSourceToTracking(const DaytonaViewProfile& p,const std::array<double,3>& raw,
+                                    std::array<double,3>& out) noexcept {
+    std::array<double,3> next{};
+    for(unsigned k=0;k<3;++k){
+        const int a=p.axes[k];
+        if(!a||a< -3||a>3||!std::isfinite(p.units_per_m)||p.units_per_m<=0)return false;
+        const double source=raw[static_cast<unsigned>(std::abs(a)-1)];
+        if(!std::isfinite(source))return false;
+        next[k]=DaytonaTrackingAxis(p,k,source);
+        if(!Bounded(next[k]))return false;
+    }
+    out=next;return true;
+}
+// Nominal (zero head pose) forward depth uses -tracking Z, just as the
+// projection does. The interval is aggregate evidence, not actual eye-space
+// depth, visibility, a measured physical camera, or a calibration pass.
+inline bool DaytonaNominalDepthRange(const DaytonaViewProfile& p,double lo,double hi,
+                                     std::array<double,2>& out) noexcept {
+    if(!ValidateView(p)||!std::isfinite(lo)||!std::isfinite(hi)||lo>hi)return false;
+    const double a=-DaytonaTrackingAxis(p,2,lo),b=-DaytonaTrackingAxis(p,2,hi);
+    if(!Bounded(a)||!Bounded(b))return false;
+    out={std::min(a,b),std::max(a,b)};return true;
+}
+
 inline DaytonaViewProfile ConvertDaytonaBridgeProfile(const DaytonaBridgeProfile& p){
     DaytonaViewProfile out;
     out.window=p.window;std::copy_n(p.viewport,4,out.viewport.begin());

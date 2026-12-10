@@ -77,6 +77,20 @@ with tempfile.TemporaryDirectory() as tmp:
     coverage = cli("--candidates", trace, "--epoch", 3)
     assert b"240 250\t1\t0\t0\t1" in coverage
     path.write_text("0 0 0 495 383 248 192 240 250 1 2 -3 1 .01 100")
+    # Depth envelope shares the production signed-axis/origin/scale math.
+    envelope = cli("--depth-envelope", path, trace, "--epoch", 3)
+    assert b"3\tMATCH\t-1\t8\tINTERSECTS_CLIP\t3" in envelope
+    assert b"1\tMATCH" not in envelope and b"calibration UNTESTED" in envelope
+    path.write_text("0 0 0 495 383 248 192 240 250 1 2 -3 2 .01 100\norigin_source 0 0 -3\n")
+    assert b"1\tMATCH\t1\t5.5\tWITHIN\t1" in cli("--depth-envelope", path, trace, "--epoch", 1)
+    path.write_text("0 0 0 495 383 248 192 240 250 1 2 3 1 .01 100\norigin_source 0 0 -2\n")
+    assert b"1\tMATCH\t-10\t-1\tBEFORE_NEAR\t1" in cli("--depth-envelope", path, trace)
+    path.write_text("0 0 0 495 383 248 192 240 250 3 2 -1 1 .01 100\norigin_source -3 0 0\n")
+    assert b"1\tMATCH\t1\t4\tWITHIN\t1" in cli("--depth-envelope", path, trace)
+    trace.write_bytes(raw.encode())
+    assert b"1\tMATCH\tNA\tNA\tUNOBSERVED\tUNKNOWN" in cli("--depth-envelope", path, trace)
+    trace.write_bytes((v3 + later + reset).encode())
+    path.write_text("0 0 0 495 383 248 192 240 250 1 2 -3 1 .01 100")
     scoped_match = cli("--match", path, trace, "--epoch", 3)
     assert b"3\tMATCH\t0\t0\t3" in scoped_match and b"matched\t1" in scoped_match
     for option, value in (("--epoch", 2), ("--epoch", 0), ("--epoch", -1), ("--epoch", "1x"), ("--wrong", 1)):
@@ -124,6 +138,9 @@ with tempfile.TemporaryDirectory() as tmp:
     match = cli("--match", output, trace)
     assert b"2\tMIXED_OR_FOCUS_MISMATCH" in match and b"3\tABSENT" in match
     assert b"matched\t1" in match and b"mixed\t1" in match and b"absent\t1" in match
+    envelope = cli("--depth-envelope", output, trace)
+    assert b"2\tMIXED_OR_FOCUS_MISMATCH\tNA\tNA\tUNOBSERVED" in envelope
+    assert b"3\tABSENT\tNA\tNA\tUNOBSERVED" in envelope
     coverage = cli("--candidates", trace)
     assert b"0 0 0 495 383 248 192 240 250\t1\t1\t1\t3" in coverage
     assert b"2 0 0 495 383 248 192 240 250\t1\t0\t2\t3" in coverage

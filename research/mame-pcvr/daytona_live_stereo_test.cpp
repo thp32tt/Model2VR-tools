@@ -218,6 +218,21 @@ int main(){
     calibrated.origin_source[1]=std::numeric_limits<double>::infinity();
     CHECK(!BuildLiveStereo(*source,calibrated,eyes,packet)&&packet.triangles[0].vertices[0].clip[0]==origin_vertex.clip[0]&&packet.triangles[0].vertices[0].clip[1]==origin_vertex.clip[1]);
     CHECK(BuildLiveStereo(*source,profile,eyes,packet)&&packet.triangles[0].vertices[0].clip[0]==v.clip[0]&&packet.triangles[0].vertices[0].clip[1]==v.clip[1]);
+    // Actual tracking transform and the packaged diagnostic must agree
+    // on forward depth at the nominal pose, even for permuted axes.
+    auto envelope_profile=profile;
+    envelope_profile.axes={3,2,-1};envelope_profile.origin_source={-3,0,0};
+    envelope_profile.units_per_m=2;
+    std::array<double,3> tracking{};
+    std::array<double,2> envelope{};
+    CHECK(DaytonaSourceToTracking(envelope_profile,{-2,0,1},tracking)&&tracking[2]==-.5);
+    CHECK(DaytonaNominalDepthRange(envelope_profile,-2,1,envelope)&&envelope[0]==.5&&envelope[1]==2);
+    const auto before_tracking=tracking;
+    CHECK(!DaytonaSourceToTracking(envelope_profile,{1e20,0,1},tracking)&&tracking==before_tracking);
+    auto invalid_projection=eyes[0];
+    std::array<float,4> retained{1,2,3,4};
+    const auto before_projection=retained;
+    CHECK(!ProjectDaytonaEye(invalid_projection,{0,0,-1e20},.01,100,retained)&&retained==before_projection);
     auto moved=eyes;for(auto& e:moved)e.position_m[2]=.2;
     CHECK(BuildLiveStereo(*source,profile,moved,packet));
     CHECK(std::abs(packet.triangles[0].vertices[0].clip[0][3]-1.2f)<1e-6f);
