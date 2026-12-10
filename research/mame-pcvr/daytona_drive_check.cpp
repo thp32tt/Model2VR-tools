@@ -417,16 +417,16 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.value<<'\t'<<entry.sample.source
                  <<'\t'<<entry.age.first<<'\t'<<entry.age.second<<'\n';
     std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
-    std::cout<<"cabinet_adc_set_index\\tcompleted_row\\tepoch\\tsource\\tsteer_row\\tgas_row\\tbrake_row\\tsteering\\tgas\\tbrake\\tspan_sec\\tspan_atto\\n";
+    std::cout<<"cabinet_adc_set_index\tcompleted_row\tepoch\tsource\tsteer_row\tgas_row\tbrake_row\tsteering\tgas\tbrake\tspan_sec\tspan_atto\n";
     for(const auto& set:adc_sets){
         const auto& a=set.channel;
         const auto completed=std::max({a[0].id,a[1].id,a[2].id});
-        std::cout<<"cabinet_adc_set\\t"<<completed<<'\\t'<<a[0].epoch<<'\\t'<<a[0].source
-                 <<'\\t'<<a[0].id<<'\\t'<<a[1].id<<'\\t'<<a[2].id
-                 <<'\\t'<<a[0].value<<'\\t'<<a[1].value<<'\\t'<<a[2].value
-                 <<'\\t'<<set.span.first<<'\\t'<<set.span.second<<'\\n';
+        std::cout<<"cabinet_adc_set\t"<<completed<<'\t'<<a[0].epoch<<'\t'<<a[0].source
+                 <<'\t'<<a[0].id<<'\t'<<a[1].id<<'\t'<<a[2].id
+                 <<'\t'<<a[0].value<<'\t'<<a[1].value<<'\t'<<a[2].value
+                 <<'\t'<<set.span.first<<'\t'<<set.span.second<<'\n';
     }
-    std::cout<<"ADC sets use last committed A0/A1/A2 rows of one source and lifecycle, span <250 ms EMULATED; not simultaneous samples, F11 host-clock admission or motor evidence\\n";
+    std::cout<<"ADC sets use last committed A0/A1/A2 rows of one source and lifecycle, span <250 ms EMULATED; not simultaneous samples, F11 host-clock admission or motor evidence\n";
     // Same mapping used by the actual MAME gearbox callback. Preserve even
     // unrecognized historical values; never invent a valid gear or shift.
     std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";

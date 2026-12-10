@@ -504,6 +504,17 @@ int main(){
     menu.SetWheelTelemetry(native_adc,PreflightClock::now()-std::chrono::milliseconds(1));
     CHECK(preflight_frame()&&count==7&&submitted==1);
     CHECK(preflight_frame()&&count==4&&submitted==1);
+    auto native_rejected=DaytonaMenuWheelEmpty();native_rejected.state=DAYTONA_WHEEL_NATIVE_CAL_INVALID;
+    native_rejected.fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    native_rejected.gear_latch=2;native_rejected.gear_fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    menu.SetWheelTelemetry(native_rejected,PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(native_rejected,PreflightClock::now());
+    CHECK(preflight_frame()&&count==4&&submitted==1);
+    native_rejected.fresh_for_ns=1;
+    menu.SetWheelTelemetry(native_rejected,PreflightClock::now()-std::chrono::milliseconds(1));
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    CHECK(preflight_frame()&&count==4&&submitted==1);
     auto preflight_lost=DaytonaMenuWheelEmpty();preflight_lost.state=DAYTONA_WHEEL_LOST;
     menu.SetWheelTelemetry(preflight_lost,PreflightClock::now());
     CHECK(preflight_frame()&&count==7&&submitted==1);
