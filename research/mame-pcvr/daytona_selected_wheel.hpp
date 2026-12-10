@@ -185,7 +185,7 @@ private:
     std::uint64_t generation_=0;
     std::uint8_t last_available_=0;
     unsigned last_button_count_=0;
-    bool suspended_=false,finished_=false;
+    bool suspended_=false,finished_=false,provider_available_=true;
     bool paddle_conflict_=false;
     Clock::time_point admission_floor_=Clock::time_point::min();
     Clock::time_point revocation_floor_=Clock::time_point::min();
@@ -249,7 +249,7 @@ public:
         const AdmissionClock& clock={}){
         if(!Matches(id))return;
         std::lock_guard<std::mutex> lock(mutex_);
-        if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return;
+        if(finished_||suspended_||!provider_available_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return;
         const auto admitted=clock?clock():finished;
         RevokeAt(std::max({started,finished,admitted}));
     }
@@ -265,6 +265,15 @@ public:
         if(now==Clock::time_point::min())now=Clock::now();
         suspended_=suspended;RevokeAt(now);
     }
+    // DirectInput module ownership is separate from machine pause.
+    // Neither an in-flight poll nor resume may revive a closed provider.
+    void SetProviderAvailable(bool available,Clock::time_point now=Clock::time_point::min()){
+        if(profile_.mode!=SelectedWheelMode::Explicit)return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(finished_||provider_available_==available)return;
+        if(now==Clock::time_point::min())now=Clock::now();
+        provider_available_=available;RevokeAt(now);
+    }
     // The standalone process owns one Daytona machine. Exit is terminal,
     // unlike pause; a late resume/poll must never re-arm selected controls.
     void Finish(){
@@ -278,7 +287,7 @@ private:
                        std::uint32_t buttons,unsigned button_count,Clock::time_point now){
         // Reject samples timestamped before the latest pause/resume boundary,
         // even if their producer was delayed while waiting for this mutex.
-        if(finished_||suspended_||now<admission_floor_)return false;
+        if(finished_||suspended_||!provider_available_||now<admission_floor_)return false;
         // Keep a monotonic floor even after invalid samples or loss. Older
         // callbacks must not revoke a newer valid sample either.
         admission_floor_=now;
@@ -413,7 +422,7 @@ public:
         // reset, pause or expiry. Reject that ambiguous in-flight poll; a
         // strictly later poll may re-arm. Do not let obsolete failures clear
         // a newer generation either. Admission and publication are atomic.
-        if(finished_||suspended_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
+        if(finished_||suspended_||!provider_available_||started<admission_floor_||(revoked_&&started<=revocation_floor_))return false;
         // Include the time spent waiting for the state lock in admission.
         // The native caller supplies the real clock; explicit fixtures may
         // use the provider completion or an injected deterministic clock.
@@ -492,7 +501,7 @@ private:
     Clock::time_point origin_{},observed_{},written_{},sample_started_{};
     Clock::time_point lifecycle_floor_=Clock::time_point::min();
     Clock::time_point poll_admission_floor_=Clock::time_point::min();
-    bool seen_=false,live_=false,stopped_=false,finished_=false,suspended_=false;
+    bool seen_=false,live_=false,stopped_=false,finished_=false,suspended_=false,provider_available_=true;
     // Preserve the final genuine analog observation that was coalesced by
     // the 50 ms cadence. It belongs only to the current live segment.
     bool pending_=false;
@@ -626,7 +635,7 @@ private:
         // A callback waiting behind a newer observation must not poison the
         // entire calibration trace as an artificial clock rewind.
         if(now==Clock::time_point::min()&&!from_poll)now=Clock::now();
-        if(suspended_||(from_poll?started:now)<=lifecycle_floor_)return false;
+        if(suspended_||!provider_available_||(from_poll?started:now)<=lifecycle_floor_)return false;
         if(from_poll&&clock){
             if(finished_||stopped_||started<poll_admission_floor_||
                (seen_&&(started<observed_||(!live_&&started==observed_))))return false;
@@ -669,6 +678,14 @@ public:
         if(!file_||finished_||stopped_)return;
         if(now==Clock::time_point::min())now=Clock::now();
         BoundaryLocked(now);
+    }
+    // Provider teardown is a real segment boundary, not a fabricated
+    // initial loss row or a substitute for the emulation pause state.
+    void SetProviderAvailable(bool available,Clock::time_point now=Clock::time_point::min()){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(!file_||finished_||stopped_||provider_available_==available)return;
+        if(now==Clock::time_point::min())now=Clock::now();
+        provider_available_=available;BoundaryLocked(now);
     }
     // Actual emulation exit seals the producer under the same lock as polls.
     // Counts describe successfully flushed TSV rows, not hardware acceptance.

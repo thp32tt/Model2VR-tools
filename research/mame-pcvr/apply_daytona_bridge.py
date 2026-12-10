@@ -26,6 +26,19 @@ def patch_dinput(original):
     s=original.decode("utf-8")
     s=replace_once(s,'#include "input_dinput.h"',
         '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"')
+    # Only the joystick module owns selected wheel input.
+    s=replace_once(s,"class joystick_input_dinput : public dinput_module\n{\npublic:",
+        "class joystick_input_dinput : public dinput_module\n{\npublic:\n"
+        "\tvoid input_init(running_machine &machine) override\n\t{\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().SetProviderAvailable(false);\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().SetProviderAvailable(false);\n"
+        "\t\tdinput_module::input_init(machine);\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().SetProviderAvailable(true);\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().SetProviderAvailable(true);\n\t}\n"
+        "\tvoid exit() override\n\t{\n"
+        "\t\tmodel2vr_mame::SelectedDaytonaWheel().SetProviderAvailable(false);\n"
+        "\t\tmodel2vr_mame::DaytonaWheelProbeState().SetProviderAvailable(false);\n"
+        "\t\tdinput_module::exit();\n\t}\n")
     # The upstream helper can recover DIERR_INPUTLOST/NOTACQUIRED and
     # return DI_OK in the same poll. Expose that boundary before Acquire;
     # exact selected/probe IDs filter unrelated devices.
@@ -72,8 +85,23 @@ def patch_dinput(original):
     s=replace_once(s,"\t// take a guess at which axes might be pedals depending on type and remap onto negative half of range",
         "\t// Daytona FFB capability observation, on the existing device only.\n\t// No effect creation, cooperative-level change, actuator command or torque.\n\tif (model2vr_mame::SelectedDaytonaWheel().Matches(id()) || model2vr_mame::DaytonaWheelProbeState().Matches(id()))\n\t{\n\t\tconst bool advertised = (m_caps.dwFlags & DIDC_FORCEFEEDBACK) != 0;\n\t\tconst auto daytona_identity_hex = model2vr_mame::DaytonaWheelIdHex(id());\n\t\tosd_printf_verbose(\"DaytonaVR FFB capability: id_utf8_hex=%s advertised=%u caps=0x%08X sample_us=%u resolution_us=%u driver=%u\\n\",\n\t\t\tdaytona_identity_hex.c_str(), unsigned(advertised), unsigned(m_caps.dwFlags), unsigned(m_caps.dwFFSamplePeriod),\n\t\t\tunsigned(m_caps.dwFFMinTimeResolution), unsigned(m_caps.dwFFDriverVersion));\n\t\tconst int selected_steering = model2vr_mame::SelectedDaytonaWheel().SelectedSteeringAxis(id());\n\t\tconst char *steering_actuator = \"missing\";\n\t\tfor (unsigned a=0;a<8;++a)\n\t\t{\n\t\t\tif (axisitems[a] == ITEM_ID_INVALID) continue;\n\t\t\tDIDEVICEOBJECTINSTANCE obj = {};\n\t\t\tobj.dwSize = sizeof(obj);\n\t\t\tconst DWORD offset = DWORD(offsetof(DIJOYSTATE2, lX) + a*sizeof(LONG));\n\t\t\tconst HRESULT queried = m_device->GetObjectInfo(&obj, offset, DIPH_BYOFFSET);\n\t\t\tif (int(a) == selected_steering)\n\t\t\t\tsteering_actuator = queried != DI_OK ? \"query_failed\" : ((obj.dwFlags & DIDOI_FFACTUATOR) ? \"declared\" : \"not_declared\");\n\t\t\tif (queried == DI_OK)\n\t\t\t\tosd_printf_verbose(\"DaytonaVR FFB axis: index=%u format_offset=%u actuator=%u object_type=0x%08X flags=0x%08X force_resolution_raw=%u\\n\",\n\t\t\t\t\ta, unsigned(offset), unsigned((obj.dwFlags & DIDOI_FFACTUATOR) != 0),\n\t\t\t\t\tunsigned(obj.dwType), unsigned(obj.dwFlags), unsigned(obj.dwFFForceResolution));\n\t\t\telse\n\t\t\t\tosd_printf_verbose(\"DaytonaVR FFB axis: index=%u query_failed=0x%08X\\n\", a, unsigned(queried));\n\t\t}\n\t\tif (selected_steering >= 0)\n\t\t\tosd_printf_verbose(\"DaytonaVR FFB selected steering: index=%u actuator_status=%s\\n\", unsigned(selected_steering), steering_actuator);\n\t\tif (advertised)\n\t\t{\n\t\t\tconst std::array<const GUID *,5> kinds{&GUID_ConstantForce,&GUID_Spring,&GUID_Damper,&GUID_Friction,&GUID_Sine};\n\t\t\tconst std::array<const char *,5> names{\"constant\",\"spring\",\"damper\",\"friction\",\"sine\"};\n\t\t\tfor (unsigned i=0;i<kinds.size();++i)\n\t\t\t{\n\t\t\t\tDIEFFECTINFO effect = {};\n\t\t\t\teffect.dwSize = sizeof(effect);\n\t\t\t\tconst HRESULT queried = m_device->GetEffectInfo(&effect, *kinds[i]);\n\t\t\t\tif (queried == DI_OK)\n\t\t\t\t\tosd_printf_verbose(\"DaytonaVR FFB effect: kind=%s advertised=1 type=0x%08X static=0x%08X dynamic=0x%08X\\n\",\n\t\t\t\t\t\tnames[i], unsigned(effect.dwEffType), unsigned(effect.dwStaticParams), unsigned(effect.dwDynamicParams));\n\t\t\t\telse\n\t\t\t\t\tosd_printf_verbose(\"DaytonaVR FFB effect: kind=%s query_failed=0x%08X\\n\", names[i], unsigned(queried));\n\t\t\t}\n\t\t}\n\t\tosd_printf_verbose(\"DaytonaVR FFB capability end: read-only; motor output disabled; physical FFB UNTESTED\\n\");\n\t}\n\n"
         "\t// take a guess at which axes might be pedals depending on type and remap onto negative half of range")
+    s=replace_once(s,"\t// populate the POV hats",
+        "\t// Final native normalization ranges, after MAME's pedal remapping.\n"
+        "\tif (model2vr_mame::SelectedDaytonaWheel().Matches(id()) || model2vr_mame::DaytonaWheelProbeState().Matches(id()))\n"
+        "\t\tfor (unsigned a=0;a<8;++a)\n"
+        "\t\t\tif (axisitems[a] != ITEM_ID_INVALID && m_joystick.rangemin[a] != m_joystick.rangemax[a])\n"
+        "\t\t\t\tosd_printf_verbose(\"DaytonaVR wheel normalization: axis=%u min=%ld max=%ld\\n\", a, long(m_joystick.rangemin[a]), long(m_joystick.rangemax[a]));\n"
+        "\t// populate the POV hats")
     return replace_once(s,"void dinput_joystick_device::configure(input_device &device)\n{",
         "void dinput_joystick_device::configure(input_device &device)\n{\n"
+        "\t// A same-ID reconfiguration invalidates prior normalized ranges and samples.\n"
+        "\tconst bool daytona_selected = model2vr_mame::SelectedDaytonaWheel().Matches(id());\n"
+        "\tconst bool daytona_probed = model2vr_mame::DaytonaWheelProbeState().Matches(id());\n"
+        "\tif (daytona_selected) model2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
+        "\tif (daytona_probed) model2vr_mame::DaytonaWheelProbeState().ResetBoundary();\n"
+        "\tif (daytona_selected || daytona_probed) {\n"
+        "\t\tstd::fill(std::begin(m_joystick.rangemin), std::end(m_joystick.rangemin), 0);\n"
+        "\t\tstd::fill(std::begin(m_joystick.rangemax), std::end(m_joystick.rangemax), 0);\n\t}\n"
         '\tosd_printf_verbose("DaytonaVR wheel candidate: %s\\n", id().c_str());\n'
         '\tconst auto daytona_candidate_hex = model2vr_mame::DaytonaWheelIdHex(id());\n'
         '\tif (!daytona_candidate_hex.empty()) osd_printf_verbose("DaytonaVR wheel candidate utf8_hex: %s\\n", daytona_candidate_hex.c_str());').encode()

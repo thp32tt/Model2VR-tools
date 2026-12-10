@@ -8,6 +8,45 @@ using namespace model2vr_mame;
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
     {
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1\npaddle_release_rearm pedals_release_rearm");
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        SelectedWheelState state(p);
+        std::array<std::int32_t,8> raw{0,60000,-60000};
+        auto poll=[&](int start,int end,unsigned bits){return state.PublishFromPoll("ID",raw,7,bits,2,ms(start),ms(end));};
+        CHECK(poll(1,2,0));CHECK(poll(3,4,2));
+        state.SetProviderAvailable(false,ms(5));
+        CHECK(!state.Read(ms(5)).fresh&&state.ReadGear(true,ms(5)).count==0);
+        CHECK(!poll(6,7,0));
+        state.SetSuspended(true,ms(8));state.SetSuspended(false,ms(9));
+        CHECK(!poll(10,11,0));
+        state.SetProviderAvailable(true,ms(12));
+        CHECK(!poll(11,13,0)&&!poll(12,13,0)&&!poll(14,15,2));
+        CHECK(poll(16,17,0)&&state.Read(ms(17)).fresh);
+        state.ResetGear(ms(18));CHECK(!poll(17,19,0));
+        CHECK(poll(20,21,0));state.Finish();
+        state.SetProviderAvailable(false,ms(22));state.SetProviderAvailable(true,ms(23));
+        CHECK(!poll(24,25,0));
+        auto* f=std::tmpfile();CHECK(f);
+        DaytonaWheelProbe probe(f,"ID");
+        auto observe=[&](int start,int end){return probe.PublishFromPoll("ID",raw,7,0,2,ms(start),ms(end),[&]{return ms(end);});};
+        probe.SetProviderAvailable(false,ms(1));CHECK(!observe(2,3));
+        probe.SetProviderAvailable(true,ms(4));CHECK(observe(5,6));
+        probe.SetProviderAvailable(false,ms(7));CHECK(!observe(8,9));
+        probe.SetSuspended(true,ms(10));probe.SetSuspended(false,ms(11));
+        CHECK(!observe(12,13));
+        probe.SetProviderAvailable(true,ms(14));CHECK(!observe(13,15)&&!observe(14,15));
+        CHECK(observe(16,17));probe.ResetBoundary(ms(18));CHECK(!observe(17,19));
+        CHECK(observe(20,21));
+        DaytonaWheelProbeReport report;
+        CHECK(probe.Finish(report)&&report.status==DaytonaWheelProbeTerminal::Sealed&&report.rows==5&&report.live_rows==3);
+        probe.SetProviderAvailable(false,ms(22));probe.SetProviderAvailable(true,ms(23));CHECK(!observe(24,25));
+        std::rewind(f);char line[512];CHECK(std::fgets(line,sizeof(line),f));
+        for(const char* prefix:{"1\t0\tS\t","2\t1\tL\t","3\t11\tS\t","4\t12\tL\t","5\t15\tS\t"})
+            CHECK(std::fgets(line,sizeof(line),f)&&std::string_view(line).find(prefix)==0);
+        CHECK(!std::fgets(line,sizeof(line),f));std::fclose(f);
+    }
+    {
         // Real provider publication and chronological gear consumption:
         // a paddle pressed while a direct gear wins must not be resurrected
         // by a subsequent selector gap or alternating paddle assertions.
