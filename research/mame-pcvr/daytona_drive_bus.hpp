@@ -163,6 +163,13 @@ public:
             if(adc_source_!=4)cabinet_[3]=1024;
             adc_source_=source;
         }
+        // A committed A3 safe-neutral read is positive evidence that the
+        // selected input was not fresh, even if no A0-A2 were read at loss.
+        // Re-arm all three actual ADC callbacks for the next recovery.
+        if(kind=='A'&&channel==3&&source==3&&adc_source_==2){
+            for(unsigned i=0;i<3;++i)cabinet_[i]=1024;
+            adc_source_=4;cabinet_[3]=1024;
+        }
         observed_=true;seconds_=sec;attoseconds_=atto;
         const unsigned code=value+256*source;
         // Actual unchanged callbacks supply bounded heartbeat observations.

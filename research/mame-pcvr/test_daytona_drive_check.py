@@ -128,12 +128,28 @@ with tempfile.TemporaryDirectory() as tmp:
         b"marker_input_context\tV\t8\t2\t1\t-\t-\t-\t-\t-\t-\t4\t2\t1\t0\t1\tGEAR_ONLY",
         b"marker_input_context\tC\t12\t-\t1\t2\t9\t10\t11\t0\t0\t4\t2\t1\t0\t2\tINDEPENDENT",
         b"marker_input_context\tV\t14\t3\t1\t2\t9\t10\t11\t0\t1\t13\t2\t1\t0\t0\tCOMPATIBLE",
-        b"marker_input_context\tC\t16\t-\t1\t2\t9\t10\t11\t0\t2\t15\t3\t0\t0\t0\tINDEPENDENT",
-        b"marker_input_context\tV\t18\t4\t1\t2\t9\t10\t11\t0\t3\t-\t-\t-\t-\t-\tADC_ONLY",
-        b"marker_input_context\tC\t20\t-\t1\t2\t9\t10\t11\t0\t4\t19\t0\t1\t0\t0\tINDEPENDENT",
+        b"marker_input_context\tC\t16\t-\t1\t-\t-\t-\t-\t-\t-\t15\t3\t0\t0\t0\tGEAR_ONLY",
+        b"marker_input_context\tC\t20\t-\t1\t-\t-\t-\t-\t-\t-\t19\t0\t1\t0\t0\tGEAR_ONLY",
         b"marker_input_context\tV\t21\t5\t1\t-\t-\t-\t-\t-\t-\t19\t0\t1\t0\t249999999999999996\tGEAR_ONLY",
         b"marker_input_context\tV\t31\t8\t2\t1\t28\t29\t30\t0\t0\t27\t0\t2\t0\t0\tCOMPATIBLE",
     ]
+    mixed = ("M2DRIVETIMELINE4\tdaytona\n"
+             "1\t0\t0\tA\t0\t128\t2\n2\t0\t0\tA\t1\t32\t2\n3\t0\t0\tA\t2\t64\t2\n"
+             "4\t0\t0\tA\t3\t1\t0\n5\t0\t0\tC\t0\t42\t0\n"
+             "6\t0\t1\tA\t3\t0\t3\n7\t0\t1\tC\t0\t42\t0\n"
+             "8\t0\t2\tA\t0\t128\t2\n9\t0\t2\tA\t1\t32\t2\n10\t0\t2\tA\t2\t64\t2\n"
+             "11\t0\t2\tV\t1\t0\t0\n12\t0\t3\tA\t3\t0\t3\n13\t0\t3\tC\t0\t42\t0\n"
+             "14\t0\t4\tA\t0\t128\t2\n15\t0\t4\tA\t1\t32\t2\n16\t0\t4\tA\t2\t64\t2\n"
+             "17\t0\t4\tA\t3\t1\t0\n18\t0\t4\tV\t2\t0\t0\n")
+    output = run(mixed)
+    assert [line for line in output.splitlines() if line.startswith(b"marker_input_context\t")] == [
+        b"marker_input_context\tC\t5\t-\t1\t2\t1\t2\t3\t0\t0\t4\t0\t2\t0\t0\tMIXED_BINDINGS",
+        b"marker_input_context\tC\t7\t-\t1\t-\t-\t-\t-\t-\t-\t6\t3\t0\t0\t0\tGEAR_ONLY",
+        b"marker_input_context\tV\t11\t1\t1\t2\t8\t9\t10\t0\t0\t6\t3\t0\t0\t1\tINDEPENDENT",
+        b"marker_input_context\tC\t13\t-\t1\t-\t-\t-\t-\t-\t-\t12\t3\t0\t0\t0\tGEAR_ONLY",
+        b"marker_input_context\tV\t18\t2\t1\t2\t14\t15\t16\t0\t0\t17\t0\t2\t0\t0\tMIXED_BINDINGS",
+    ]
+    assert [line.split(b"\t")[1] for line in output.splitlines() if line.startswith(b"command_cabinet_adc_set\t")] == [b"5"]
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

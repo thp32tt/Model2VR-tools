@@ -207,7 +207,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::array<Observation,3> axes;
         Observation gear;
         EmulatedOffset adc_age,gear_age;
-        bool adc_valid,gear_valid,joint;
+        bool adc_valid,gear_valid,joint,mixed;
     };
     std::vector<InputContext> input_contexts;
     // At most one row per actual C callback; unlike a prior completed
@@ -221,11 +221,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // Independent leases: do not promote raw history or a safe-neutral
     // gear to a jointly compatible input context. A marker never renews either.
     const auto input_context=[&](const Observation& marker){
-        InputContext c{marker,adc_last,last_gear,{},{},false,false,false};
+        InputContext c{marker,adc_last,last_gear,{},{},false,false,false,false};
         constexpr EmulatedOffset lease{0,250000000000000000LL};
         if(adc_mask==7){c.adc_age=Offset(adc_oldest(),marker);c.adc_valid=c.adc_age<lease;}
         if(gear_seen){c.gear_age=Offset(last_gear,marker);c.gear_valid=c.gear_age<lease;}
         c.joint=c.adc_valid&&c.gear_valid&&joint_gear_seen&&CompatibleGear(adc_source,last_gear.source);
+        // The generated MAME gearbox callback returns source 0 for a
+        // fresh selected analog profile with no gear override, by design.
+        // Do not call this a selected-wheel gear: it is a mixed binding.
+        c.mixed=c.adc_valid&&c.gear_valid&&joint_gear_seen&&adc_source==2&&last_gear.source==0;
         if(c.adc_valid||c.gear_valid)input_contexts.push_back(c);
     };
     // Latest actual cabinet observation before each command, not a held
@@ -334,6 +338,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 gear_reads.push_back(observation);
                 last_gear=observation;gear_seen=ValidGear(observation);
                 joint_gear_seen=gear_seen&&source!=3;
+                if(source==3&&adc_source==2){adc_mask=0;adc_source=4;}
             }else {
                 // Fence joint evidence at every known ADC source change
                 // or invalid reading; retain independent raw gear evidence.
@@ -500,9 +505,9 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             std::cout<<c.gear.id<<'\t'<<c.gear.source<<'\t'<<DaytonaGearFromCabinetCode(c.gear.value)
                      <<'\t'<<c.gear_age.first<<'\t'<<c.gear_age.second;
         else std::cout<<"-\t-\t-\t-\t-";
-        std::cout<<'\t'<<(c.joint?"COMPATIBLE":c.adc_valid&&c.gear_valid?"INDEPENDENT":c.adc_valid?"ADC_ONLY":"GEAR_ONLY")<<'\n';
+        std::cout<<'\t'<<(c.joint?"COMPATIBLE":c.mixed?"MIXED_BINDINGS":c.adc_valid&&c.gear_valid?"INDEPENDENT":c.adc_valid?"ADC_ONLY":"GEAR_ONLY")<<'\n';
     }
-    std::cout<<"Marker input contexts retain independent <250 ms emulated leases; COMPATIBLE means source/lifecycle compatible observations, not simultaneous samples, a physical gear or torque\n";
+    std::cout<<"Marker input contexts retain independent <250 ms emulated leases; COMPATIBLE and MIXED_BINDINGS identify source/lifecycle relationships, not simultaneous samples, a physical gear or torque\n";
     // Same mapping used by the actual MAME gearbox callback. Preserve even
     // unrecognized historical values; never invent a valid gear or shift.
     std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";

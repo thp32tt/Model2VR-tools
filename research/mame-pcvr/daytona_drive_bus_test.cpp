@@ -153,5 +153,26 @@ int main(){
         if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 51;
     if(std::fgets(line,sizeof(line),f)||heartbeat.Count()!=13||
        heartbeat.State()!=DaytonaTimelineState::ExitRecorded)return 52;
+    std::fclose(f);f=std::tmpfile();if(!f)return 53;
+    DaytonaDriveTimeline loss(f);
+    if(!loss.Record('A',0,128,2,0,0)||!loss.Record('A',1,32,2,0,0)||
+       !loss.Record('A',2,64,2,0,0)||!loss.Record('A',3,2,0,0,0)||
+       !loss.Record('A',3,0,3,0,1)||!loss.Record('A',3,0,3,0,2)||
+       !loss.Record('A',0,128,2,0,3)||!loss.Record('A',1,32,2,0,3)||
+       !loss.Record('A',2,64,2,0,3)||!loss.Record('A',3,0,3,0,4)||
+       !loss.Record('A',0,128,2,0,5)||!loss.Record('A',1,32,2,0,5)||
+       !loss.Record('A',2,64,2,0,5)||!loss.Record('A',3,2,0,0,5)||
+       !loss.Record('L',4,0,0,0,6))return 54;
+    std::rewind(f);
+    for(const char* row:{"M2DRIVETIMELINE4\tdaytona\n",
+        "1\t0\t0\tA\t0\t128\t2\n","2\t0\t0\tA\t1\t32\t2\n",
+        "3\t0\t0\tA\t2\t64\t2\n","4\t0\t0\tA\t3\t2\t0\n",
+        "5\t0\t1\tA\t3\t0\t3\n",
+        "6\t0\t3\tA\t0\t128\t2\n","7\t0\t3\tA\t1\t32\t2\n","8\t0\t3\tA\t2\t64\t2\n",
+        "9\t0\t4\tA\t3\t0\t3\n",
+        "10\t0\t5\tA\t0\t128\t2\n","11\t0\t5\tA\t1\t32\t2\n","12\t0\t5\tA\t2\t64\t2\n",
+        "13\t0\t5\tA\t3\t2\t0\n","14\t0\t6\tL\t4\t0\t0\n"})
+        if(!std::fgets(line,sizeof(line),f)||std::strcmp(line,row))return 55;
+    if(std::fgets(line,sizeof(line),f)||loss.Count()!=14)return 56;
     std::fclose(f);return 0;
 }
