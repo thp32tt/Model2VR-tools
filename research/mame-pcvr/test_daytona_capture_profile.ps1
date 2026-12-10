@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -162,6 +162,39 @@ try {
     try { $null=Get-SelectedCaptureId $idPath } catch { $rejected=$true }
     if (!$rejected) { throw 'Invalid UTF-8 profile identity admitted' }
     $log=Join-Path $root 'game-verbose.log'
+    $expectedResponse='DaytonaVR loaded input response: selected 2 1 0.5'
+    if ((Convert-DaytonaResponseDescriptor @($expectedResponse) 'selected') -cne $expectedResponse) { throw 'Valid response description changed' }
+    foreach ($badResponse in @('DaytonaVR loaded input response: native 2 1 0.5',
+        'DaytonaVR loaded input response: selected 2.5 1 0.5',
+        'DaytonaVR loaded input response: selected 2 1 0.49',
+        'DaytonaVR loaded input response: selected NaN 1 0.5',($expectedResponse+' extra'))) {
+        $rejected=$false
+        try { $null=Convert-DaytonaResponseDescriptor @($badResponse) 'selected' } catch { $rejected=$true }
+        if (!$rejected) { throw 'Invalid response description admitted' }
+    }
+    $rejected=$false
+    try { $null=Convert-DaytonaResponseDescriptor @($expectedResponse,$expectedResponse) 'selected' } catch { $rejected=$true }
+    if (!$rejected) { throw 'Duplicate preflight response description admitted' }
+    foreach ($case in @(
+        @{Lines=@('other',$expectedResponse);Status='AGREES_LOADED_EXPONENTS'},
+        @{Lines=@('other');Status='UNOBSERVED'},
+        @{Lines=@($expectedResponse,$expectedResponse);Status='AMBIGUOUS'},
+        @{Lines=@($expectedResponse.Replace('2 1 0.5','1 1 1'));Status='MISMATCH'},
+        @{Lines=@($expectedResponse.Replace('selected','native'));Status='MISMATCH'},
+        @{Lines=@($expectedResponse+' extra');Status='MISMATCH'}
+    )) {
+        [IO.File]::WriteAllText($log,(($case.Lines -join "`n")+"`n"),$utf8)
+        if ((Compare-DaytonaInputResponse $log 'complete' $expectedResponse 'selected') -cne $case.Status) { throw "Wrong response agreement: $($case.Status)" }
+        $exclusive=[IO.File]::Open($log,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
+        $exclusive.Dispose()
+    }
+    [IO.File]::WriteAllText($log,($expectedResponse+"`n"),$utf8)
+    if ((Compare-DaytonaInputResponse $log 'truncated' $expectedResponse 'selected') -cne 'LOG_INCOMPLETE') { throw 'Truncated response log admitted' }
+    [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
+    if ((Compare-DaytonaInputResponse $log 'complete' $expectedResponse 'selected') -cne 'LOG_INCOMPLETE') { throw 'Malformed UTF-8 response log admitted' }
+    $nativeResponse=$expectedResponse.Replace('selected','native')
+    [IO.File]::WriteAllText($log,($nativeResponse+"`n"),$utf8)
+    if ((Compare-DaytonaInputResponse $log 'complete' $nativeResponse 'native') -cne 'AGREES_LOADED_EXPONENTS') { throw 'Valid native response log rejected' }
     $header='DaytonaVR FFB capability: id_utf8_hex=4578616374204944 advertised=1 caps=0x00000100 sample_us=1000 resolution_us=1000 driver=1'
     $axis='DaytonaVR FFB axis: index=0 format_offset=0 actuator=1 object_type=0x00000001 flags=0x00000001 force_resolution_raw=100'
     $effect='DaytonaVR FFB effect: kind=constant advertised=1 type=0x00000001 static=0x00000000 dynamic=0x00000000'

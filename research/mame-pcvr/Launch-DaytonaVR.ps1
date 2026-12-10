@@ -47,6 +47,41 @@ function Convert-DaytonaWheelIdHex([string]$Hex) {
     if ($id -match '[\x00-\x1f\x7f]') { throw 'Wheel candidate identity contains a control byte.' }
     return $id
 }
+# Compare the actual immutable input profile load to the packaged parser's
+# preflight description. A matching line is metadata, never a hardware pass.
+function Convert-DaytonaResponseDescriptor([string[]]$Lines,[string]$Mode) {
+    if ($Mode -cnotin @('selected','native') -or $Lines.Count -ne 1) { throw 'Missing or ambiguous input response description.' }
+    $line=$Lines[0]
+    $m=[regex]::Match($line,'\ADaytonaVR loaded input response: (selected|native) ([012](?:\.[0-9]{1,17})?) ([012](?:\.[0-9]{1,17})?) ([012](?:\.[0-9]{1,17})?)\z')
+    if (!$m.Success -or $m.Groups[1].Value -cne $Mode) { throw 'Invalid input response description.' }
+    foreach ($i in 2..4) {
+        $v=[double]::Parse($m.Groups[$i].Value,[Globalization.CultureInfo]::InvariantCulture)
+        if ($v -lt 0.5 -or $v -gt 2) { throw 'Input response exponent out of range.' }
+    }
+    return $line
+}
+function Compare-DaytonaInputResponse([string]$Log,[string]$LogStatus,[string]$Expected,[string]$Mode) {
+    if ($LogStatus -cne 'complete') { return 'LOG_INCOMPLETE' }
+    $reader=$null
+    try {
+        $null=Convert-DaytonaResponseDescriptor @($Expected) $Mode
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 67108864) { return 'LOG_INCOMPLETE' }
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -gt 67108864) { return 'LOG_INCOMPLETE' }
+        $seen=$null
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.StartsWith('DaytonaVR loaded input response:',[StringComparison]::Ordinal)) { continue }
+            if ($null -ne $seen) { return 'AMBIGUOUS' }
+            $seen=$line
+        }
+        if ($null -eq $seen) { return 'UNOBSERVED' }
+        try { $null=Convert-DaytonaResponseDescriptor @($seen) $Mode } catch { return 'MISMATCH' }
+        if ($seen -cne $Expected) { return 'MISMATCH' }
+        return 'AGREES_LOADED_EXPONENTS'
+    } catch { return 'LOG_INCOMPLETE' }
+    finally { if ($null -ne $reader) { $reader.Dispose() } }
+}
 # The actual MAME exit notifier seals the single probe. Missing, duplicate,
 # malformed or truncated log evidence remains UNKNOWN, not a successful capture.
 function Get-DaytonaWheelTerminal([string]$Log,[string]$LogStatus) {
@@ -394,6 +429,9 @@ $managed=@(
 $saved=@{}
 $captureProfileHashes=@{}
 $selectedBinding=$null
+$responseExpected=$null
+$responseMode=$null
+$responseProfile=$null
 # Static profiles used for a capture are copied before starting the game.
 # Never silently report against a later edit of the operator's original.
 function Copy-CaptureProfile([string]$Source,[string]$Name) {
@@ -678,6 +716,18 @@ try {
             & $calibrator --validate-native $NativeInputProfile
             if ((Get-DaytonaNativeExit 'copied native input validation') -ne 0) { throw 'Copied native input profile failed validation. No game or VR session started.' }
         }
+        # Bind response metadata to the same copied profile used by the
+        # game. Do not use the later mutable original path or a second parser.
+        if ($WheelProfile -or $NativeInputProfile) {
+            $responseMode=if ($WheelProfile) { 'selected' } else { 'native' }
+            $responseProfile=if ($WheelProfile) { $WheelProfile } else { $NativeInputProfile }
+            $responseArg=if ($WheelProfile) { '--describe-response' } else { '--describe-native-response' }
+            $global:LASTEXITCODE=$null
+            $responseLines=@(& $calibrator $responseArg $responseProfile)
+            if ((Get-DaytonaNativeExit 'copied input response description') -ne 0) { throw 'Copied input response description failed. No game or VR session started.' }
+            $responseExpected=Convert-DaytonaResponseDescriptor $responseLines $responseMode
+            if (!(Test-CaptureProfile $responseProfile)) { throw 'Copied input response profile changed. No game or VR session started.' }
+        }
         if ($captureProfileHashes.Count -gt 0) {
             $captureProfileHashes.GetEnumerator() | Sort-Object Name |
                 ForEach-Object { "$($_.Value)  $([IO.Path]::GetFileName($_.Key))" } |
@@ -859,6 +909,17 @@ try {
                     $ffbRows | Set-Content -LiteralPath (Join-Path $CaptureDirectory $Name) -Encoding UTF8 -ErrorAction Stop
                 } else { Write-Warning "No complete read-only FFB capability observation for $Name." }
             } catch { Write-Warning "FFB capability report failed: $_" }
+        }
+        if ($responseExpected) {
+            try {
+                $responseStatus='PROFILE_CHANGED'
+                if (Test-CaptureProfile $responseProfile) {
+                    $responseStatus=Compare-DaytonaInputResponse (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status $responseExpected $responseMode
+                }
+                @("status=$responseStatus","expected=$responseExpected",'scope=loaded_exponents_only_not_live_admission_or_hardware_pass') |
+                    Set-Content -LiteralPath (Join-Path $CaptureDirectory 'input-response.txt') -Encoding UTF8 -ErrorAction Stop
+                if ($responseStatus -cne 'AGREES_LOADED_EXPONENTS') { Write-Warning "Input response metadata: $responseStatus; preserve log and profile." }
+            } catch { Write-Warning "Input response report unavailable: $_" }
         }
         $selectedId=$null
         $probeIsSelected=$null -ne $selectedBinding -and $WheelProbeId -and
