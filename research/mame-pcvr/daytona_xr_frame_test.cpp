@@ -463,6 +463,32 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1&&calls[2]==3&&calls[3]==10&&menu_tracking.gap_mm==64);
+    // The camera-free path now accepts the same original cabinet observation.
+    // It uploads and reuses only the menu image, never acquires game eyes;
+    // expiry and source loss replace the visible diagnostic independently.
+    auto preflight_wheel=DaytonaMenuWheelEmpty();preflight_wheel.state=DAYTONA_WHEEL_LIVE;
+    preflight_wheel.steering=128;preflight_wheel.gas=32;preflight_wheel.brake=224;
+    preflight_wheel.fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    preflight_wheel.gear_latch=2;preflight_wheel.gear_fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    const auto preflight_frame=[&](){
+        count=0;
+        return SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly;
+    };
+    using PreflightClock=DaytonaMenuWheelObservation::Clock;
+    menu.SetWheelTelemetry(preflight_wheel,PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1&&calls[3]==11&&calls[4]==12&&calls[5]==13);
+    menu.SetWheelTelemetry(preflight_wheel,PreflightClock::now());
+    CHECK(preflight_frame()&&count==4&&submitted==1);
+    preflight_wheel.gear_fresh_for_ns=1;
+    menu.SetWheelTelemetry(preflight_wheel,PreflightClock::now()-std::chrono::milliseconds(1));
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    CHECK(preflight_frame()&&count==4&&submitted==1);
+    auto preflight_lost=DaytonaMenuWheelEmpty();preflight_lost.state=DAYTONA_WHEEL_LOST;
+    menu.SetWheelTelemetry(preflight_lost,PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(DaytonaMenuWheelEmpty(),PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    CHECK(preflight_frame()&&count==4&&submitted==1);
     // Native WaitFrame timing alone updates the actual camera-free quad.
     // Nearby predictions with the same rounded Hz reuse the released image;
     // an invalid period clears the earlier rate instead of retaining it.

@@ -95,11 +95,12 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                         runtime.SetMenuSettingsStatus(settings_status);
                         if(!saved)std::cerr<<"DaytonaVR: display settings not saved; current session setting retained\n";
                     }
-                    // Read only on an eligible visible game menu; a missing or
-                    // contended observation replaces, rather than renews, old data.
+                    // Both camera-free and calibrated menus use the original
+                    // game-owned reader. Eligibility excludes terminal stop
+                    // before invoking the callback; no profile is needed.
                     const auto wheel_began=DaytonaMenuWheelObservation::Clock::now();
-                    runtime.SetMenuWheelTelemetry(menu.Visible()&&focused&&!exiting&&profile.has_value()?
-                        ObserveWheel():DaytonaMenuWheelEmpty(),wheel_began);
+                    runtime.SetMenuWheelTelemetry(DaytonaMenuWheelEligible(menu.Visible(),focused,
+                        exiting,stop_requested.load())?ObserveWheel():DaytonaMenuWheelEmpty(),wheel_began);
                     flat=menu.FlatTiles();visible=menu.Visible();
                 },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;

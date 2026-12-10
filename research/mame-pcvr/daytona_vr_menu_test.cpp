@@ -291,12 +291,20 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
         if(y<48||y>=62||x<410)CHECK(rate90[i]==ready[i]&&rate120[i]==ready[i]);
     }
+    for(unsigned mask=0;mask<16;++mask)
+        CHECK(DaytonaMenuWheelEligible(bool(mask&1),bool(mask&2),bool(mask&4),bool(mask&8))==(mask==3));
     auto wheel=DaytonaMenuWheelEmpty();
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
     wheel.state=DAYTONA_WHEEL_LIVE;wheel.steering=128;wheel.gas=32;wheel.brake=224;wheel.fresh_for_ns=100000000u;
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: LIVE ADC S128 G32 B224");
     const auto live_wheel=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
         DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
+    const auto preflight_live=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
+    const auto preflight_empty=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired);
+    CHECK(preflight_live!=preflight_empty);
+    for(std::size_t i=0;i<preflight_empty.size();++i)
+        if(i/(DaytonaMenuWidth*4)<241)CHECK(preflight_live[i]==preflight_empty[i]);
     DaytonaMenuWheelObservation observed;
     using WheelClock=DaytonaMenuWheelObservation::Clock;
     const auto at=WheelClock::time_point{}+std::chrono::seconds(1);

@@ -116,6 +116,11 @@ public:
         return visible;
     }
 };
+// Diagnostic-only admission shared by the two XR modes. A camera
+// profile is deliberately not part of the input owner's contract.
+inline constexpr bool DaytonaMenuWheelEligible(bool visible,bool focused,bool exiting,bool stopped) noexcept {
+    return visible&&focused&&!exiting&&!stopped;
+}
 inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
     if(!DaytonaMenuWheelValid(w))return "WHEEL: NOT OBSERVED";
     switch(w.state){

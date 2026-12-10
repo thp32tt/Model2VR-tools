@@ -97,6 +97,9 @@ public:
                 }
                 // Never arm the MAME producer or resolve game publication
                 // entrypoints for this explicitly settings-only session.
+                // The original game still owns DirectInput; expose only its
+                // existing read-only cabinet observations, not a second owner.
+                RegisterWheelReader();
                 std::cerr<<"DaytonaVR: menu-only XR startup requested; F11, no game projection\n";
                 return true;
             }
