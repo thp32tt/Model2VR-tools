@@ -343,6 +343,14 @@ int main(){
     native_adc.steering=128;native_adc.gas=224;CHECK(DaytonaMenuWheelValid(native_adc));
     CHECK(DaytonaMenuWheelLabel(native_adc)=="WHEEL: CAL ADC S128 G224 B32 LAST GEAR 4");
     native_adc.fresh_for_ns=0;CHECK(!DaytonaMenuWheelValid(native_adc));
+    auto native_rejected=DaytonaMenuWheelEmpty();native_rejected.state=DAYTONA_WHEEL_NATIVE_CAL_INVALID;
+    native_rejected.fresh_for_ns=50000000u;native_rejected.gear_latch=2;native_rejected.gear_fresh_for_ns=100000000u;
+    CHECK(DaytonaMenuWheelValid(native_rejected)&&DaytonaMenuWheelLabel(native_rejected)=="WHEEL: NATIVE CAL INVALID LAST GEAR 1");
+    observed.Observe(native_rejected,at);
+    CHECK(observed.Current(at+std::chrono::milliseconds(49)).state==DAYTONA_WHEEL_NATIVE_CAL_INVALID);
+    CHECK(observed.Current(at+std::chrono::milliseconds(50)).state==DAYTONA_WHEEL_NATIVE&&
+        observed.Current(at+std::chrono::milliseconds(50)).gear_latch==2);
+    native_rejected.steering=128;CHECK(!DaytonaMenuWheelValid(native_rejected));
     auto renewed=wheel;renewed.fresh_for_ns=200000000u;
     CHECK(DaytonaMenuWheelEqual(wheel,renewed));
     CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0,0,0}));

@@ -21,11 +21,19 @@ private:
     std::array<Clock::time_point,3> adc_at_{};
     std::array<uint32_t,3> adc_{};
     unsigned adc_mask_=0,adc_source_=0;
-    bool suspended_=false,finished_=false;
-    void ClearAdc() noexcept {adc_mask_=0;}
+    bool suspended_=false,finished_=false,adc_rejected_=false;
+    Clock::time_point rejected_at_{};
+    void ClearAdc() noexcept {adc_mask_=0;adc_rejected_=false;}
     void PreviewAdc(Clock::time_point now,DaytonaBridgeWheelTelemetry& out) const noexcept {
-        if(adc_mask_!=7)return;
         const auto limit=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
+        if(adc_rejected_){
+            if(now<rejected_at_||now-rejected_at_>=limit)return;
+            const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(limit-(now-rejected_at_)).count();
+            if(ns<=0)return;
+            out.state=DAYTONA_WHEEL_NATIVE_CAL_INVALID;out.fresh_for_ns=static_cast<uint32_t>(ns);
+            return;
+        }
+        if(adc_mask_!=7)return;
         auto remaining=limit;
         for(auto stamp:adc_at_){
             if(now<stamp||now-stamp>=limit)return;
@@ -59,7 +67,16 @@ public:
         try {
             std::lock_guard<std::mutex> lock(mutex_);
             if(suspended_||finished_)return;
-            if(channel>=3||source>1||value>255||(source==1&&(value<32||value>224))){ClearAdc();return;}
+            if(channel>=3||value>255){ClearAdc();return;}
+            if(source==3){
+                // This method is called only from the native ADC branch:
+                // source 3 here is the actual invalid native calibration.
+                if(adc_rejected_&&observed<rejected_at_){ClearAdc();return;}
+                for(unsigned i=0;i<3;++i)if((adc_mask_&(1u<<i))&&observed<adc_at_[i]){ClearAdc();return;}
+                ClearAdc();adc_rejected_=true;rejected_at_=observed;return;
+            }
+            if(source>1||(source==1&&(value<32||value>224))){ClearAdc();return;}
+            if(adc_rejected_){const bool rewind=observed<rejected_at_;ClearAdc();if(rewind)return;}
             if(adc_mask_&&source!=adc_source_)ClearAdc();
             for(unsigned i=0;i<3;++i)if((adc_mask_&(1u<<i))&&observed<adc_at_[i]){ClearAdc();return;}
             adc_source_=source;adc_[channel]=value;adc_at_[channel]=observed;adc_mask_|=1u<<channel;
@@ -75,26 +92,27 @@ public:
             mode_=sample.mode;generation_=sample.generation;observed_=observed;
         }catch(...){}
     }
-    void Preview(const SelectedWheelSample& sample,Clock::time_point now,DaytonaBridgeWheelTelemetry& out) {
+    bool Preview(const SelectedWheelSample& sample,Clock::time_point now,DaytonaBridgeWheelTelemetry& out) {
         std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
-        if(!lock.owns_lock())return;
+        if(!lock.owns_lock())return false;
         if(suspended_||finished_){
             // A selected sample can still be fresh between the emulation
             // boundary and the provider's revocation. Never expose it then.
             out.state=finished_?DAYTONA_WHEEL_FINISHED:DAYTONA_WHEEL_PAUSED;
-            return;
+            return true;
         }
         if(sample.mode==SelectedWheelMode::Native)PreviewAdc(now,out);
         if(!latch_||sample.mode!=mode_||
            (sample.mode!=SelectedWheelMode::Native&&
             (sample.mode!=SelectedWheelMode::Explicit||!sample.fresh))||
-           sample.generation!=generation_||now<observed_)return;
+           sample.generation!=generation_||now<observed_)return true;
         const auto age=now-observed_;
         const auto limit=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
-        if(age>=limit)return;
+        if(age>=limit)return true;
         const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(limit-age).count();
-        if(ns<=0)return;
+        if(ns<=0)return true;
         out.gear_latch=latch_;out.gear_fresh_for_ns=static_cast<uint32_t>(ns);
+        return true;
     }
 };
 inline DaytonaCommittedGearEvidence& DaytonaCommittedGear(){static DaytonaCommittedGearEvidence gear;return gear;}
@@ -125,14 +143,14 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
     *out={sizeof(*out),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
     // The production clock is sampled by TryPreviewCabinet under its lock.
     // Do not sample before a concurrent provider poll has been admitted.
-    struct GearPreview {DaytonaCommittedGearEvidence* gear;DaytonaBridgeWheelTelemetry value{};};
+    struct GearPreview {DaytonaCommittedGearEvidence* gear;DaytonaBridgeWheelTelemetry value{};bool admitted=true;};
     GearPreview preview{gear,{}};
     SelectedWheelSample sample;SelectedWheelState::Clock::duration remaining{};
     if(!selected.TryPreviewCabinet(sample,now,&remaining,
         [](void* context,const SelectedWheelSample& s,SelectedWheelState::Clock::time_point stamp){
             auto& p=*static_cast<GearPreview*>(context);
-            if(p.gear)p.gear->Preview(s,stamp,p.value);
-        },&preview))return false;
+            if(p.gear)p.admitted=p.gear->Preview(s,stamp,p.value);
+        },&preview)||!preview.admitted)return false;
     if(sample.mode==SelectedWheelMode::Native){
         out->state=preview.value.state?preview.value.state:static_cast<uint32_t>(DAYTONA_WHEEL_NATIVE);
         out->steering=preview.value.steering;out->gas=preview.value.gas;out->brake=preview.value.brake;

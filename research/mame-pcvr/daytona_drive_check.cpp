@@ -187,6 +187,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     struct CabinetOccurrence {std::uint64_t command_row;Observation sample;EmulatedOffset offset;};
     std::vector<CabinetOccurrence> cabinet_occurrences;
     std::vector<Observation> gear_reads; // actual committed A3 only, bounded by trace limit
+    // A0/A1/A2 last-read sets are not simultaneous samples. Retain exact
+    // row identities and span using the emulated clock, not the F11 host clock.
+    struct AdcSet {std::array<Observation,3> channel;EmulatedOffset span;};
+    std::vector<AdcSet> adc_sets;
+    std::array<Observation,3> adc_last{};
+    unsigned adc_mask=0,adc_source=0;
     // Latest actual cabinet observation before each command, not a held
     // state. At most four records per command; clear at every lifecycle.
     std::array<Observation,4> prior_cabinet{};
@@ -253,7 +259,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
         // not conflated with actual emitted port/CNT callbacks.
-        if(kind=='L'){close_command('L',id);prior_seen.fill(false);}
+        if(kind=='L'){close_command('L',id);prior_seen.fill(false);adc_mask=0;}
         else if(kind=='C'){
             close_command('C',id);current_command=value;command_start=observation;++command_counts[value];
             for(unsigned k=0;k<prior_seen.size();++k)
@@ -281,6 +287,23 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         }
         if(kind=='A'){
             if(channel==3)gear_reads.push_back(observation);
+            else {
+                // Reject safe-neutral source or out-of-contract calibrated
+                // values rather than presenting them as measured axes.
+                if(source>2||(source!=0&&(value<32||value>224)))adc_mask=0;
+                else {
+                    if(adc_mask&&adc_source!=source)adc_mask=0;
+                    adc_source=source;adc_last[channel]=observation;adc_mask|=1u<<channel;
+                    if(adc_mask==7){
+                        const auto& oldest=*std::min_element(adc_last.begin(),adc_last.end(),
+                            [](const auto& a,const auto& b){return a.id<b.id;});
+                        const auto span=Offset(oldest,observation);
+                        // Strictly below 250 ms in EMULATED time. This is
+                        // not equivalent to the renderer's wall-clock lease.
+                        if(span<EmulatedOffset{0,250000000000000000LL})adc_sets.push_back({adc_last,span});
+                    }
+                }
+            }
             prior_cabinet[channel]=observation;prior_seen[channel]=true;
             if(current_command!=unknown_command)
                 cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
@@ -394,6 +417,16 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.value<<'\t'<<entry.sample.source
                  <<'\t'<<entry.age.first<<'\t'<<entry.age.second<<'\n';
     std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
+    std::cout<<"cabinet_adc_set_index\\tcompleted_row\\tepoch\\tsource\\tsteer_row\\tgas_row\\tbrake_row\\tsteering\\tgas\\tbrake\\tspan_sec\\tspan_atto\\n";
+    for(const auto& set:adc_sets){
+        const auto& a=set.channel;
+        const auto completed=std::max({a[0].id,a[1].id,a[2].id});
+        std::cout<<"cabinet_adc_set\\t"<<completed<<'\\t'<<a[0].epoch<<'\\t'<<a[0].source
+                 <<'\\t'<<a[0].id<<'\\t'<<a[1].id<<'\\t'<<a[2].id
+                 <<'\\t'<<a[0].value<<'\\t'<<a[1].value<<'\\t'<<a[2].value
+                 <<'\\t'<<set.span.first<<'\\t'<<set.span.second<<'\\n';
+    }
+    std::cout<<"ADC sets use last committed A0/A1/A2 rows of one source and lifecycle, span <250 ms EMULATED; not simultaneous samples, F11 host-clock admission or motor evidence\\n";
     // Same mapping used by the actual MAME gearbox callback. Preserve even
     // unrecognized historical values; never invent a valid gear or shift.
     std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";

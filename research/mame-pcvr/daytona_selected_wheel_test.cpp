@@ -110,9 +110,19 @@ int main(){
         gear.PublishNativeAdc(2,32,0,ms(674));
         gear.Publish(native_read,2,ms(674));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(675),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_ADC&&w.gear_latch==3);
+        gear.PublishNativeAdc(0,128,3,ms(676)); // actual invalid native calibration
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(677),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_CAL_INVALID&&
+            w.fresh_for_ns==249000000u&&w.gear_latch==3&&!w.steering&&!w.gas&&!w.brake);
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(926),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.fresh_for_ns);
+        gear.PublishNativeAdc(0,128,3,ms(927));
+        gear.PublishNativeAdc(1,32,0,ms(928));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(929),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(0,128,0,ms(930));
+        gear.PublishNativeAdc(2,32,0,ms(931));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(932),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_ADC);
         gear.Finish();gear.Clear();gear.SetSuspended(false);
-        gear.Publish(native_read,4,ms(676));
-        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(677),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);
+        gear.Publish(native_read,4,ms(933));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(934),&gear)&&w.state==DAYTONA_WHEEL_FINISHED&&!w.gear_latch&&!w.fresh_for_ns);
         w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }

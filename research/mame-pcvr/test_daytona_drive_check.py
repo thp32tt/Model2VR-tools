@@ -59,6 +59,28 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [line for line in run(pairs).splitlines() if line.startswith(b"gear_latch_pair\t")] == [
         b"gear_latch_pair\t1\t3\t1\t2\t1\t1\t0\t3",
     ]
+    adc = ("M2DRIVETIMELINE4\tdaytona\n"
+           "1\t0\t900000000000000000\tA\t0\t0\t0\n"
+           "2\t1\t0\tA\t1\t255\t0\n"
+           "3\t1\t1\tA\t2\t32\t0\n"
+           "4\t1\t150000000000000000\tA\t2\t64\t0\n" # exact 250 ms, no set
+           "5\t1\t150000000000000001\tA\t0\t128\t0\n"
+           "6\t1\t150000000000000002\tA\t1\t32\t1\n" # source change
+           "7\t1\t150000000000000003\tA\t0\t128\t1\n"
+           "8\t1\t150000000000000004\tA\t2\t224\t1\n"
+           "9\t1\t150000000000000005\tA\t2\t32\t3\n" # safe neutral breaks set
+           "10\t1\t150000000000000006\tA\t2\t32\t1\n"
+           "11\t1\t150000000000000007\tL\t0\t0\t0\n"
+           "12\t1\t150000000000000007\tL\t1\t0\t0\n"
+           "13\t1\t150000000000000008\tA\t0\t128\t1\n"
+           "14\t1\t150000000000000009\tA\t1\t32\t1\n"
+           "15\t1\t150000000000000010\tA\t2\t255\t1\n") # invalid calibrated
+    assert [line for line in run(adc).splitlines() if line.startswith(b"cabinet_adc_set\t")] == [
+        b"cabinet_adc_set\t3\t1\t0\t1\t2\t3\t0\t255\t32\t0\t100000000000000001",
+        b"cabinet_adc_set\t5\t1\t0\t5\t2\t4\t128\t255\t64\t0\t150000000000000001",
+        b"cabinet_adc_set\t8\t1\t1\t7\t6\t8\t128\t32\t224\t0\t2",
+    ]
+    assert b"cabinet_adc_set\t" not in run(v3)
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

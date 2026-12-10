@@ -85,11 +85,12 @@ enum {
     DAYTONA_WHEEL_MAPPING_REJECTED=14, DAYTONA_WHEEL_REARM=15,
     DAYTONA_WHEEL_JOURNAL_OVERFLOW=16,
     /* Actual native main-board reads, not DirectInput/device admission. */
-    DAYTONA_WHEEL_NATIVE_ADC=17, DAYTONA_WHEEL_CALIBRATED_ADC=18
+    DAYTONA_WHEEL_NATIVE_ADC=17, DAYTONA_WHEEL_CALIBRATED_ADC=18,
+    DAYTONA_WHEEL_NATIVE_CAL_INVALID=19
 };
 typedef struct DaytonaBridgeWheelTelemetry {
     uint32_t size,version,state,rearm_mask,steering,gas,brake;
-    /* Remaining source lifetime under the host lock; zero without ADC evidence. */
+    /* Remaining ADC or native calibration-rejection evidence lifetime. */
     uint32_t fresh_for_ns;
     /* 0 unknown, 1 neutral, 2..5 first..fourth; independent remaining life.
      * Native states may report a committed gear independently of ADC. */

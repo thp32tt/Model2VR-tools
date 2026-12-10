@@ -77,11 +77,14 @@ inline constexpr DaytonaBridgeWheelTelemetry DaytonaMenuWheelEmpty() noexcept {
     return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
 }
 inline constexpr bool DaytonaMenuNativeAdc(uint32_t state) noexcept {
-    return state==DAYTONA_WHEEL_NATIVE_ADC||state==DAYTONA_WHEEL_CALIBRATED_ADC;
+    return state==DAYTONA_WHEEL_NATIVE_ADC||state==DAYTONA_WHEEL_CALIBRATED_ADC||state==DAYTONA_WHEEL_NATIVE_CAL_INVALID;
 }
 inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w) noexcept {
-    if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_CALIBRATED_ADC)return false;
+    if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_NATIVE_CAL_INVALID)return false;
     if(w.gear_latch>5||(w.gear_latch?(!w.gear_fresh_for_ns||w.gear_fresh_for_ns>DAYTONA_WHEEL_MAX_FRESH_NS):w.gear_fresh_for_ns!=0))return false;
+    if(w.state==DAYTONA_WHEEL_NATIVE_CAL_INVALID)
+        return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
+            !w.steering&&!w.gas&&!w.brake;
     if(w.state==DAYTONA_WHEEL_NATIVE_ADC)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
             w.steering<=255&&w.gas<=255&&w.brake<=255;
@@ -138,6 +141,8 @@ inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
     case DAYTONA_WHEEL_NATIVE:return w.gear_latch?
         "WHEEL: NATIVE ADC UNKNOWN LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):
         "WHEEL: NATIVE INPUT - NOT OBSERVED";
+    case DAYTONA_WHEEL_NATIVE_CAL_INVALID:return "WHEEL: NATIVE CAL INVALID"+
+        (w.gear_latch?" LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):std::string{});
     case DAYTONA_WHEEL_NATIVE_ADC:
     case DAYTONA_WHEEL_CALIBRATED_ADC:
     case DAYTONA_WHEEL_LIVE:return std::string(w.state==DAYTONA_WHEEL_NATIVE_ADC?"WHEEL: NATIVE ADC S":
