@@ -16,6 +16,11 @@ inline std::uint8_t DaytonaGearStep(std::uint8_t buttons, std::uint8_t current,
     if(paddles==0x20&&rising==0x20&&current>0)return current-1;
     return current;
 }
+// Exact inverse of MAME 0.289 daytona_gearbox_r's {0,2,1,6,5}.
+// This decodes a recorded callback value, never a physical switch level.
+inline constexpr int DaytonaGearFromCabinetCode(unsigned code) noexcept {
+    switch(code){case 0:return 0;case 2:return 1;case 1:return 2;case 6:return 3;case 5:return 4;default:return -1;}
+}
 // Require an observed release while eligible, so focus/session loss or a
 // held shortcut during startup cannot cause an unexpected recenter.
 class DaytonaRecenterKey {

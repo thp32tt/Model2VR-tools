@@ -691,6 +691,21 @@ int main(){
     menu.SetWheelTelemetry(wheel,WheelClock::now()-std::chrono::seconds(1));
     CHECK(wheel_frame()&&count==7&&submitted==1);
     CHECK(wheel_frame()&&count==4&&submitted==1);
+    // Gear-only expiry keeps the ADC observation, but the released image
+    // must be replaced rather than displaying an expired gear latch.
+    auto gear_wheel=wheel;gear_wheel.gear_latch=5;gear_wheel.gear_fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    menu.SetWheelTelemetry(gear_wheel,WheelClock::now());
+    CHECK(wheel_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(gear_wheel,WheelClock::now());
+    CHECK(wheel_frame()&&count==4&&submitted==1);
+    gear_wheel.gear_fresh_for_ns=1;
+    menu.SetWheelTelemetry(gear_wheel,WheelClock::now()-std::chrono::milliseconds(1));
+    CHECK(wheel_frame()&&count==7&&submitted==1);
+    CHECK(wheel_frame()&&count==4&&submitted==1);
+    // Restore the unobserved row so the following release-boundary fixture
+    // still performs a new image acquisition rather than a cache hit.
+    menu.SetWheelTelemetry(DaytonaMenuWheelEmpty(),WheelClock::now());
+    CHECK(wheel_frame()&&count==7&&submitted==1);
     // Last-call expiry after release must not submit a stale live quad.
     menu.SetWheelTelemetry(wheel,WheelClock::now());
     expire_wheel_at_end_health=&menu;menu_release_health_checks=0;count=0;quad_submitted=true;

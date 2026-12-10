@@ -28,6 +28,23 @@ with tempfile.TemporaryDirectory() as tmp:
         assert rows[:4] == [b"3\t1\t1\t1\tO\t64\t9\t0", b"4\t1\t1\t1\tT\t66\t1\t0",
                             b"5\t2\t0\t0\tL\t3\t0\t0", b"6\t2\t0\t0\tA\t0\t128\t2"]
         assert len(rows) == 5 and rows[-1].startswith(b"Raw emulated")
+    gears = ("M2DRIVETIMELINE4\tdaytona\n"
+             "1\t1\t0\tA\t3\t0\t3\n2\t1\t0\tA\t3\t2\t2\n"
+             "3\t1\t0\tA\t3\t1\t0\n4\t1\t0\tA\t3\t6\t2\n"
+             "5\t1\t0\tA\t3\t5\t2\n6\t1\t0\tA\t3\t7\t2\n"
+             "7\t1\t0\tA\t3\t5\t3\n8\t0\t0\tL\t3\t0\t0\n"
+             "9\t0\t0\tA\t0\t128\t2\n10\t0\t0\tA\t3\t0\t0\n")
+    assert [line for line in run(gears).splitlines() if line.startswith(b"gear_latch_read\t")] == [
+        b"gear_latch_read\t1\t1\t1\t0\t0\t3\tN\tSAFE_NEUTRAL",
+        b"gear_latch_read\t2\t1\t1\t0\t2\t2\t1\tSELECTED",
+        b"gear_latch_read\t3\t1\t1\t0\t1\t0\t2\tNATIVE",
+        b"gear_latch_read\t4\t1\t1\t0\t6\t2\t3\tSELECTED",
+        b"gear_latch_read\t5\t1\t1\t0\t5\t2\t4\tSELECTED",
+        b"gear_latch_read\t6\t1\t1\t0\t7\t2\tUNKNOWN\tUNRECOGNIZED",
+        b"gear_latch_read\t7\t1\t1\t0\t5\t3\tUNKNOWN\tUNRECOGNIZED",
+        b"gear_latch_read\t10\t2\t0\t0\t0\t0\tN\tNATIVE",
+    ]
+    assert not any(line.startswith(b"gear_latch_read\t") for line in run(v3).splitlines())
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
         "7\t0\t1\tV\t4\t0\t0\n8\t0\t1\tL\t3\t0\t0\n9\t0\t1\tV\t8\t0\t0\n10\t0\t2\tL\t4\t0\t0\n")
     assert b"camera_parse\trow\tepoch\tsec\tatto\n4\t7\t2\t0\t1\n8\t9\t3\t0\t1" in run(v4).replace(b"\r\n",b"\n")

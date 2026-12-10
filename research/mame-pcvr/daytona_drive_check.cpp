@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_drive_bus.hpp"
+#include "daytona_cabinet_controls.hpp"
 #include <charconv>
 #include <algorithm>
 #include <iostream>
@@ -185,6 +186,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // Keep the original row, channel and source under the open command only.
     struct CabinetOccurrence {std::uint64_t command_row;Observation sample;EmulatedOffset offset;};
     std::vector<CabinetOccurrence> cabinet_occurrences;
+    std::vector<Observation> gear_reads; // actual committed A3 only, bounded by trace limit
     // Latest actual cabinet observation before each command, not a held
     // state. At most four records per command; clear at every lifecycle.
     std::array<Observation,4> prior_cabinet{};
@@ -278,6 +280,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             }
         }
         if(kind=='A'){
+            if(channel==3)gear_reads.push_back(observation);
             prior_cabinet[channel]=observation;prior_seen[channel]=true;
             if(current_command!=unknown_command)
                 cabinet_occurrences.push_back({command_start.id,observation,Offset(command_start,observation)});
@@ -391,6 +394,20 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<entry.sample.channel<<'\t'<<entry.sample.value<<'\t'<<entry.sample.source
                  <<'\t'<<entry.age.first<<'\t'<<entry.age.second<<'\n';
     std::cout<<"Cabinet rows are recorded input observations only; absent rows are unknown, not inferred held values or motor responses\n";
+    // Same mapping used by the actual MAME gearbox callback. Preserve even
+    // unrecognized historical values; never invent a valid gear or shift.
+    std::cout<<"gear_latch_read_index\trow\tepoch\tsec\tatto\tencoded\tsource\tgear\tstatus\n";
+    for(const auto& o:gear_reads){
+        const int gear=DaytonaGearFromCabinetCode(o.value);
+        const bool valid=gear>=0&&(o.source==0||o.source==2||(o.source==3&&gear==0));
+        std::cout<<"gear_latch_read\t"<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto
+                 <<'\t'<<o.value<<'\t'<<o.source<<'\t';
+        if(valid)std::cout<<(gear?std::to_string(gear):"N")<<'\t'
+                           <<(o.source==0?"NATIVE":o.source==2?"SELECTED":"SAFE_NEUTRAL");
+        else std::cout<<"UNKNOWN\tUNRECOGNIZED";
+        std::cout<<'\n';
+    }
+    std::cout<<"Gear reads are recorded callback results, not physical shifter positions, inferred transitions or FFB\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;
