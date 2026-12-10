@@ -16,6 +16,16 @@ DaytonaSceneMailbox box;
 std::thread worker;
 std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
 std::atomic<bool> stop_requested{false};
+std::atomic<DaytonaBridgeWheelRead> wheel_reader{nullptr};
+DaytonaBridgeWheelTelemetry ObserveWheel() noexcept {
+    DaytonaBridgeWheelTelemetry sample{sizeof(sample),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0};
+    const auto read=wheel_reader.load();
+    if(read&&!stop_requested.load()){
+        try{if(read(&sample)==1&&!stop_requested.load()&&DaytonaMenuWheelValid(sample))return sample;}
+        catch(...){}
+    }
+    return DaytonaMenuWheelEmpty();
+}
 void Run(std::optional<DaytonaViewProfile> profile) noexcept {
     try{
         DaytonaXrRuntime runtime(box);
@@ -85,6 +95,10 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
                         runtime.SetMenuSettingsStatus(settings_status);
                         if(!saved)std::cerr<<"DaytonaVR: display settings not saved; current session setting retained\n";
                     }
+                    // Read only on an eligible visible game menu; a missing or
+                    // contended observation replaces, rather than renews, old data.
+                    runtime.SetMenuWheelTelemetry(menu.Visible()&&focused&&!exiting&&profile.has_value()?
+                        ObserveWheel():DaytonaMenuWheelEmpty());
                     flat=menu.FlatTiles();visible=menu.Visible();
                 },&stop_requested);
             if(tick==DaytonaRuntimeTick::Exit)break;
@@ -107,11 +121,13 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
 // inside Tick and drains its own session. Repeated requests are harmless.
 void RequestWorkerStop(){
     stop_requested.store(true);
+    wheel_reader.store(nullptr);
     box.DisableSubscriptions();
 }
 int StartWorker(std::optional<DaytonaViewProfile> profile){
     std::lock_guard<std::mutex> guard(lifecycle);
     if(worker.joinable())return 0;
+    wheel_reader.store(nullptr);
     if(profile)box.EnableSubscriptions();
     else box.DisableSubscriptions();
     stop_requested.store(false);status.store(DAYTONA_BRIDGE_STARTING);
@@ -172,6 +188,15 @@ extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublishEpoch(c
 // An older, unmatched EXE cannot prove which XR session owned its capture.
 // Preserve the export for ABI discovery but reject untagged publication.
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRPublish(const DaytonaBridgeFrame*){return 0;}
+extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRSetWheelReader(DaytonaBridgeWheelRead read){
+    std::lock_guard<std::mutex> guard(lifecycle);
+    if(!read){wheel_reader.store(nullptr);return 1;}
+    const auto current=status.load();
+    if(!worker.joinable()||stop_requested.load()||current==DAYTONA_BRIDGE_STOPPED||current==DAYTONA_BRIDGE_ERROR)return 0;
+    wheel_reader.store(read);
+    if(stop_requested.load()){wheel_reader.store(nullptr);return 0;}
+    return 1;
+}
 extern "C" __declspec(dllexport) int DAYTONA_BRIDGE_CALL DaytonaVRStatus(){return status.load();}
 extern "C" __declspec(dllexport) void DAYTONA_BRIDGE_CALL DaytonaVRInvalidate(){
     // Same synchronous MAME owner as Publish. XR consumers only hold leases.

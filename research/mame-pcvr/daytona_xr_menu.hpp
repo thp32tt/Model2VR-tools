@@ -81,6 +81,7 @@ class DaytonaXrMenu {
     DaytonaMenuRecenterStatus uploaded_recenter_=DaytonaMenuRecenterStatus::Unavailable;
     DaytonaMenuTracking uploaded_tracking_{};
     unsigned uploaded_predicted_hz_=0;
+    DaytonaBridgeWheelTelemetry wheel_=DaytonaMenuWheelEmpty(),uploaded_wheel_=DaytonaMenuWheelEmpty();
     void Describe(XrCompositionLayerQuad& layer) const noexcept {
         layer={XR_TYPE_COMPOSITION_LAYER_QUAD};
         layer.space=view_;layer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
@@ -93,6 +94,7 @@ class DaytonaXrMenu {
 public:
     DaytonaXrMenu()=default;
     void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
+    void SetWheelTelemetry(DaytonaBridgeWheelTelemetry wheel) noexcept {wheel_=DaytonaMenuWheelValid(wheel)?wheel:DaytonaMenuWheelEmpty();}
     // Size is both quad metadata and its visible current setting. Reupload
     // only when the actual preference changes; never submit stale size text.
     void SetSize(DaytonaMenuSize size) noexcept {if(DaytonaValidMenuSize(size))size_=size;}
@@ -172,12 +174,12 @@ public:
         const auto cancelled=[&](){return stop_requested&&stop_requested->load();};
         if(!healthy())return DaytonaMenuFrameResult::SessionError;
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz){
+        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel_)){
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz);
+            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz,wheel_);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -211,12 +213,13 @@ public:
         if(release(chain_,&ri)!=XR_SUCCESS)ok=false;
         if(!ok||!healthy())return DaytonaMenuFrameResult::SessionError;
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
-        uploaded_=true;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;uploaded_wheel_=wheel_;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
         chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;graphics_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
         size_=DaytonaMenuSize::Standard;opacity_=DaytonaForegroundOpacity::Full;
+        wheel_=uploaded_wheel_=DaytonaMenuWheelEmpty();
     }
 };
 }

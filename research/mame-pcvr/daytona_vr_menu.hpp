@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include "daytona_bridge_abi.h"
 #include <array>
 #include <cstdint>
 #include <string>
@@ -69,6 +70,51 @@ inline std::string DaytonaGameTrackingLabel(DaytonaMenuTracking tracking){
     if(tracking.status==DaytonaMenuTrackingStatus::Unavailable||tracking.status==DaytonaMenuTrackingStatus::Tracked)
         return "XR: UNTRACKED";
     return {};
+}
+// Display only: validate the entire additive EXE/DLL value before using it.
+inline constexpr DaytonaBridgeWheelTelemetry DaytonaMenuWheelEmpty() noexcept {
+    return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0};
+}
+inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w) noexcept {
+    if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_JOURNAL_OVERFLOW)return false;
+    if(w.state==DAYTONA_WHEEL_LIVE)
+        return !w.rearm_mask&&w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
+    return !w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
+        w.rearm_mask&&!(w.rearm_mask&~31u):!w.rearm_mask);
+}
+inline constexpr bool DaytonaMenuWheelEqual(const DaytonaBridgeWheelTelemetry& a,const DaytonaBridgeWheelTelemetry& b) noexcept {
+    return a.size==b.size&&a.version==b.version&&a.state==b.state&&a.rearm_mask==b.rearm_mask&&
+        a.steering==b.steering&&a.gas==b.gas&&a.brake==b.brake;
+}
+inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
+    if(!DaytonaMenuWheelValid(w))return "WHEEL: NOT OBSERVED";
+    switch(w.state){
+    case DAYTONA_WHEEL_NATIVE:return "WHEEL: NATIVE INPUT - NOT OBSERVED";
+    case DAYTONA_WHEEL_LIVE:return "WHEEL: LIVE ADC S"+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake);
+    case DAYTONA_WHEEL_WAITING:return "WHEEL: WAITING";
+    case DAYTONA_WHEEL_INVALID:return "WHEEL: INVALID PROFILE";
+    case DAYTONA_WHEEL_LOST:return "WHEEL: DEVICE LOST";
+    case DAYTONA_WHEEL_PAUSED:return "WHEEL: PAUSED";
+    case DAYTONA_WHEEL_PROVIDER_CLOSED:return "WHEEL: PROVIDER CLOSED";
+    case DAYTONA_WHEEL_RESET:return "WHEEL: RESET";
+    case DAYTONA_WHEEL_FINISHED:return "WHEEL: FINISHED";
+    case DAYTONA_WHEEL_SAMPLE_EXPIRED:return "WHEEL: SAMPLE EXPIRED";
+    case DAYTONA_WHEEL_GEAR_EXPIRED:return "WHEEL: GEAR JOURNAL EXPIRED";
+    case DAYTONA_WHEEL_POLL_REJECTED:return "WHEEL: POLL REJECTED";
+    case DAYTONA_WHEEL_CAPABILITY_CHANGED:return "WHEEL: CAPABILITY CHANGED";
+    case DAYTONA_WHEEL_MAPPING_REJECTED:return "WHEEL: MAPPING REJECTED";
+    case DAYTONA_WHEEL_JOURNAL_OVERFLOW:return "WHEEL: JOURNAL OVERFLOW";
+    case DAYTONA_WHEEL_REARM:{
+        std::string result="WHEEL: REARM";
+        if(w.rearm_mask&1)result+=" PADDLE";
+        if(w.rearm_mask&2)result+=" STEER";
+        if(w.rearm_mask&4)result+=" GAS";
+        if(w.rearm_mask&8)result+=" BRAKE";
+        if(w.rearm_mask&16)result+=" SHIFT";
+        return result;
+    }
+    default:return "WHEEL: NOT OBSERVED";
+    }
 }
 // OpenXR predictedDisplayPeriod is a runtime prediction, not measured
 // game FPS, delivered frames, or an independently measured panel refresh.
@@ -229,7 +275,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     DaytonaMenuRecenterStatus recenter=DaytonaMenuRecenterStatus::Unavailable,
     DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
     DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
-    DaytonaMenuSize size=DaytonaMenuSize::Standard,unsigned predicted_hz=0){
+    DaytonaMenuSize size=DaytonaMenuSize::Standard,unsigned predicted_hz=0,
+    DaytonaBridgeWheelTelemetry wheel=DaytonaMenuWheelEmpty()){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -272,6 +319,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     if(!preflight)
         text(DaytonaGameTrackingLabel(tracking),424,226,2,
             tracking.status==DaytonaMenuTrackingStatus::Tracked&&tracking.gap_mm<=9999?RGB{144,224,237}:RGB{245,185,110});
+    text(DaytonaMenuWheelLabel(wheel),24,241,2,
+        DaytonaMenuWheelValid(wheel)&&wheel.state==DAYTONA_WHEEL_LIVE?RGB{144,224,237}:RGB{185,195,208});
     return pixels;
 }
 }

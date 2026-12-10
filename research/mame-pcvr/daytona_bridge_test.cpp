@@ -273,11 +273,15 @@ int main(){
     DaytonaBridgeSceneEpoch scene_epoch=nullptr;
     DaytonaBridgePublishEpoch publish_epoch=nullptr;
     DaytonaBridgePublishDeadline publish_deadline=nullptr;
+    DaytonaBridgeSetWheelReader set_wheel_reader=nullptr;
     if(!get("DaytonaVRStart",start)||!get("DaytonaVRStartCalibrated",start_calibrated)||
        !get("DaytonaVRStartMenuOnly",start_menu)||!get("DaytonaVRPublish",publish)||
        !get("DaytonaVRStop",stop)||!get("DaytonaVRRequestStop",request_stop)||!get("DaytonaVRStatus",status)||
        !get("DaytonaVRInvalidate",invalidate)||!get("DaytonaVRSceneEpoch",scene_epoch)||
-       !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline))return 8;
+       !get("DaytonaVRPublishEpoch",publish_epoch)||!get("DaytonaVRPublishDeadline",publish_deadline)||
+       !get("DaytonaVRSetWheelReader",set_wheel_reader))return 8;
+    // A stopped renderer may clear, but must not admit a host reader.
+    if(set_wheel_reader(+[](DaytonaBridgeWheelTelemetry*)->int{return 1;})||!set_wheel_reader(nullptr))return 76;
     DaytonaBridgeProfile bad{};
     if(start(&bad)||publish(nullptr)||status()!=DAYTONA_BRIDGE_STOPPED)return 9;
     DaytonaBridgeCalibration bad_calibration{};

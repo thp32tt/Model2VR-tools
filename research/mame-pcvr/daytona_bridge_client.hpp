@@ -3,6 +3,7 @@
 #include "daytona_bridge_convert.hpp"
 #include "daytona_view_profile.hpp"
 #include "daytona_bridge_producer.hpp"
+#include "daytona_wheel_telemetry.hpp"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -34,6 +35,21 @@ class DaytonaBridgeClient {
         FARPROC proc=GetProcAddress(module_,name);
         static_assert(sizeof(proc)==sizeof(out));
         std::memcpy(&out,&proc,sizeof(out));return out!=nullptr;
+    }
+    // The frontend initializes the immutable selected state before handing
+    // a callback to the renderer. The callback runs only until Stop joins
+    // the worker, before DLL unload and before EXE static destruction.
+    static int DAYTONA_BRIDGE_CALL ReadWheel(DaytonaBridgeWheelTelemetry* out) noexcept {
+        try{return ReadDaytonaWheelTelemetry(SelectedDaytonaWheel(),out)?1:0;}
+        catch(...){return 0;}
+    }
+    void RegisterWheelReader() noexcept {
+        try{
+            DaytonaBridgeSetWheelReader set_reader=nullptr;
+            if(!Resolve("DaytonaVRSetWheelReader",set_reader))return; // optional additive ABI
+            (void)SelectedDaytonaWheel();
+            (void)set_reader(&ReadWheel);
+        }catch(...){/* optional diagnostic, never disable the game or XR */}
     }
     static bool LoadProfile(DaytonaBridgeCalibration& p){
         wchar_t path[32768]{};
@@ -99,6 +115,7 @@ public:
                 std::cerr<<"DaytonaVR: renderer ABI/profile start rejected; desktop only\n";
                 Close();return false;
             }
+            RegisterWheelReader();
             producer_.Arm();
             std::cerr<<"DaytonaVR: XR startup requested; waiting for renderer\n";
             return true;

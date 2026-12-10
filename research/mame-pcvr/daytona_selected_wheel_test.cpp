@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_selected_wheel.hpp"
+#include "daytona_wheel_telemetry.hpp"
 #include "daytona_cabinet_trace.hpp"
 #include <sstream>
 #include <cstring>
@@ -7,6 +8,33 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
+    {
+        // Diagnostic reads share the actual selected state but cannot commit
+        // expiry, consume gear transitions, or revive stale ADC evidence.
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1");
+        SelectedWheelState state(p);
+        const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        auto w=DaytonaBridgeWheelTelemetry{sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,0,0,0,0,0};
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(1))&&w.state==DAYTONA_WHEEL_WAITING&&!w.gas);
+        std::array<std::int32_t,8> raw{30000,0,0};
+        CHECK(state.PublishFromPoll("ID",raw,7,0,2,ms(2),ms(3)));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(4))&&w.state==DAYTONA_WHEEL_LIVE&&w.steering==176&&w.gas==128&&w.brake==128);
+        CHECK(state.PublishFromPoll("ID",raw,7,2,2,ms(4),ms(5)));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(300))&&w.state==DAYTONA_WHEEL_SAMPLE_EXPIRED&&!w.steering&&!w.gas&&!w.brake);
+        CHECK(state.ReadGear(false,ms(6)).sample.fresh);
+        const auto journal=state.ReadGear(true,ms(6));CHECK(journal.sample.fresh&&journal.count>0);
+        state.SetSuspended(true,ms(7));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(8))&&w.state==DAYTONA_WHEEL_PAUSED&&!w.steering);
+        state.SetSuspended(false,ms(9));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(9))&&w.state==DAYTONA_WHEEL_WAITING);
+        state.Finish();
+        CHECK(ReadDaytonaWheelTelemetry(state,&w)&&w.state==DAYTONA_WHEEL_FINISHED);
+        SelectedWheelState native,invalid(Parse("invalid"));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w)&&w.state==DAYTONA_WHEEL_NATIVE);
+        CHECK(ReadDaytonaWheelTelemetry(invalid,&w)&&w.state==DAYTONA_WHEEL_INVALID);
+        w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
+        CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
+    }
     {
         // The actual selected provider must not use shaped ADC alone to
         // establish a safe rearm. Small nonzero linear inputs round to

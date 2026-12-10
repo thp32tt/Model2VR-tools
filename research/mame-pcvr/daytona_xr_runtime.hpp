@@ -484,6 +484,7 @@ public:
     void SetMenuSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {
         if(Owner())menu_.SetSettingsStatus(status);
     }
+    void SetMenuWheelTelemetry(DaytonaBridgeWheelTelemetry wheel) noexcept {if(Owner())menu_.SetWheelTelemetry(wheel);}
     void SetFlatLayers(DaytonaFlatLayers layers) noexcept {if(Owner())flat_layers_=layers;}
     void SetMenuSize(DaytonaMenuSize size) noexcept {if(Owner())menu_.SetSize(size);}
     bool MenuAvailable()const noexcept{return Owner()&&menu_.IsOpen();}

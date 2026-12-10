@@ -68,6 +68,27 @@ typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishEpoch)(const DaytonaBridge
 /* Deadline is an absolute Windows QueryPerformanceCounter tick in this
  * process, not a C++ steady_clock epoch or a renewed relative timeout. */
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgePublishDeadline)(const DaytonaBridgeFrame*,uint64_t,uint64_t);
+/* Additive read-only selected-input observation. No motor or device handle,
+ * no cross-module C++ objects, no actual gearbox-latch claim. The caller
+ * initializes size/version; the EXE fills one complete value synchronously.
+ * The worker never retains an output pointer. A zero return discards it. */
+#define DAYTONA_BRIDGE_WHEEL_VERSION 1u
+enum {
+    DAYTONA_WHEEL_UNOBSERVED=0, DAYTONA_WHEEL_NATIVE=1,
+    DAYTONA_WHEEL_WAITING=2, DAYTONA_WHEEL_LIVE=3,
+    DAYTONA_WHEEL_INVALID=4, DAYTONA_WHEEL_LOST=5,
+    DAYTONA_WHEEL_PAUSED=6, DAYTONA_WHEEL_PROVIDER_CLOSED=7,
+    DAYTONA_WHEEL_RESET=8, DAYTONA_WHEEL_FINISHED=9,
+    DAYTONA_WHEEL_SAMPLE_EXPIRED=10, DAYTONA_WHEEL_GEAR_EXPIRED=11,
+    DAYTONA_WHEEL_POLL_REJECTED=12, DAYTONA_WHEEL_CAPABILITY_CHANGED=13,
+    DAYTONA_WHEEL_MAPPING_REJECTED=14, DAYTONA_WHEEL_REARM=15,
+    DAYTONA_WHEEL_JOURNAL_OVERFLOW=16
+};
+typedef struct DaytonaBridgeWheelTelemetry {
+    uint32_t size,version,state,rearm_mask,steering,gas,brake;
+} DaytonaBridgeWheelTelemetry;
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeWheelRead)(DaytonaBridgeWheelTelemetry*);
+typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeSetWheelReader)(DaytonaBridgeWheelRead);
 /* STARTING is a nonterminal wait for XR readiness, including between sessions.
  * RUNNING alone permits live scene publication; MENU_ONLY never does.
  * STOPPED and ERROR disarm capture. Existing values are unchanged. */
@@ -75,6 +96,7 @@ enum { DAYTONA_BRIDGE_STOPPED=0, DAYTONA_BRIDGE_STARTING=1, DAYTONA_BRIDGE_RUNNI
        DAYTONA_BRIDGE_MENU_ONLY=3, DAYTONA_BRIDGE_ERROR=-1 };
 #ifdef __cplusplus
 }
+static_assert(sizeof(DaytonaBridgeWheelTelemetry)==28);
 static_assert(sizeof(DaytonaBridgeProfile)==80);
 static_assert(sizeof(DaytonaBridgeCalibration)==112);
 static_assert(sizeof(DaytonaBridgePolygon)==280);

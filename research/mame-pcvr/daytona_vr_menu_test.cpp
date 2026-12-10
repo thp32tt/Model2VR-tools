@@ -291,5 +291,27 @@ int main(){
         const auto y=i/(DaytonaMenuWidth*4),x=(i/4)%DaytonaMenuWidth;
         if(y<48||y>=62||x<410)CHECK(rate90[i]==ready[i]&&rate120[i]==ready[i]);
     }
+    auto wheel=DaytonaMenuWheelEmpty();
+    CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
+    wheel.state=DAYTONA_WHEEL_LIVE;wheel.steering=128;wheel.gas=32;wheel.brake=224;
+    CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: LIVE ADC S128 G32 B224");
+    const auto live_wheel=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
+    wheel.gas=225;CHECK(!DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
+    wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_REARM;wheel.rearm_mask=31;
+    CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: REARM PADDLE STEER GAS BRAKE SHIFT");
+    const auto rearm_wheel=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
+        DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
+    CHECK(live_wheel!=ready&&rearm_wheel!=ready&&rearm_wheel!=live_wheel);
+    for(std::size_t i=0;i<ready.size();++i){
+        if(i/(DaytonaMenuWidth*4)<241)CHECK(ready[i]==live_wheel[i]&&ready[i]==rearm_wheel[i]);
+    }
+    wheel.rearm_mask=32;CHECK(!DaytonaMenuWheelValid(wheel));
+    wheel.rearm_mask=0;CHECK(!DaytonaMenuWheelValid(wheel));
+    wheel.state=DAYTONA_WHEEL_LOST;CHECK(DaytonaMenuWheelValid(wheel));
+    wheel.gas=32;CHECK(!DaytonaMenuWheelValid(wheel));
+    wheel=DaytonaMenuWheelEmpty();wheel.size=0;CHECK(!DaytonaMenuWheelValid(wheel));
+    wheel=DaytonaMenuWheelEmpty();wheel.version=2;CHECK(!DaytonaMenuWheelValid(wheel));
+    CHECK(!DaytonaMenuWheelEqual(wheel,DaytonaMenuWheelEmpty()));
     return 0;
 }
