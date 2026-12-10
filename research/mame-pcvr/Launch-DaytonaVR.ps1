@@ -492,6 +492,49 @@ function Convert-DaytonaSelectedBinding([object[]]$Report) {
     $id=Convert-DaytonaWheelIdHex $match.Groups[1].Value
     return [pscustomobject]@{Id=$id; SteeringAxis=[int]$match.Groups[2].Value}
 }
+# Extract actual selected-cabinet admission transitions, not raw probe
+# replay, motor state, or a terminal record. Only complete log evidence is
+# classified; a bounded native journal can explicitly reach its row limit.
+function Get-DaytonaWheelAdmission([string]$Log,[string]$LogStatus) {
+    $scope='scope=committed_cabinet_reads_only_not_probe_or_physical_ffb'
+    if ($LogStatus -cne 'complete') { return @('status=LOG_INCOMPLETE',$scope) }
+    $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+    if ($item.PSIsContainer -or $item.Length -gt 67108864) { throw 'Wheel admission log exceeds report scope.' }
+    $rows=[Collections.Generic.List[string]]::new()
+    $limit=$false
+    $priorGeneration=[uint64]0
+    $priorStatus=''
+    $priorMask=-1
+    $reader=[IO.StreamReader]::new($item.FullName)
+    try {
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if ($line.StartsWith('DaytonaVR wheel admission:',[StringComparison]::Ordinal)) {
+                $m=[regex]::Match($line,'\ADaytonaVR wheel admission: seq=([1-9][0-9]{0,2}) generation=(0|[1-9][0-9]{0,19}) status=(WAITING|LIVE|INVALID_PROFILE|DEVICE_LOST|PAUSED|PROVIDER_CLOSED|RESET|FINISHED|SAMPLE_EXPIRED|GEAR_EXPIRED|POLL_REJECTED|CAPABILITY_CHANGED|MAPPING_REJECTED|REARM_REQUIRED|JOURNAL_OVERFLOW) rearm_mask=(0|[1-9][0-9]?)\z')
+                if (!$m.Success -or $limit -or $rows.Count -ge 256) { throw 'Malformed or excessive wheel admission observation.' }
+                $seq=[int]$m.Groups[1].Value
+                $generation=[uint64]0
+                if (![uint64]::TryParse($m.Groups[2].Value,[ref]$generation)) { throw 'Wheel admission generation overflow.' }
+                $status=$m.Groups[3].Value
+                $mask=[int]$m.Groups[4].Value
+                if ($seq -ne $rows.Count+1 -or $generation -lt $priorGeneration -or $mask -gt 31 -or
+                    (($status -ceq 'REARM_REQUIRED') -ne ($mask -ne 0)) -or
+                    ($rows.Count -gt 0 -and $generation -eq $priorGeneration -and $status -ceq $priorStatus -and $mask -eq $priorMask)) {
+                    throw 'Invalid wheel admission chronology or mask.'
+                }
+                $rows.Add("$seq`t$generation`t$status`t$mask")
+                $priorGeneration=$generation;$priorStatus=$status;$priorMask=$mask
+            } elseif ($line.StartsWith('DaytonaVR wheel admission limit:',[StringComparison]::Ordinal)) {
+                if ($line -cne 'DaytonaVR wheel admission limit: 256' -or $limit -or $rows.Count -ne 256) {
+                    throw 'Invalid wheel admission limit.'
+                }
+                $limit=$true
+            }
+        }
+    } finally { $reader.Dispose() }
+    if ($rows.Count -eq 256 -and !$limit) { throw 'Missing wheel admission limit marker.' }
+    $result=if ($limit) {'ROW_LIMIT'} elseif ($rows.Count) {'OBSERVED'} else {'UNOBSERVED'}
+    @("status=$result",$scope,'mask_bits=paddles:1,steering:2,gas:4,brake:8,shifter:16',"seq`tgeneration`tstatus`trearm_mask")+@($rows.ToArray())
+}
 # Extract only complete read-only observations of the exact requested
 # wheel from this launch's verbose log. No driver/motor inference.
 # A selected profile requires its exact native steering slot, including
@@ -822,6 +865,10 @@ try {
             [string]::Equals($selectedBinding.Id,$WheelProbeId,[StringComparison]::Ordinal)
         if ($WheelProfile -and $null -ne $selectedBinding -and (Test-CaptureProfile $WheelProfile)) {
             $selectedId=$selectedBinding.Id
+            try {
+                Get-DaytonaWheelAdmission (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status |
+                    Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-admission.txt') -Encoding UTF8 -ErrorAction Stop
+            } catch { Write-Warning "Wheel admission report unavailable: $_" }
             if (!$probeIsSelected) {
                 Write-FfbCaptureReport $selectedId 'ffb-selected-capabilities.txt' $selectedBinding.SteeringAxis
             }

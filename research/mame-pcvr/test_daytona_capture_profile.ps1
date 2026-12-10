@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -95,6 +95,40 @@ try {
     $rejected=$false
     try { Write-CaptureRunMarker (Join-Path $CaptureDirectory 'invalid.txt') 'returned' 'Capture' $null } catch { $rejected=$true }
     if (!$rejected -or (Test-Path -LiteralPath (Join-Path $CaptureDirectory 'invalid.txt'))) { throw 'Unknown native exit reported as returned' }
+    $admissionLog=Join-Path $root 'admission.log'
+    $admissionLines=@(
+        'unrelated line',
+        'DaytonaVR wheel admission: seq=1 generation=0 status=REARM_REQUIRED rearm_mask=15',
+        'DaytonaVR wheel admission: seq=2 generation=0 status=REARM_REQUIRED rearm_mask=8',
+        'DaytonaVR wheel admission: seq=3 generation=0 status=LIVE rearm_mask=0',
+        'DaytonaVR wheel admission: seq=4 generation=1 status=DEVICE_LOST rearm_mask=0')
+    [IO.File]::WriteAllLines($admissionLog,$admissionLines)
+    $report=@(Get-DaytonaWheelAdmission $admissionLog 'complete')
+    if ($report.Count -ne 8 -or $report[0] -cne 'status=OBSERVED' -or
+        $report[4] -cne "1`t0`tREARM_REQUIRED`t15" -or $report[7] -cne "4`t1`tDEVICE_LOST`t0") { throw 'Actual admission report changed' }
+    if (@(Get-DaytonaWheelAdmission $admissionLog 'truncated')[0] -cne 'status=LOG_INCOMPLETE') { throw 'Truncated log admitted' }
+    foreach ($bad in @(
+        'DaytonaVR wheel admission: seq=6 generation=1 status=LIVE rearm_mask=0',
+        'DaytonaVR wheel admission: seq=5 generation=0 status=LIVE rearm_mask=0',
+        'DaytonaVR wheel admission: seq=5 generation=1 status=LIVE rearm_mask=1',
+        'DaytonaVR wheel admission: seq=5 generation=1 status=REARM_REQUIRED rearm_mask=0',
+        'DaytonaVR wheel admission: seq=5 generation=1 status=REARM_REQUIRED rearm_mask=32',
+        'DaytonaVR wheel admission: seq=5 generation=1 status=DEVICE_LOST rearm_mask=0',
+        'DaytonaVR wheel admission limit: 256')) {
+        [IO.File]::WriteAllLines($admissionLog,[string[]]($admissionLines+@($bad)))
+        $rejected=$false
+        try { $null=Get-DaytonaWheelAdmission $admissionLog 'complete' } catch { $rejected=$true }
+        if (!$rejected) { throw "Invalid admission row accepted: $bad" }
+    }
+    $full=@(1..256 | ForEach-Object { "DaytonaVR wheel admission: seq=$_ generation=$_ status=LIVE rearm_mask=0" })
+    [IO.File]::WriteAllLines($admissionLog,[string[]]($full+@('DaytonaVR wheel admission limit: 256')))
+    if (@(Get-DaytonaWheelAdmission $admissionLog 'complete')[0] -cne 'status=ROW_LIMIT') { throw 'Admission limit lost' }
+    [IO.File]::WriteAllLines($admissionLog,[string[]]$full)
+    $rejected=$false
+    try { $null=Get-DaytonaWheelAdmission $admissionLog 'complete' } catch { $rejected=$true }
+    if (!$rejected) { throw 'Missing admission limit accepted' }
+    [IO.File]::WriteAllText($admissionLog,'unrelated')
+    if (@(Get-DaytonaWheelAdmission $admissionLog 'complete')[0] -cne 'status=UNOBSERVED') { throw 'Absent admission invented' }
     $captureProfileHashes=@{}
     $source=Join-Path $root ('wheel-'+[char]0xAC00+'.txt')
     [IO.File]::WriteAllText($source,'original')

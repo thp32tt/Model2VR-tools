@@ -222,7 +222,16 @@ private:
     std::array<std::uint8_t,SelectedWheelGearBatch::Capacity> gear_transitions_{};
     std::size_t gear_count_=0;
     Clock::time_point gear_first_{};
+    DaytonaWheelAdmission LifecycleAdmission()const noexcept {
+        if(finished_)return DaytonaWheelAdmission::Finished;
+        if(!provider_available_)return DaytonaWheelAdmission::ProviderClosed;
+        if(suspended_)return DaytonaWheelAdmission::Paused;
+        return DaytonaWheelAdmission::Waiting;
+    }
     void Clear(DaytonaWheelAdmission reason=DaytonaWheelAdmission::Waiting,unsigned mask=0)noexcept {
+        // A resume/reset/reacquire does not imply provider availability.
+        const auto lifecycle=LifecycleAdmission();
+        if(lifecycle!=DaytonaWheelAdmission::Waiting){reason=lifecycle;mask=0;}
         if(sample_.fresh)++generation_;
         paddle_conflict_=false;
         sample_={profile_.mode,false,profile_.GearOverride(),{},0,generation_,reason,mask};last_={};gear_count_=0;gear_first_={};

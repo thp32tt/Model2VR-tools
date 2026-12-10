@@ -29,6 +29,9 @@ int main(){
         state.SetSuspended(false,ms(8));CHECK(state.Read(ms(8)).admission==A::Waiting);
         CHECK(!poll(8,0));CHECK(poll(9,0));
         state.SetProviderAvailable(false,ms(11));CHECK(state.Read(ms(11)).admission==A::ProviderClosed);
+        state.SetSuspended(true,ms(11));CHECK(state.Read(ms(11)).admission==A::ProviderClosed);
+        state.SetSuspended(false,ms(11));CHECK(state.Read(ms(11)).admission==A::ProviderClosed);
+        state.ResetGear(ms(11));CHECK(state.Read(ms(11)).admission==A::ProviderClosed);
         state.SetProviderAvailable(true,ms(12));CHECK(poll(13,0));
         state.Lost("ID",ms(15));CHECK(state.Read(ms(15)).admission==A::DeviceLost);
         CHECK(poll(16,0));state.ResetGear(ms(18));CHECK(state.Read(ms(18)).admission==A::Reset);
