@@ -70,8 +70,7 @@ inline const DaytonaNativeCalibration& NativeDaytonaCalibration(){
         if(p.mode==DaytonaNativeCalibration::Mode::Invalid)
             std::cerr<<"DAYTONAVR_INPUT_PROFILE invalid; steering centered and pedals released\n";
         else
-            std::cerr<<"DaytonaVR loaded input response: native "
-                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<"\n";
+            DaytonaLogResponseProfile(false,p.steering,p.gas,p.brake);
         return p;
     }();
     return profile;

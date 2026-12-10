@@ -438,6 +438,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("--describe-response", before) == "DaytonaVR loaded input response: selected 1 1 1\n"
     assert run("--describe-response", after) == "DaytonaVR loaded input response: selected 2 2 0.5\n"
     assert not run("--describe-native-response", after, ok=False)
+    precision = root / "precision-response.txt"
+    run("--tune-response", before, precision, "0.5000000000000001", "1.9999999999999998", "1.0000000000000002")
+    assert run("--describe-response", precision) == "DaytonaVR loaded input response: selected 0.50000000000000011 1.9999999999999998 1.0000000000000002\n"
     report = run("--compare-response", trace, before, after)
     assert "1\t50\t0\tMAPPED\t128\t128\t32\t32\t32\t32\tLIVE\tLIVE\t0\t0\n" in report
     assert "2\t100\t0\tMAPPED\t80\t104\t128\t80\t128\t168\tREARM_REQUIRED\tREARM_REQUIRED\t14\t14\n" in report

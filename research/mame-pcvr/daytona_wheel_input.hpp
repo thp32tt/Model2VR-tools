@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <iomanip>
 #include <limits>
 #include <locale>
@@ -33,6 +34,19 @@ inline std::string DaytonaResponseProfileDescriptor(const DaytonaAxisCalibration
     out<<std::setprecision(std::numeric_limits<double>::max_digits10)
         <<steering.response<<' '<<gas.response<<' '<<brake.response;
     return out.str();
+}
+// Emit the complete line as one stdio operation so concurrent diagnostics
+// cannot splice a partial descriptor into the capture stream.
+inline std::string DaytonaResponseProfileLine(bool selected,const DaytonaAxisCalibration& steering,
+    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake){
+    const auto values=DaytonaResponseProfileDescriptor(steering,gas,brake);
+    if(values.empty())return {};
+    return std::string("DaytonaVR loaded input response: ")+(selected?"selected ":"native ")+values+'\n';
+}
+inline void DaytonaLogResponseProfile(bool selected,const DaytonaAxisCalibration& steering,
+    const DaytonaPedalCalibration& gas,const DaytonaPedalCalibration& brake){
+    const auto line=DaytonaResponseProfileLine(selected,steering,gas,brake);
+    if(!line.empty())std::fputs(line.c_str(),stderr);
 }
 inline double DaytonaResponse(double travel,double exponent) noexcept {
     return exponent==1||travel==0||travel==1?travel:std::pow(travel,exponent);

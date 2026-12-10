@@ -620,14 +620,12 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--describe-response"){
             const auto p=SelectedWheelProfile::Read(std::filesystem::path(argv[2]));
             Require(p.mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");
-            std::cout<<"DaytonaVR loaded input response: selected "
-                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<'\n';
+            std::cout<<DaytonaResponseProfileLine(true,p.steering,p.gas,p.brake);
             Require(bool(std::cout),"response description write failed");return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--describe-native-response"){
             const auto p=DaytonaNativeCalibration::Read(std::filesystem::path(argv[2]));
             Require(p.mode==DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");
-            std::cout<<"DaytonaVR loaded input response: native "
-                <<DaytonaResponseProfileDescriptor(p.steering,p.gas,p.brake)<<'\n';
+            std::cout<<DaytonaResponseProfileLine(false,p.steering,p.gas,p.brake);
             Require(bool(std::cout),"response description write failed");return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--validate"){
             Require(SelectedWheelProfile::Read(std::filesystem::path(argv[2])).mode==SelectedWheelMode::Explicit,"invalid selected wheel profile");return 0;}
