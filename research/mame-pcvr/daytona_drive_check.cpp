@@ -35,6 +35,7 @@ struct Observation{
     std::int64_t sec,atto;
     char kind;
     unsigned channel,value,source;
+    std::uint64_t cabinet_epoch=0; // every actual lifecycle or generation fence
 };
 // Only original callback observations, never a reconstructed motor state.
 using CallbackKey=std::pair<char,unsigned>;
@@ -125,6 +126,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::int64_t sec=0,atto=0;
     bool exit=false,generation_seen=false,generation_live=false;
     unsigned generation=0;
+    std::uint64_t cabinet_epoch=0;
+    std::vector<Observation> generation_boundaries;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
     std::vector<Segment> segments;
     std::vector<Observation> window,camera,observed;
@@ -295,7 +298,9 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
-        const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source};
+        if(kind=='L'||kind=='G')++cabinet_epoch;
+        const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source,cabinet_epoch};
+        if(kind=='G')generation_boundaries.push_back(observation);
         // All lifecycle callbacks fence evidence, including pause/resume at
         // equal emulated time. Only actual observed callbacks are retained.
         if(version>=4){
@@ -541,14 +546,14 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         std::cout<<'\n';
     }
     // Adjacent valid A3 observations only, never interpolate missing rows
-    // or cross a lifecycle, unrecognized callback, or source change.
+    // or cross a lifecycle, selected generation, unrecognized callback, or source change.
     std::cout<<"gear_latch_pair_index\tfrom_row\tto_row\tepoch\tsource\tfrom_gear\tto_gear\tsec\tatto\n";
     const Observation* previous_gear=nullptr;
     for(const auto& o:gear_reads){
         const int g=DaytonaGearFromCabinetCode(o.value);
         const bool valid=ValidGear(o);
         if(!valid){previous_gear=nullptr;continue;}
-        if(previous_gear&&previous_gear->epoch==o.epoch&&previous_gear->source==o.source){
+        if(previous_gear&&previous_gear->cabinet_epoch==o.cabinet_epoch&&previous_gear->source==o.source){
             const auto elapsed=Offset(*previous_gear,o);
             const auto before=DaytonaGearFromCabinetCode(previous_gear->value);
             std::cout<<"gear_latch_pair\t"<<previous_gear->id<<'\t'<<o.id<<'\t'<<o.epoch
@@ -623,6 +628,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<range.minimum<<'\t'<<range.maximum<<'\t'<<range.first_row<<'\t'<<range.last_row<<'\n';
     }
     std::cout<<"Command callback ranges group raw observations by preceding command within a lifecycle; not command response, motor state or torque\n";
+    if(version>=5){
+        std::cout<<"selected_generation_index\trow\tepoch\tsec\tatto\tgeneration\tstate\n";
+        for(const auto& o:generation_boundaries)
+            std::cout<<"selected_generation\t"<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\t'<<o.channel<<'\t'<<(o.source==2?"LIVE":"NONFRESH")<<'\n';
+    }
     if(version>=4){
         std::cout<<"camera_parse\trow\tepoch\tsec\tatto\n";
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';

@@ -158,6 +158,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [line for line in result.splitlines() if line.startswith(b"marker_input_context\t")] == [
         b"marker_input_context\tV\t12\t1\t1\t2\t7\t9\t10\t0\t1\t11\t0\t1\t0\t0\tMIXED_BINDINGS"]
     assert not any(line.startswith(b"command_cabinet_adc_set\t") for line in result.splitlines())
+    assert not any(line.startswith(b"gear_latch_pair\t") for line in result.splitlines())
+    assert [line for line in result.splitlines() if line.startswith(b"selected_generation\t")] == [
+        b"selected_generation\t1\t1\t0\t0\t1\tLIVE", b"selected_generation\t6\t1\t0\t1\t2\tLIVE"]
+    loss = generation + ("13\t0\t3\tG\t3\t0\t3\n14\t0\t3\tA\t3\t0\t3\n"
+                         "15\t0\t4\tG\t3\t0\t2\n16\t0\t4\tA\t3\t2\t0\n"
+                         "17\t0\t5\tL\t0\t0\t0\n18\t0\t5\tL\t1\t0\t0\n"
+                         "19\t0\t5\tG\t3\t0\t2\n20\t0\t5\tA\t3\t2\t0\n")
+    result = run(loss)
+    assert not any(line.startswith(b"gear_latch_pair\t") for line in result.splitlines())
+    assert b"selected_generation\t13\t1\t0\t3\t3\tNONFRESH" in result
+    run(loss.replace("15\t0\t4\tG\t3\t0\t2", "15\t0\t4\tG\t3\t0\t3"), 1)
+    run(loss.replace("14\t0\t3\tA\t3\t0\t3", "14\t0\t3\tA\t3\t2\t2"), 1)
     run(generation.replace("6\t0\t1\tG\t2\t0\t2", "6\t0\t1\tG\t0\t0\t2"), 1)
     run(generation.replace("M2DRIVETIMELINE5", "M2DRIVETIMELINE4"), 1)
     v4 = v3.replace("TIMELINE3", "TIMELINE4").replace("7\t0\t1\tL\t4\t0\t0\n",
