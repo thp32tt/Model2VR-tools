@@ -64,6 +64,32 @@ int main(){
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(304),&gear)&&!w.gear_latch);
         gear.Publish(invalid.ReadGear(true,ms(304)).sample,0,ms(304));
         CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(305),&gear)&&!w.gear_latch);
+        gear.Clear();
+        gear.PublishNativeAdc(0,0,0,ms(400));
+        gear.PublishNativeAdc(1,255,0,ms(410));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(411),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(2,32,0,ms(420));
+        gear.Publish(native_read,4,ms(430));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(431),&gear)&&w.state==DAYTONA_WHEEL_NATIVE_ADC&&
+            w.steering==0&&w.gas==255&&w.brake==32&&w.fresh_for_ns==219000000u&&w.gear_latch==5);
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(650),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&w.gear_latch==5&&!w.fresh_for_ns);
+        gear.PublishNativeAdc(0,128,1,ms(651));
+        gear.PublishNativeAdc(1,32,1,ms(652));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(653),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(2,224,1,ms(653));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(654),&gear)&&w.state==DAYTONA_WHEEL_CALIBRATED_ADC&&w.fresh_for_ns==247000000u);
+        CHECK(ReadDaytonaWheelTelemetry(invalid,&w,ms(654),&gear)&&w.state==DAYTONA_WHEEL_INVALID&&!w.fresh_for_ns);
+        gear.PublishNativeAdc(2,255,1,ms(655));
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(656),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(0,128,0,ms(660));
+        gear.PublishNativeAdc(1,32,0,ms(661));
+        gear.PublishNativeAdc(2,32,0,ms(659)); // reversed chronology invalidates set
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(662),&gear)&&w.state==DAYTONA_WHEEL_NATIVE);
+        gear.PublishNativeAdc(0,128,0,ms(663));
+        gear.PublishNativeAdc(1,32,0,ms(664));
+        gear.PublishNativeAdc(2,32,0,ms(665));
+        gear.Clear(); // actual reset/pause/postload/exit path
+        CHECK(ReadDaytonaWheelTelemetry(native,&w,ms(666),&gear)&&w.state==DAYTONA_WHEEL_NATIVE&&!w.gear_latch&&!w.fresh_for_ns);
         w.version=99;CHECK(!ReadDaytonaWheelTelemetry(native,&w)&&w.version==99);
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }

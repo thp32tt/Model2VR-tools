@@ -493,6 +493,17 @@ int main(){
     menu.SetWheelTelemetry(native_gear,PreflightClock::now()-std::chrono::milliseconds(1));
     CHECK(preflight_frame()&&count==7&&submitted==1);
     CHECK(preflight_frame()&&count==4&&submitted==1);
+    auto native_adc=DaytonaMenuWheelEmpty();native_adc.state=DAYTONA_WHEEL_NATIVE_ADC;
+    native_adc.steering=128;native_adc.gas=32;native_adc.brake=224;
+    native_adc.fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
+    menu.SetWheelTelemetry(native_adc,PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(native_adc,PreflightClock::now());
+    CHECK(preflight_frame()&&count==4&&submitted==1);
+    native_adc.fresh_for_ns=1;
+    menu.SetWheelTelemetry(native_adc,PreflightClock::now()-std::chrono::milliseconds(1));
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    CHECK(preflight_frame()&&count==4&&submitted==1);
     auto preflight_lost=DaytonaMenuWheelEmpty();preflight_lost.state=DAYTONA_WHEEL_LOST;
     menu.SetWheelTelemetry(preflight_lost,PreflightClock::now());
     CHECK(preflight_frame()&&count==7&&submitted==1);

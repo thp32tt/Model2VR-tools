@@ -83,14 +83,16 @@ enum {
     DAYTONA_WHEEL_SAMPLE_EXPIRED=10, DAYTONA_WHEEL_GEAR_EXPIRED=11,
     DAYTONA_WHEEL_POLL_REJECTED=12, DAYTONA_WHEEL_CAPABILITY_CHANGED=13,
     DAYTONA_WHEEL_MAPPING_REJECTED=14, DAYTONA_WHEEL_REARM=15,
-    DAYTONA_WHEEL_JOURNAL_OVERFLOW=16
+    DAYTONA_WHEEL_JOURNAL_OVERFLOW=16,
+    /* Actual native main-board reads, not DirectInput/device admission. */
+    DAYTONA_WHEEL_NATIVE_ADC=17, DAYTONA_WHEEL_CALIBRATED_ADC=18
 };
 typedef struct DaytonaBridgeWheelTelemetry {
     uint32_t size,version,state,rearm_mask,steering,gas,brake;
-    /* Remaining source lifetime under the host lock; zero for non-live. */
+    /* Remaining source lifetime under the host lock; zero without ADC evidence. */
     uint32_t fresh_for_ns;
     /* 0 unknown, 1 neutral, 2..5 first..fourth; independent remaining life.
-     * Native state may report a committed gear with no selected ADC. */
+     * Native states may report a committed gear independently of ADC. */
     uint32_t gear_latch,gear_fresh_for_ns;
 } DaytonaBridgeWheelTelemetry;
 typedef int (DAYTONA_BRIDGE_CALL *DaytonaBridgeWheelRead)(DaytonaBridgeWheelTelemetry*);

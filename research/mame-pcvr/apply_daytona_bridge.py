@@ -336,7 +336,7 @@ def patch_driver(original):
             "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
             "\t}\n"
             "\tconst auto t=machine().time();\n"
-            f"\tif (commit) {{ model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds()); }}\n"
+            f"\tif (commit) {{ if (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now()); model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source,t.seconds(),t.attoseconds()); model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source,t.seconds(),t.attoseconds()); }}\n"
             f"\treturn input.{field};\n"
             "}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
