@@ -18,7 +18,7 @@ std::atomic<int> status{DAYTONA_BRIDGE_STOPPED};
 std::atomic<bool> stop_requested{false};
 std::atomic<DaytonaBridgeWheelRead> wheel_reader{nullptr};
 DaytonaBridgeWheelTelemetry ObserveWheel() noexcept {
-    DaytonaBridgeWheelTelemetry sample{sizeof(sample),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0};
+    DaytonaBridgeWheelTelemetry sample{sizeof(sample),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
     const auto read=wheel_reader.load();
     if(read&&!stop_requested.load()){
         try{if(read(&sample)==1&&!stop_requested.load()&&DaytonaMenuWheelValid(sample))return sample;}

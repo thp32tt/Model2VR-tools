@@ -40,7 +40,7 @@ class DaytonaBridgeClient {
     // a callback to the renderer. The callback runs only until Stop joins
     // the worker, before DLL unload and before EXE static destruction.
     static int DAYTONA_BRIDGE_CALL ReadWheel(DaytonaBridgeWheelTelemetry* out) noexcept {
-        try{return ReadDaytonaWheelTelemetry(SelectedDaytonaWheel(),out)?1:0;}
+        try{return ReadDaytonaWheelTelemetry(SelectedDaytonaWheel(),out,SelectedWheelState::Clock::time_point::min(),&DaytonaCommittedGear())?1:0;}
         catch(...){return 0;}
     }
     void RegisterWheelReader() noexcept {
@@ -48,6 +48,7 @@ class DaytonaBridgeClient {
             DaytonaBridgeSetWheelReader set_reader=nullptr;
             if(!Resolve("DaytonaVRSetWheelReader",set_reader))return; // optional additive ABI
             (void)SelectedDaytonaWheel();
+            DaytonaCommittedGear().Clear();
             (void)set_reader(&ReadWheel);
         }catch(...){/* optional diagnostic, never disable the game or XR */}
     }

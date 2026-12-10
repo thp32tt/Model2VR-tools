@@ -234,7 +234,7 @@ def patch_header(original):
 def patch_driver(original):
     s=instrument_drive(original).decode()
     s=replace_once(s,'#include "model2vr_drive_trace.hpp"',
-        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include "daytona_selected_wheel.hpp"\n#include "daytona_cabinet_trace.hpp"\n#include <string_view>')
+        '#include "model2vr_drive_trace.hpp"\n#include "daytona_cabinet_controls.hpp"\n#include "daytona_drive_bus.hpp"\n#include "daytona_native_calibration.hpp"\n#include "daytona_selected_wheel.hpp"\n#include "daytona_wheel_telemetry.hpp"\n#include "daytona_cabinet_trace.hpp"\n#include <string_view>')
     # Join the actual main/board callbacks with Z80 bus read/write chronology.
     for source,kind in (("MainCommand","C"),("BoardPortD","P")):
         anchor=(f"\tmodel2vr_mame::RecordDriveEvent(machine().system().name, model2vr_mame::DriveSource::{source}, data, model2vr_time.seconds(), model2vr_time.attoseconds());")
@@ -253,6 +253,7 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_pause()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Pause,t.seconds(),t.attoseconds());\n"
+        "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(true);\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(true);\n"
         "\tdaytona_scene_pause(true);\n"
@@ -260,6 +261,7 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_resume()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Resume,t.seconds(),t.attoseconds());\n"
+        "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(false);\n"
         "\tdaytona_scene_pause(false);\n"
@@ -267,6 +269,7 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_exit()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
+        "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Finish();\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(true);\n"
         "\tdaytona_scene_exit();\n"
@@ -275,6 +278,7 @@ def patch_driver(original):
         "void model2_state::daytona_wheel_postload()\n{\n"
         "\tconst auto t=machine().time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Postload,t.seconds(),t.attoseconds());\n"
+        "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().ResetBoundary();\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
@@ -282,6 +286,7 @@ def patch_driver(original):
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tconst auto t=machine().time();\n"
         "\t\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Reset,t.seconds(),t.attoseconds());\n"
+        "\t\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"
         "\t\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
         "\t\tmodel2vr_mame::DaytonaWheelProbeState().ResetBoundary();\n"
@@ -290,6 +295,7 @@ def patch_driver(original):
         "\tconst u8 gearvalue[5] = { 0, 2, 1, 6, 5 };\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tconst bool commit = !machine().side_effects_disabled();\n"
+        "\t\tconst auto gear_observed = model2vr_mame::SelectedWheelState::Clock::now();\n"
         "\t\tconst auto batch = model2vr_mame::SelectedDaytonaWheel().ReadGear(commit);\n"
         "\t\tconst auto &selected = batch.sample;\n"
         "\t\tstd::uint8_t previous=m_daytona_paddle_previous;\n"
@@ -299,6 +305,7 @@ def patch_driver(original):
         "\t\tif (commit) {\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaWheelAdmission(selected);\n"
         "\t\t\tm_gearsel=gear; m_daytona_paddle_previous=previous; m_daytona_wheel_generation=generation;\n"
+        "\t\t\tmodel2vr_mame::DaytonaCommittedGear().Publish(selected,gear,gear_observed);\n"
         "\t\t\tconst auto t=machine().time();\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[gear],source,t.seconds(),t.attoseconds());\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaTimeline('A',3,gearvalue[gear],source,t.seconds(),t.attoseconds());\n"

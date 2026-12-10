@@ -4,7 +4,42 @@
 #include "daytona_selected_wheel.hpp"
 namespace model2vr_mame {
 // Host-only conversion: the renderer receives no selected-state instance,
-// profile path, device identity, callbacks into DirectInput or gear latch.
+// profile path, device identity or callbacks into DirectInput.
+// Only the emulation owner publishes a committed gear read. The XR reader
+// cannot consume transitions or mutate game state. A separate lease keeps
+// a stalled gearbox callback from appearing current during fresh ADC polls.
+class DaytonaCommittedGearEvidence {
+public:
+    using Clock=SelectedWheelState::Clock;
+private:
+    std::mutex mutex_;
+    Clock::time_point observed_{};
+    uint64_t generation_=0;
+    uint32_t latch_=0;
+public:
+    void Clear() noexcept {
+        try {std::lock_guard<std::mutex> lock(mutex_);latch_=0;}catch(...){}
+    }
+    void Publish(const SelectedWheelSample& sample,unsigned gear,Clock::time_point observed) noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            latch_=sample.mode==SelectedWheelMode::Explicit&&sample.fresh&&gear<=4?gear+1:0;
+            generation_=sample.generation;observed_=observed;
+        }catch(...){}
+    }
+    void Preview(const SelectedWheelSample& sample,Clock::time_point now,DaytonaBridgeWheelTelemetry& out) {
+        std::unique_lock<std::mutex> lock(mutex_,std::try_to_lock);
+        if(!lock.owns_lock()||!latch_||!sample.fresh||sample.mode!=SelectedWheelMode::Explicit||
+           sample.generation!=generation_||now<observed_)return;
+        const auto age=now-observed_;
+        const auto limit=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
+        if(age>=limit)return;
+        const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(limit-age).count();
+        if(ns<=0)return;
+        out.gear_latch=latch_;out.gear_fresh_for_ns=static_cast<uint32_t>(ns);
+    }
+};
+inline DaytonaCommittedGearEvidence& DaytonaCommittedGear(){static DaytonaCommittedGearEvidence gear;return gear;}
 inline uint32_t DaytonaWheelWireState(DaytonaWheelAdmission a) noexcept {
     switch(a){
     case DaytonaWheelAdmission::Waiting:return DAYTONA_WHEEL_WAITING;
@@ -26,9 +61,11 @@ inline uint32_t DaytonaWheelWireState(DaytonaWheelAdmission a) noexcept {
     return DAYTONA_WHEEL_UNOBSERVED;
 }
 inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridgeWheelTelemetry* out,
-    SelectedWheelState::Clock::time_point now=SelectedWheelState::Clock::time_point::min()){
+    SelectedWheelState::Clock::time_point now=SelectedWheelState::Clock::time_point::min(),
+    DaytonaCommittedGearEvidence* gear=nullptr){
     if(!out||out->size!=sizeof(*out)||out->version!=DAYTONA_BRIDGE_WHEEL_VERSION)return false;
-    *out={sizeof(*out),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0};
+    *out={sizeof(*out),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
+    if(now==SelectedWheelState::Clock::time_point::min())now=SelectedWheelState::Clock::now();
     SelectedWheelSample sample;SelectedWheelState::Clock::duration remaining{};
     if(!selected.TryPreviewCabinet(sample,now,&remaining))return false;
     if(sample.mode==SelectedWheelMode::Native){out->state=DAYTONA_WHEEL_NATIVE;return true;}
@@ -42,6 +79,7 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
         if(ns<=0||ns>DAYTONA_WHEEL_MAX_FRESH_NS)return false;
         out->fresh_for_ns=static_cast<uint32_t>(ns);
         out->steering=sample.cabinet.steering;out->gas=sample.cabinet.gas;out->brake=sample.cabinet.brake;
+        if(gear)gear->Preview(sample,now,*out);
     }else if(wire==DAYTONA_WHEEL_REARM)out->rearm_mask=sample.rearm_mask;
     out->state=wire;
     return true;

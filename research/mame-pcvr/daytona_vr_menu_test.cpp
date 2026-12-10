@@ -304,9 +304,17 @@ int main(){
     CHECK(observed.Current(at-std::chrono::milliseconds(1)).state==DAYTONA_WHEEL_UNOBSERVED);
     CHECK(observed.Current(at+std::chrono::milliseconds(99)).state==DAYTONA_WHEEL_LIVE);
     CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
+    auto with_gear=wheel;with_gear.gear_latch=5;with_gear.gear_fresh_for_ns=50000000u;
+    CHECK(DaytonaMenuWheelValid(with_gear)&&DaytonaMenuWheelLabel(with_gear)=="WHEEL: LIVE ADC S128 G32 B224 LAST GEAR 4");
+    CHECK(!DaytonaMenuWheelEqual(wheel,with_gear));
+    observed.Observe(with_gear,at);
+    CHECK(observed.Current(at+std::chrono::milliseconds(49)).gear_latch==5);
+    CHECK(DaytonaMenuWheelEqual(observed.Current(at+std::chrono::milliseconds(50)),wheel));
+    with_gear.gear_latch=6;CHECK(!DaytonaMenuWheelValid(with_gear));
+    with_gear.gear_latch=0;CHECK(!DaytonaMenuWheelValid(with_gear));
     auto renewed=wheel;renewed.fresh_for_ns=200000000u;
     CHECK(DaytonaMenuWheelEqual(wheel,renewed));
-    CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0}));
+    CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0,0,0}));
     observed.Observe(renewed,at);observed.Clear();CHECK(observed.Current(at).state==DAYTONA_WHEEL_UNOBSERVED);
     wheel.gas=225;CHECK(!DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
     wheel=DaytonaMenuWheelEmpty();wheel.state=DAYTONA_WHEEL_REARM;wheel.rearm_mask=31;

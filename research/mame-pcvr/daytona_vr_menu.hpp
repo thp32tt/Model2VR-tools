@@ -74,20 +74,21 @@ inline std::string DaytonaGameTrackingLabel(DaytonaMenuTracking tracking){
 }
 // Display only: validate the entire additive EXE/DLL value before using it.
 inline constexpr DaytonaBridgeWheelTelemetry DaytonaMenuWheelEmpty() noexcept {
-    return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0};
+    return {sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_UNOBSERVED,0,0,0,0,0,0,0};
 }
 inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w) noexcept {
     if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_JOURNAL_OVERFLOW)return false;
+    if(w.gear_latch>5||(w.gear_latch?(!w.gear_fresh_for_ns||w.gear_fresh_for_ns>DAYTONA_WHEEL_MAX_FRESH_NS):w.gear_fresh_for_ns!=0))return false;
     if(w.state==DAYTONA_WHEEL_LIVE)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
             w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
-    return !w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
+    return !w.gear_latch&&!w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
         w.rearm_mask&&!(w.rearm_mask&~31u):!w.rearm_mask);
 }
 // Equality of visible fields only; a freshly read lease does not dirty the texture.
 inline constexpr bool DaytonaMenuWheelEqual(const DaytonaBridgeWheelTelemetry& a,const DaytonaBridgeWheelTelemetry& b) noexcept {
     return a.size==b.size&&a.version==b.version&&a.state==b.state&&a.rearm_mask==b.rearm_mask&&
-        a.steering==b.steering&&a.gas==b.gas&&a.brake==b.brake;
+        a.steering==b.steering&&a.gas==b.gas&&a.brake==b.brake&&a.gear_latch==b.gear_latch;
 }
 // Receiver-local time begins BEFORE the synchronous host callback. A
 // remaining duration, not a foreign steady_clock epoch, crosses the ABI.
@@ -107,14 +108,20 @@ public:
         if(value_.state==DAYTONA_WHEEL_UNOBSERVED||now<began_)return DaytonaMenuWheelEmpty();
         const auto limit=std::chrono::nanoseconds(value_.state==DAYTONA_WHEEL_LIVE?
             value_.fresh_for_ns:DAYTONA_WHEEL_MAX_FRESH_NS);
-        return now-began_<limit?value_:DaytonaMenuWheelEmpty();
+        if(now-began_>=limit)return DaytonaMenuWheelEmpty();
+        auto visible=value_;
+        if(visible.gear_latch&&now-began_>=std::chrono::nanoseconds(visible.gear_fresh_for_ns)){
+            visible.gear_latch=0;visible.gear_fresh_for_ns=0;
+        }
+        return visible;
     }
 };
 inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
     if(!DaytonaMenuWheelValid(w))return "WHEEL: NOT OBSERVED";
     switch(w.state){
     case DAYTONA_WHEEL_NATIVE:return "WHEEL: NATIVE INPUT - NOT OBSERVED";
-    case DAYTONA_WHEEL_LIVE:return "WHEEL: LIVE ADC S"+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake);
+    case DAYTONA_WHEEL_LIVE:return "WHEEL: LIVE ADC S"+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake)+
+        (w.gear_latch?" LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):std::string{});
     case DAYTONA_WHEEL_WAITING:return "WHEEL: WAITING";
     case DAYTONA_WHEEL_INVALID:return "WHEEL: INVALID PROFILE";
     case DAYTONA_WHEEL_LOST:return "WHEEL: DEVICE LOST";
