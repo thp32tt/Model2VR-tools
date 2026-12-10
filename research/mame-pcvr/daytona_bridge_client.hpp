@@ -137,9 +137,9 @@ public:
                ticks.QuadPart<=0||frequency.QuadPart<=0)return BridgeClockSample{};
             return BridgeClockSample{static_cast<uint64_t>(ticks.QuadPart),static_cast<uint64_t>(frequency.QuadPart)};
         },publish_,[&](){
-            // Observe status/epoch after the expensive conversion. A new
-            // session may subscribe, but the old capture must not follow it.
-            return BeginCapture()==capture_epoch&&producer_.RemoteEpoch()==remote;
+            // Observe the original owner twice after expensive conversion.
+            // Never subscribe a replacement on behalf of an old frame.
+            return producer_.ConfirmCapture(capture_epoch,remote,status_,scene_epoch_);
         },[&](){
             // Revoke on observed loss, never admit a new owner during export.
             // Full status/epoch reconciliation remains at BeginCapture.

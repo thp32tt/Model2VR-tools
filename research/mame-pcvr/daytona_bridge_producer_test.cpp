@@ -162,5 +162,22 @@ int main(){
     if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,21)||gate.MatchesCapture(last))return 71;
     status_reads=epoch_reads=0;
     if(gate.CheckCapture(last,20,running,ten)||status_reads||epoch_reads)return 72;
+    // Final publication is revoke-only even if the session changes
+    // between the two observations. A new capture must be explicit.
+    const auto final_capture=gate.CaptureEpoch();const auto final_subs=box.subs;
+    status_reads=epoch_reads=0;
+    auto stable_final=[&](){++epoch_reads;return uint64_t(21);};
+    if(!gate.ConfirmCapture(final_capture,21,running,stable_final)||
+       status_reads!=4||epoch_reads!=2||box.subs!=final_subs)return 73;
+    status_reads=epoch_reads=0;
+    auto torn_final=[&](){return ++epoch_reads==1?uint64_t(21):uint64_t(22);};
+    if(gate.ConfirmCapture(final_capture,21,running,torn_final)||box.active||
+       !gate.Armed()||box.subs!=final_subs||gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,21))return 74;
+    if(!gate.AdmitSession(DAYTONA_BRIDGE_RUNNING,22)||gate.MatchesCapture(final_capture))return 75;
+    const auto fresh=gate.CaptureEpoch();
+    status_reads=0;
+    auto terminal_final=[&](){return ++status_reads==4?DAYTONA_BRIDGE_STOPPED:DAYTONA_BRIDGE_RUNNING;};
+    auto twenty_two=[](){return uint64_t(22);};
+    if(gate.ConfirmCapture(fresh,22,terminal_final,twenty_two)||gate.Armed()||box.active)return 76;
     return 0;
 }

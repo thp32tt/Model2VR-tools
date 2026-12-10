@@ -336,6 +336,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<v.first_value<<'\t'<<v.last_value<<'\t'<<v.observations<<'\n';
     }
     std::cout<<"Join callback keys to command_occurrence by command_row; absent keys are unobserved, not neutral motor state\n";
+    std::cout<<"command_occurrence_offset_index\tcommand_row\tkind\tchannel\tfirst_row\tlast_row\tfirst_sec\tfirst_atto\tlast_sec\tlast_atto\n";
+    for(const auto& entry:occurrence_keys){
+        const auto& v=entry.span;
+        std::cout<<"command_occurrence_offset\t"<<entry.command_row<<'\t'<<entry.key.first<<'\t'
+                 <<entry.key.second<<'\t'<<v.first_row<<'\t'<<v.last_row
+                 <<'\t'<<v.first.first<<'\t'<<v.first.second
+                 <<'\t'<<v.last.first<<'\t'<<v.last.second<<'\n';
+    }
+    std::cout<<"Occurrence offsets are observed callback times relative to their command, never physical response latency or torque\n";
     std::cout<<"command_occurrence_edge_index\tcommand_row\tkind\tchannel\tfrom_row\tto_row\tfrom_value\tto_value\n";
     for(const auto& edge:occurrence_edges){
         std::cout<<"command_occurrence_edge\t"<<edge.command_row<<'\t'<<edge.key.first<<'\t'<<edge.key.second

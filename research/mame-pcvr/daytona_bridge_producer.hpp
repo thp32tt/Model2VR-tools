@@ -70,6 +70,14 @@ public:
         if(observed!=remote){Suspend();return false;}
         return MatchesCapture(capture)&&remote_epoch_==remote;
     }
+    // Final publication must not subscribe on behalf of a completed old
+    // frame. Double-observe the original token; only the next explicit
+    // capture boundary may admit a new session.
+    template<class Status,class Epoch>
+    bool ConfirmCapture(uint64_t capture,uint64_t remote,Status&& status_read,Epoch&& epoch_read){
+        return CheckCapture(capture,remote,status_read,epoch_read)&&
+               CheckCapture(capture,remote,status_read,epoch_read);
+    }
     // The ABI exposes status and epoch as separate reads. Reject a torn
     // observation before acquiring expensive MAME geometry. A terminal
     // second status disarms; a changed/zero epoch only suspends. Final
