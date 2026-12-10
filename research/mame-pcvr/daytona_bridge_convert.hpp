@@ -125,7 +125,8 @@ inline BridgeClock::time_point DecodeBridgeDeadline(BridgeClock::time_point now,
 }
 template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMailbox& source,
     const DaytonaSceneLease& lease,uint64_t frame,uint64_t remote,Sample sample,
-    DaytonaBridgePublishDeadline publish,const BridgeAdmission& confirm={}){
+    DaytonaBridgePublishDeadline publish,const BridgeAdmission& confirm={},
+    const BridgeAdmission& checkpoint={}){
     if(!remote||!publish||!lease.scene||lease.scene->frame!=frame||!source.Valid(lease))return false;
     return ExportBridgeFrameWith(*lease.scene,[&](const DaytonaBridgeFrame* f){
         if(!source.Valid(lease))return 0;
@@ -136,7 +137,11 @@ template<class Sample> inline bool ExportBridgeLeaseWithDeadline(DaytonaSceneMai
         if(!ValidBridgeClock(counter)||!source.Valid(lease)||(confirm&&!confirm()))return 0;
         const auto deadline=EncodeBridgeDeadline(counter,BridgeClock::now(),lease.expires);
         return deadline&&source.Valid(lease)?publish(f,remote,deadline):0;
-    },[&](){return source.Valid(lease);});
+    },[&](){
+        // Cheap remote-owner observations can cancel bounded conversion
+        // work; the final full owner fence and receiver admission remain.
+        return source.Valid(lease)&&(!checkpoint||checkpoint())&&source.Valid(lease);
+    });
 }
 inline std::unique_ptr<LiveScene> ImportBridgeFrame(const DaytonaBridgeFrame* f,
     const BridgeAdmission& admit={}){

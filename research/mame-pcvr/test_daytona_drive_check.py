@@ -189,6 +189,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t1\t2" not in pairs
     assert b"command_endpoint_pair\t42\tNEXT_COMMAND\tO\t64\t0" not in pairs
     assert b"command_endpoint_pair\t42\tTRACE_END" not in pairs
+    edges = [line for line in changes.splitlines() if line.startswith(b"command_occurrence_edge\t")]
+    assert edges == [
+        b"command_occurrence_edge\t1\tO\t64\t2\t4\t8\t8",
+        b"command_occurrence_edge\t1\tO\t64\t4\t5\t8\t9",
+        b"command_occurrence_edge\t1\tO\t64\t5\t6\t9\t8",
+        b"command_occurrence_edge\t1\tO\t64\t6\t7\t8\t9",
+        b"command_occurrence_edge\t8\tO\t64\t9\t10\t8\t9",
+        b"command_occurrence_edge\t11\tO\t64\t12\t13\t8\t9",
+        b"command_occurrence_edge\t16\tO\t64\t17\t18\t8\t9",
+    ]
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t9\t3\t2\n" in changes
     assert b"command_transition\t42\tNEXT_COMMAND\tO\t64\t8\t8\t1\t1\n" in changes
     assert b"command_transition\t42\tLIFECYCLE\tO\t64\t8\t9\t1\t1\n" in changes

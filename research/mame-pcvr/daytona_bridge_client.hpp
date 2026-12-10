@@ -131,7 +131,7 @@ public:
         auto& source=DaytonaScenes();
         const auto lease=source.AcquireLease(producer_.Epoch());
         const auto remote=producer_.RemoteEpoch();
-        return ExportBridgeLeaseWithDeadline(source,lease,frame,producer_.RemoteEpoch(),[](){
+        return ExportBridgeLeaseWithDeadline(source,lease,frame,remote,[](){
             LARGE_INTEGER ticks{},frequency{};
             if(!QueryPerformanceFrequency(&frequency)||!QueryPerformanceCounter(&ticks)||
                ticks.QuadPart<=0||frequency.QuadPart<=0)return BridgeClockSample{};
@@ -140,6 +140,11 @@ public:
             // Observe status/epoch after the expensive conversion. A new
             // session may subscribe, but the old capture must not follow it.
             return BeginCapture()==capture_epoch&&producer_.RemoteEpoch()==remote;
+        },[&](){
+            // A read-only early cancellation check, not a new admission.
+            // Full status/epoch reconciliation remains at BeginCapture.
+            return producer_.MatchesCapture(capture_epoch)&&
+                status_()==DAYTONA_BRIDGE_RUNNING&&scene_epoch_()==remote;
         });
     }
     // Called by the same MAME owner as Forward, never concurrently with

@@ -152,7 +152,16 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // from changes; interleaved channels never become a fabricated edge.
     struct CallbackTransition {std::uint64_t observations=0,intervals=0;};
     using TransitionKey=std::pair<CallbackKey,std::pair<unsigned,unsigned>>;
-    std::map<CallbackKey,unsigned> previous_values;
+    std::map<CallbackKey,Observation> previous_values;
+    // Original row endpoints for every adjacent same-key observation.
+    // At most one edge is emitted per callback row; bounded by trace limit.
+    struct OccurrenceEdge {
+        std::uint64_t command_row;
+        CallbackKey key;
+        std::uint64_t from_row,to_row;
+        unsigned from_value,to_value;
+    };
+    std::vector<OccurrenceEdge> occurrence_edges;
     std::map<TransitionKey,std::uint64_t> occurrence_transitions;
     std::map<std::pair<std::pair<unsigned,char>,TransitionKey>,CallbackTransition> command_transitions;
     // A bounded row index links each occurrence to original trace rows.
@@ -247,8 +256,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 ++it->second.observations;
                 const CallbackKey key{kind,channel};
                 const auto previous=previous_values.find(key);
-                if(previous!=previous_values.end())++occurrence_transitions[{key,{previous->second,value}}];
-                previous_values.insert_or_assign(key,value);
+                if(previous!=previous_values.end()){
+                    const auto& prior=previous->second;
+                    ++occurrence_transitions[{key,{prior.value,value}}];
+                    occurrence_edges.push_back({command_start.id,key,prior.id,id,prior.value,value});
+                }
+                previous_values.insert_or_assign(key,observation);
             }
         }
         ++counts[{kind,channel}];
@@ -322,6 +335,12 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<v.first_value<<'\t'<<v.last_value<<'\t'<<v.observations<<'\n';
     }
     std::cout<<"Join callback keys to command_occurrence by command_row; absent keys are unobserved, not neutral motor state\n";
+    std::cout<<"command_occurrence_edge_index\tcommand_row\tkind\tchannel\tfrom_row\tto_row\tfrom_value\tto_value\n";
+    for(const auto& edge:occurrence_edges){
+        std::cout<<"command_occurrence_edge\t"<<edge.command_row<<'\t'<<edge.key.first<<'\t'<<edge.key.second
+                 <<'\t'<<edge.from_row<<'\t'<<edge.to_row<<'\t'<<edge.from_value<<'\t'<<edge.to_value<<'\n';
+    }
+    std::cout<<"Edges join adjacent same-key raw callbacks within one command occurrence; equal values are observations, not motor changes\n";
     std::cout<<"command_first_observation_offset\tcommand_byte\tclosed_by\tkind\tchannel\tintervals\tmin_sec\tmin_atto\tmax_sec\tmax_atto\n";
     for(const auto& entry:command_first){
         const auto& group=entry.first.first;

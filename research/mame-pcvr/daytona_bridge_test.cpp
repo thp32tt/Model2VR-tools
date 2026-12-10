@@ -165,6 +165,19 @@ int main(){
     received_deadline=0;
     if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[](){return BridgeClockSample{};},
         AcceptDeadline,[&](){++owner_checks;return true;})||owner_checks!=2||received_deadline)return 61;
+    // Remote owner loss during conversion stops before QPC/ABI. A
+    // successful checkpoint is not a substitute for the final fence.
+    unsigned remote_polls=0,clock_samples=0,final_fences=0;
+    received_deadline=0;
+    if(ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){
+        ++clock_samples;return sample;
+    },AcceptDeadline,[&](){++final_fences;return true;},[&](){return ++remote_polls<2;})||
+        remote_polls!=2||clock_samples||final_fences||received_deadline)return 78;
+    remote_polls=0;
+    if(!ExportBridgeLeaseWithDeadline(destination,capped,s.frame,44,[&](){
+        ++clock_samples;return sample;
+    },AcceptDeadline,[&](){++final_fences;return true;},[&](){++remote_polls;return true;})||
+        remote_polls<2||clock_samples!=1||final_fences!=1||!received_deadline)return 79;
     // The real exporter must recheck after sampling QPC as well: the
     // source timeline may have changed while obtaining the clock sample.
     received_deadline=0;
