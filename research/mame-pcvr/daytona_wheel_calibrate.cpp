@@ -470,8 +470,57 @@ std::string Build(const Trace& t,const std::array<std::string,15>& args,
     }
     return profile;
 }
+// Derive a new profile from one bounded native-handle snapshot. Only the
+// existing response_curve tokens may change; the exact selected device ID,
+// measured endpoints, bindings and other options remain byte-for-byte.
+std::string TuneResponse(const std::filesystem::path& source,bool native,const std::array<double,3>& values){
+    std::array<char,4097> bytes{};std::size_t count=0;
+    Require(DaytonaReadProfileBytes(source,bytes,count),"missing or oversized input profile");
+    std::string data(bytes.data(),count);
+    const auto valid=[&](const std::string& text){
+        std::istringstream in(text);in.imbue(std::locale::classic());
+        return native?DaytonaNativeCalibration::Parse(in).mode==DaytonaNativeCalibration::Mode::Calibrated:
+            SelectedWheelProfile::Parse(in).mode==SelectedWheelMode::Explicit;
+    };
+    Require(valid(data),"source profile is invalid for the selected calibration mode");
+    for(double v:values)Require(DaytonaValidResponse(v),"invalid response exponent");
+    std::ostringstream option;option.imbue(std::locale::classic());
+    option<<"response_curve "<<std::setprecision(std::numeric_limits<double>::max_digits10)
+        <<values[0]<<' '<<values[1]<<' '<<values[2];
+    // The selected profile's first line is opaque identity, not grammar.
+    // After successful strict parsing, a body token equal to response_curve
+    // can only be the unique option name, never a numeric field.
+    constexpr auto ws=" \t\r\n\v\f";
+    std::size_t pos=native?0:data.find('\n')+1;
+    bool replaced=false;
+    while((pos=data.find_first_not_of(ws,pos))!=std::string::npos){
+        const auto end=data.find_first_of(ws,pos);
+        const auto token=data.substr(pos,end==std::string::npos?end:end-pos);
+        if(token=="response_curve"){
+            auto finish=end;
+            for(unsigned i=0;i<3;++i){
+                Require(finish!=std::string::npos,"missing response exponent");
+                const auto value=data.find_first_not_of(ws,finish);
+                Require(value!=std::string::npos,"missing response exponent");
+                finish=data.find_first_of(ws,value);
+            }
+            data.replace(pos,finish==std::string::npos?finish:finish-pos,option.str());
+            replaced=true;break;
+        }
+        if(end==std::string::npos)break;
+        pos=end;
+    }
+    if(!replaced){
+        if(data.back()!='\n')data+='\n';
+        data+=option.str();data+='\n';
+    }
+    Require(data.size()<=4096&&valid(data),"derived response profile exceeds bounds or is invalid");
+    return data;
+}
 void WriteNew(const std::filesystem::path& path,const std::string& profile){
-    auto* file=DaytonaOpenNewPath(path.c_str());Require(file!=nullptr,"cannot create a new profile (existing file not overwritten)");
+    // Binary mode is essential when tuning a CRLF profile on Windows:
+    // text-mode fwrite would translate its existing CRLF to CRCRLF.
+    auto* file=DaytonaOpenNewPath(path.c_str(),true);Require(file!=nullptr,"cannot create a new profile (existing file not overwritten)");
     const bool wrote=std::fwrite(profile.data(),1,profile.size(),file)==profile.size();
     const bool closed=std::fclose(file)==0;
     if(!wrote||!closed){std::error_code ec;std::filesystem::remove(path,ec);throw std::runtime_error("profile write failed");}
@@ -500,6 +549,19 @@ template<class Char> int Run(int argc,Char** argv){
         if(argc==3&&std::filesystem::path(argv[1])=="--validate-native"){
             Require(DaytonaNativeCalibration::Read(std::filesystem::path(argv[2])).mode==
                 DaytonaNativeCalibration::Mode::Calibrated,"invalid native MAME input profile");return 0;}
+        if(argc>=2&&(std::filesystem::path(argv[1])=="--tune-response"||
+                     std::filesystem::path(argv[1])=="--tune-native-response")){
+            Require(argc==7,"usage: --tune-response|--tune-native-response source-profile new-profile steering gas brake");
+            const bool native=std::filesystem::path(argv[1])=="--tune-native-response";
+            const std::array<double,3> values{
+                ResponseExponent(std::filesystem::path(argv[4]).string()),
+                ResponseExponent(std::filesystem::path(argv[5]).string()),
+                ResponseExponent(std::filesystem::path(argv[6]).string())};
+            const auto data=TuneResponse(std::filesystem::path(argv[2]),native,values);
+            WriteNew(std::filesystem::path(argv[3]),data);
+            std::cout<<"New response profile written; source unchanged. Physical calibration and rearm require verification. No torque enabled.\n";
+            return 0;
+        }
         // The operator supplies measured native MAME ADC endpoints; no
         // raw-device or torque inference. Validate with the actual game parser
         // before creating a new file, using the existing exclusive writer.
@@ -570,7 +632,7 @@ template<class Char> int Run(int argc,Char** argv){
                 <<unsigned(mapped.gas)<<'\t'<<unsigned(mapped.brake)<<'\n';
             return 0;
         }
-        Require(argc>=18&&argc<=40,"usage: DaytonaWheelCalibrate --inspect wheel.tsv | --preview wheel.tsv profile.txt | --check-rearm wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] [--response-curve steering gas brake] (native creation also accepts both saturation options and response curve)");
+        Require(argc>=18&&argc<=40,"usage: DaytonaWheelCalibrate --tune-response source new steering gas brake | --tune-native-response source new steering gas brake | --inspect wheel.tsv | --preview wheel.tsv profile.txt | --check-rearm wheel.tsv profile.txt | --validate profile.txt | --describe-selected profile.txt | --validate-native native-profile.txt | --preview-native native-profile.txt steering gas brake | --create-native new-profile.txt left center right gas-released gas-pressed brake-released brake-pressed [--deadzone steering gas brake] | --create-native-from-timeline drive-timeline.tsv new-profile.txt left-row center-row right-row gas-released-row gas-pressed-row brake-released-row brake-pressed-row [--deadzone steering gas brake] | wheel.tsv new-profile.txt steering-axis gas-axis brake-axis left-row center-released-row right-row gas-pressed-row brake-pressed-row neutral-button gear1 gear2 gear3 gear4 paddle-down paddle-up (-1 for unused) [--deadzone steering gas brake] [--hpattern-release-neutral] [--pedal-release-rows gas-released-row brake-released-row] [--pedal-saturation gas brake] [--steering-saturation left right] [--pedals-release-rearm] [--shifter-neutral-rearm] [--steering-center-rearm] [--paddle-release-rearm] [--response-curve steering gas brake] (native creation also accepts both saturation options and response curve)");
         std::optional<std::array<double,3>> deadzones,response;bool release_neutral=false,pedals_release_rearm=false,shifter_neutral_rearm=false,steering_center_rearm=false,paddle_release_rearm=false;
         std::optional<std::array<unsigned,2>> pedal_release_rows;
         std::optional<std::array<double,2>> saturation,steering_saturation;

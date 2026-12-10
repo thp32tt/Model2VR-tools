@@ -340,6 +340,49 @@ with tempfile.TemporaryDirectory() as tmp:
     assert curve.read_text().splitlines()[-1] == "response_curve 2 2 0.5"
     assert run("--preview-native", curve, "80", "130", "80") == "steering\tgas\tbrake\n152\t80\t128\n"
     curve.unlink()
+    # Reuse admitted measured endpoints without repeating a capture.
+    source = root / "한글 curve source.txt"
+    tuned = root / "한글 curve tuned.txt"
+    # Device identity may contain a literal option-like token. Body options
+    # need not occupy separate lines; preserve all unrelated bytes.
+    raw = (" response_curve MOZA R3  \r\n" + "\r\n".join(expected[1:]) +
+           "\r\ndeadzone 0 0 0 response_curve 2 2 0.5\tsteering_center_rearm\r\n").encode()
+    source.write_bytes(raw)
+    run("--tune-response", source, tuned, "0.5", "1", "2")
+    assert source.read_bytes() == raw
+    assert tuned.read_bytes() == raw.replace(b"response_curve 2 2 0.5", b"response_curve 0.5 1 2")
+    run("--validate", tuned)
+    assert run("--describe-selected", source) == run("--describe-selected", tuned)
+    saved = tuned.read_bytes()
+    run("--tune-response", source, tuned, "1", "1", "1", ok=False)
+    assert tuned.read_bytes() == saved
+    run("--tune-response", source, source, "1", "1", "1", ok=False)
+    assert source.read_bytes() == raw
+    tuned.unlink()
+    run("--tune-native-response", source, tuned, "1", "1", "1", ok=False)
+    assert not tuned.exists()
+    run("--tune-response", source, tuned, "0.49", "1", "1", ok=False)
+    assert not tuned.exists()
+    source.write_bytes(raw + b"response_curve 1 1 1\n")
+    run("--tune-response", source, tuned, "1", "1", "1", ok=False)
+    assert not tuned.exists()
+    source.write_bytes(out.read_bytes().rstrip())
+    raw = source.read_bytes()
+    run("--tune-response", source, tuned, "2", "2", "0.5")
+    assert tuned.read_bytes() == raw + b"\nresponse_curve 2 2 0.5\n"
+    tuned.unlink()
+    source.write_bytes(raw + b" " * (4096-len(raw)))
+    run("--tune-response", source, tuned, "1", "1", "1", ok=False)
+    assert not tuned.exists()
+    native_raw = b"40 120 200 1 220 40 32 224 deadzone 0 0 0 response_curve 2 2 0.5"
+    source.write_bytes(native_raw)
+    run("--tune-native-response", source, tuned, "1", "1", "1")
+    assert source.read_bytes() == native_raw
+    assert run("--preview-native", tuned, "80", "130", "80") == "steering\tgas\tbrake\n176\t128\t80\n"
+    assert tuned.read_text() == native_raw.decode().replace("response_curve 2 2 0.5", "response_curve 1 1 1")
+    tuned.unlink()
+    run("--tune-response", source, tuned, "1", "1", "1", ok=False)
+    assert not tuned.exists()
     original = out.read_bytes()
     run(trace, out, *args, ok=False)
     assert out.read_bytes() == original

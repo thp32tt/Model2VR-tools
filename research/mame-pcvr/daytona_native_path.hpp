@@ -36,16 +36,16 @@ inline const DaytonaPathChar* DaytonaPathEnv(const char* name) noexcept {
     }
     return _wgetenv(wide);
 }
-inline std::FILE* DaytonaOpenNewPath(const DaytonaPathChar* path) noexcept {
-    return path&&*path?_wfopen(path,L"wx"):nullptr;
+inline std::FILE* DaytonaOpenNewPath(const DaytonaPathChar* path,bool binary=false) noexcept {
+    return path&&*path?_wfopen(path,binary?L"wbx":L"wx"):nullptr;
 }
 #else
 using DaytonaPathChar=char;
 inline const DaytonaPathChar* DaytonaPathEnv(const char* name) noexcept {
     return name?std::getenv(name):nullptr;
 }
-inline std::FILE* DaytonaOpenNewPath(const DaytonaPathChar* path) noexcept {
-    return path&&*path?std::fopen(path,"wx"):nullptr;
+inline std::FILE* DaytonaOpenNewPath(const DaytonaPathChar* path,bool binary=false) noexcept {
+    return path&&*path?std::fopen(path,binary?"wbx":"wx"):nullptr;
 }
 #endif
 inline std::FILE* DaytonaOpenTrace(const char* name) noexcept {
