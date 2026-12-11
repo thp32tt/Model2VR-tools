@@ -80,7 +80,7 @@ inline constexpr bool DaytonaMenuNativeAdc(uint32_t state) noexcept {
     return state==DAYTONA_WHEEL_NATIVE_ADC||state==DAYTONA_WHEEL_CALIBRATED_ADC||state==DAYTONA_WHEEL_NATIVE_CAL_INVALID;
 }
 inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w) noexcept {
-    if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_NATIVE_CAL_INVALID)return false;
+    if(w.size!=sizeof(w)||w.version!=DAYTONA_BRIDGE_WHEEL_VERSION||w.state>DAYTONA_WHEEL_SELECTED_ADC)return false;
     if(w.gear_latch>5||(w.gear_latch?(!w.gear_fresh_for_ns||w.gear_fresh_for_ns>DAYTONA_WHEEL_MAX_FRESH_NS):w.gear_fresh_for_ns!=0))return false;
     if(w.state==DAYTONA_WHEEL_NATIVE_CAL_INVALID)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
@@ -88,7 +88,7 @@ inline constexpr bool DaytonaMenuWheelValid(const DaytonaBridgeWheelTelemetry& w
     if(w.state==DAYTONA_WHEEL_NATIVE_ADC)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
             w.steering<=255&&w.gas<=255&&w.brake<=255;
-    if(w.state==DAYTONA_WHEEL_LIVE||w.state==DAYTONA_WHEEL_CALIBRATED_ADC)
+    if(w.state==DAYTONA_WHEEL_LIVE||w.state==DAYTONA_WHEEL_CALIBRATED_ADC||w.state==DAYTONA_WHEEL_SELECTED_ADC)
         return w.fresh_for_ns&&w.fresh_for_ns<=DAYTONA_WHEEL_MAX_FRESH_NS&&!w.rearm_mask&&
             w.steering>=32&&w.steering<=224&&w.gas>=32&&w.gas<=224&&w.brake>=32&&w.brake<=224;
     return (!w.gear_latch||w.state==DAYTONA_WHEEL_NATIVE)&&!w.fresh_for_ns&&!w.steering&&!w.gas&&!w.brake&&(w.state==DAYTONA_WHEEL_REARM?
@@ -145,8 +145,9 @@ inline std::string DaytonaMenuWheelLabel(const DaytonaBridgeWheelTelemetry& w){
         (w.gear_latch?" LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):std::string{});
     case DAYTONA_WHEEL_NATIVE_ADC:
     case DAYTONA_WHEEL_CALIBRATED_ADC:
+    case DAYTONA_WHEEL_SELECTED_ADC:
     case DAYTONA_WHEEL_LIVE:return std::string(w.state==DAYTONA_WHEEL_NATIVE_ADC?"WHEEL: NATIVE ADC S":
-        w.state==DAYTONA_WHEEL_CALIBRATED_ADC?"WHEEL: CAL ADC S":"WHEEL: LIVE ADC S")+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake)+
+        w.state==DAYTONA_WHEEL_CALIBRATED_ADC?"WHEEL: CAL ADC S":w.state==DAYTONA_WHEEL_SELECTED_ADC?"WHEEL: GAME ADC S":"WHEEL: POLL ADC S")+std::to_string(w.steering)+" G"+std::to_string(w.gas)+" B"+std::to_string(w.brake)+
         (w.gear_latch?" LAST GEAR "+(w.gear_latch==1?std::string("N"):std::to_string(w.gear_latch-1)):std::string{});
     case DAYTONA_WHEEL_WAITING:return "WHEEL: WAITING";
     case DAYTONA_WHEEL_INVALID:return "WHEEL: INVALID PROFILE";
@@ -377,7 +378,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
         text(DaytonaGameTrackingLabel(tracking),424,226,2,
             tracking.status==DaytonaMenuTrackingStatus::Tracked&&tracking.gap_mm<=9999?RGB{144,224,237}:RGB{245,185,110});
     text(DaytonaMenuWheelLabel(wheel),24,241,2,
-        DaytonaMenuWheelValid(wheel)&&wheel.state==DAYTONA_WHEEL_LIVE?RGB{144,224,237}:RGB{185,195,208});
+        DaytonaMenuWheelValid(wheel)&&(wheel.state==DAYTONA_WHEEL_LIVE||wheel.state==DAYTONA_WHEEL_SELECTED_ADC)?RGB{144,224,237}:RGB{185,195,208});
     return pixels;
 }
 }

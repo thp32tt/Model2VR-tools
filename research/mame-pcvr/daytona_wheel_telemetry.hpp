@@ -23,7 +23,29 @@ private:
     unsigned adc_mask_=0,adc_source_=0;
     bool suspended_=false,finished_=false,adc_rejected_=false;
     Clock::time_point rejected_at_{};
-    void ClearAdc() noexcept {adc_mask_=0;adc_rejected_=false;}
+    // Separate selected game-consumed ADC evidence from provider poll values.
+    std::array<Clock::time_point,3> selected_at_{};
+    std::array<uint32_t,3> selected_adc_{};
+    Clock::time_point selected_last_{};
+    uint64_t selected_generation_=0;
+    unsigned selected_mask_=0;
+    bool selected_seen_=false;
+    void ClearAdc() noexcept {adc_mask_=0;adc_rejected_=false;selected_mask_=0;selected_seen_=false;}
+    void PreviewSelectedAdc(const SelectedWheelSample& sample,Clock::time_point now,
+                            DaytonaBridgeWheelTelemetry& out) const noexcept {
+        if(sample.mode!=SelectedWheelMode::Explicit||!sample.fresh||!selected_seen_||
+           sample.generation!=selected_generation_||selected_mask_!=7)return;
+        auto remaining=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
+        for(auto stamp:selected_at_){
+            if(now<stamp||now-stamp>=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS))return;
+            remaining=std::min(remaining,std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS)-(now-stamp)));
+        }
+        if(remaining.count()<=0)return;
+        out.state=DAYTONA_WHEEL_SELECTED_ADC;
+        out.steering=selected_adc_[0];out.gas=selected_adc_[1];out.brake=selected_adc_[2];
+        out.fresh_for_ns=static_cast<uint32_t>(remaining.count());
+    }
     void PreviewAdc(Clock::time_point now,DaytonaBridgeWheelTelemetry& out) const noexcept {
         const auto limit=std::chrono::nanoseconds(DAYTONA_WHEEL_MAX_FRESH_NS);
         if(adc_rejected_){
@@ -82,12 +104,31 @@ public:
             adc_source_=source;adc_[channel]=value;adc_at_[channel]=observed;adc_mask_|=1u<<channel;
         }catch(...){}
     }
+    // Only an actual committed selected ADC callback can populate this set.
+    // Its clock is sampled before the game read, never renewed by a poll.
+    void PublishSelectedAdc(const SelectedWheelSample& sample,unsigned channel,unsigned value,
+                            Clock::time_point observed) noexcept {
+        try {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if(suspended_||finished_)return;
+            if(sample.mode!=SelectedWheelMode::Explicit){selected_mask_=0;return;}
+            if(selected_seen_&&(observed<selected_last_||sample.generation<selected_generation_)){
+                selected_mask_=0;return;
+            }
+            if(!selected_seen_||sample.generation!=selected_generation_)selected_mask_=0;
+            selected_seen_=true;selected_generation_=sample.generation;selected_last_=observed;
+            if(!sample.fresh||channel>=3||value<32||value>224){selected_mask_=0;return;}
+            selected_at_[channel]=observed;selected_adc_[channel]=value;selected_mask_|=1u<<channel;
+        }catch(...){}
+    }
     void Publish(const SelectedWheelSample& sample,unsigned gear,Clock::time_point observed) noexcept {
         try {
             std::lock_guard<std::mutex> lock(mutex_);
             if(suspended_||finished_)return;
             const bool admitted=sample.mode==SelectedWheelMode::Native||
                 (sample.mode==SelectedWheelMode::Explicit&&sample.fresh);
+            if(sample.mode==SelectedWheelMode::Explicit&&(!sample.fresh||
+               (selected_seen_&&sample.generation!=selected_generation_)))selected_mask_=0;
             latch_=admitted&&gear<=4?gear+1:0;
             mode_=sample.mode;generation_=sample.generation;observed_=observed;
         }catch(...){}
@@ -102,6 +143,7 @@ public:
             return true;
         }
         if(sample.mode==SelectedWheelMode::Native)PreviewAdc(now,out);
+        else PreviewSelectedAdc(sample,now,out);
         if(!latch_||sample.mode!=mode_||
            (sample.mode!=SelectedWheelMode::Native&&
             (sample.mode!=SelectedWheelMode::Explicit||!sample.fresh))||
@@ -173,11 +215,17 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
         // time left to compose an image. Do not change the actual game state.
         if(ns<=0||ns>DAYTONA_WHEEL_MAX_FRESH_NS)return false;
         out->fresh_for_ns=static_cast<uint32_t>(ns);
-        out->steering=sample.cabinet.steering;out->gas=sample.cabinet.gas;out->brake=sample.cabinet.brake;
+        if(preview.value.state==DAYTONA_WHEEL_SELECTED_ADC){
+            out->fresh_for_ns=std::min(out->fresh_for_ns,preview.value.fresh_for_ns);
+            out->steering=preview.value.steering;out->gas=preview.value.gas;out->brake=preview.value.brake;
+        }else{
+            out->steering=sample.cabinet.steering;out->gas=sample.cabinet.gas;out->brake=sample.cabinet.brake;
+        }
         out->gear_latch=preview.value.gear_latch;
         out->gear_fresh_for_ns=preview.value.gear_fresh_for_ns;
     }else if(wire==DAYTONA_WHEEL_REARM)out->rearm_mask=sample.rearm_mask;
-    out->state=wire;
+    out->state=sample.fresh&&preview.value.state==DAYTONA_WHEEL_SELECTED_ADC?
+        static_cast<uint32_t>(DAYTONA_WHEEL_SELECTED_ADC):wire;
     return true;
 }
 }

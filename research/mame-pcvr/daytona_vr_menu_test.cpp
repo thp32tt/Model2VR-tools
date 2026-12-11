@@ -296,7 +296,7 @@ int main(){
     auto wheel=DaytonaMenuWheelEmpty();
     CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: NOT OBSERVED");
     wheel.state=DAYTONA_WHEEL_LIVE;wheel.steering=128;wheel.gas=32;wheel.brake=224;wheel.fresh_for_ns=100000000u;
-    CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: LIVE ADC S128 G32 B224");
+    CHECK(DaytonaMenuWheelValid(wheel)&&DaytonaMenuWheelLabel(wheel)=="WHEEL: POLL ADC S128 G32 B224");
     const auto live_wheel=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,Status::SessionOnly,
         DaytonaMenuRecenterStatus::Unavailable,{},DaytonaFlatLayers::Both,Opacity::Full,Size::Standard,0,wheel);
     const auto preflight_live=BuildDaytonaMenuPixels(false,DaytonaSceneStatus::CalibrationRequired,Status::SessionOnly,
@@ -313,7 +313,7 @@ int main(){
     CHECK(observed.Current(at+std::chrono::milliseconds(99)).state==DAYTONA_WHEEL_LIVE);
     CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
     auto with_gear=wheel;with_gear.gear_latch=5;with_gear.gear_fresh_for_ns=50000000u;
-    CHECK(DaytonaMenuWheelValid(with_gear)&&DaytonaMenuWheelLabel(with_gear)=="WHEEL: LIVE ADC S128 G32 B224 LAST GEAR 4");
+    CHECK(DaytonaMenuWheelValid(with_gear)&&DaytonaMenuWheelLabel(with_gear)=="WHEEL: POLL ADC S128 G32 B224 LAST GEAR 4");
     CHECK(!DaytonaMenuWheelEqual(wheel,with_gear));
     observed.Observe(with_gear,at);
     CHECK(observed.Current(at+std::chrono::milliseconds(49)).gear_latch==5);
@@ -351,6 +351,13 @@ int main(){
     CHECK(observed.Current(at+std::chrono::milliseconds(50)).state==DAYTONA_WHEEL_NATIVE&&
         observed.Current(at+std::chrono::milliseconds(50)).gear_latch==2);
     native_rejected.steering=128;CHECK(!DaytonaMenuWheelValid(native_rejected));
+    auto selected_adc=wheel;selected_adc.state=DAYTONA_WHEEL_SELECTED_ADC;
+    CHECK(DaytonaMenuWheelValid(selected_adc)&&DaytonaMenuWheelLabel(selected_adc)=="WHEEL: GAME ADC S128 G32 B224");
+    CHECK(!DaytonaMenuWheelEqual(wheel,selected_adc));
+    observed.Observe(selected_adc,at);
+    CHECK(observed.Current(at+std::chrono::milliseconds(99)).state==DAYTONA_WHEEL_SELECTED_ADC);
+    CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
+    selected_adc.steering=31;CHECK(!DaytonaMenuWheelValid(selected_adc));
     auto renewed=wheel;renewed.fresh_for_ns=200000000u;
     CHECK(DaytonaMenuWheelEqual(wheel,renewed));
     CHECK(!DaytonaMenuWheelValid(DaytonaBridgeWheelTelemetry{sizeof(wheel),DAYTONA_BRIDGE_WHEEL_VERSION,DAYTONA_WHEEL_LIVE,0,128,32,224,0,0,0}));

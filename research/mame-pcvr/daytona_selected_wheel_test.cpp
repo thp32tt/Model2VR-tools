@@ -138,6 +138,40 @@ int main(){
         CHECK(!ReadDaytonaWheelTelemetry(native,nullptr));
     }
     {
+        // Provider polls remain visible but cannot impersonate committed game ADC.
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1");
+        SelectedWheelState state(p);DaytonaCommittedGearEvidence evidence;
+        const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        auto w=DaytonaBridgeWheelTelemetry{sizeof(DaytonaBridgeWheelTelemetry),DAYTONA_BRIDGE_WHEEL_VERSION,0,0,0,0,0,0,0,0};
+        std::array<std::int32_t,8> raw{0,0,0};
+        CHECK(state.PublishFromPoll("ID",raw,7,0,0,ms(1),ms(2)));
+        auto s=state.ReadCabinet(true,ms(3));CHECK(s.fresh);
+        evidence.PublishSelectedAdc(s,0,s.cabinet.steering,ms(3));
+        evidence.PublishSelectedAdc(s,1,s.cabinet.gas,ms(4));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(5),&evidence)&&w.state==DAYTONA_WHEEL_LIVE);
+        evidence.PublishSelectedAdc(s,2,s.cabinet.brake,ms(5));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(6),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC&&w.fresh_for_ns==245000000u);
+        const auto old_steer=w.steering;
+        raw[0]=30000;CHECK(state.PublishFromPoll("ID",raw,7,0,0,ms(100),ms(101)));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(102),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC&&w.steering==old_steer&&w.fresh_for_ns==151000000u);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(253),&evidence)&&w.state==DAYTONA_WHEEL_LIVE&&w.steering!=old_steer);
+        auto live=state.ReadCabinet(true,ms(254));CHECK(live.fresh);
+        evidence.PublishSelectedAdc(live,0,live.cabinet.steering,ms(254));
+        evidence.PublishSelectedAdc(live,1,live.cabinet.gas,ms(255));
+        state.Lost("ID",ms(256));CHECK(state.PublishFromPoll("ID",raw,7,0,0,ms(257),ms(258)));
+        auto recovered=state.ReadCabinet(true,ms(259));CHECK(recovered.fresh&&recovered.generation!=live.generation);
+        evidence.PublishSelectedAdc(recovered,2,recovered.cabinet.brake,ms(259));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(260),&evidence)&&w.state==DAYTONA_WHEEL_LIVE);
+        evidence.PublishSelectedAdc(recovered,0,recovered.cabinet.steering,ms(260));
+        evidence.PublishSelectedAdc(recovered,1,recovered.cabinet.gas,ms(261));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(262),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC);
+        evidence.PublishSelectedAdc(live,2,live.cabinet.brake,ms(263)); // old generation cannot seed a new set
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(264),&evidence)&&w.state==DAYTONA_WHEEL_LIVE);
+        evidence.SetSuspended(true);evidence.PublishSelectedAdc(recovered,0,recovered.cabinet.steering,ms(265));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(266),&evidence)&&w.state==DAYTONA_WHEEL_PAUSED);
+        evidence.SetSuspended(false);CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(267),&evidence)&&w.state==DAYTONA_WHEEL_LIVE);
+    }
+    {
         // The actual selected provider must not use shaped ADC alone to
         // establish a safe rearm. Small nonzero linear inputs round to
         // neutral with exponent 2; the existing linear gate still blocks.

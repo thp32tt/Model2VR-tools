@@ -95,10 +95,12 @@ jobs:
               assert "const bool commit = !machine().side_effects_disabled();" in part
               gate = part.index("\tif (commit) {\n")
               publish = f"\t\tif (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now());"
+              selected_publish = f"\t\telse if (selected.mode == model2vr_mame::SelectedWheelMode::Explicit) model2vr_mame::DaytonaCommittedGear().PublishSelectedAdc(selected,{channel},input.{field},adc_observed);"
+              assert part.index("const auto adc_observed =") < part.index("ReadCabinet(commit)")
               cabinet = f"model2vr_mame::RecordDaytonaCabinet({channel},input.{field},source"
               timeline = f"model2vr_mame::RecordDaytonaTimeline('A',{channel},input.{field},source"
-              assert all(part.count(x) == 1 for x in (publish, cabinet, timeline))
-              assert gate < part.index(publish) < part.index(cabinet) < part.index(timeline) < part.index("\n\t}\n\treturn input.")
+              assert all(part.count(x) == 1 for x in (publish, selected_publish, cabinet, timeline))
+              assert gate < part.index(publish) < part.index(selected_publish) < part.index(cabinet) < part.index(timeline) < part.index("\n\t}\n\treturn input.")
           for name, evidence, selected, first in (
               ("pause", "SetSuspended(true)", "SetSuspended(true)", "evidence"),
               ("resume", "SetSuspended(false)", "SetSuspended(false)", "selected"),

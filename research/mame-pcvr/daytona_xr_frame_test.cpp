@@ -483,6 +483,16 @@ int main(){
     menu.SetWheelTelemetry(preflight_wheel,PreflightClock::now()-std::chrono::milliseconds(1));
     CHECK(preflight_frame()&&count==7&&submitted==1);
     CHECK(preflight_frame()&&count==4&&submitted==1);
+    auto game_adc=preflight_wheel;game_adc.state=DAYTONA_WHEEL_SELECTED_ADC;
+    game_adc.gear_latch=0;game_adc.gear_fresh_for_ns=0;
+    menu.SetWheelTelemetry(game_adc,PreflightClock::now());
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    menu.SetWheelTelemetry(game_adc,PreflightClock::now());
+    CHECK(preflight_frame()&&count==4&&submitted==1);
+    game_adc.fresh_for_ns=1;
+    menu.SetWheelTelemetry(game_adc,PreflightClock::now()-std::chrono::milliseconds(1));
+    CHECK(preflight_frame()&&count==7&&submitted==1);
+    CHECK(preflight_frame()&&count==4&&submitted==1);
     auto native_gear=DaytonaMenuWheelEmpty();native_gear.state=DAYTONA_WHEEL_NATIVE;
     native_gear.gear_latch=3;native_gear.gear_fresh_for_ns=DAYTONA_WHEEL_MAX_FRESH_NS;
     menu.SetWheelTelemetry(native_gear,PreflightClock::now());
