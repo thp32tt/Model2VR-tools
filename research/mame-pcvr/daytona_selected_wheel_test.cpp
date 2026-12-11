@@ -30,7 +30,7 @@ int main(){
         const auto journal=state.ReadGear(true,ms(6));CHECK(journal.sample.fresh&&journal.count>0);
         DaytonaCommittedGearEvidence gear;
         gear.Publish(journal.sample,3,ms(6));
-        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(7),&gear)&&w.gear_latch==4&&w.gear_fresh_for_ns==249000000u);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(7),&gear)&&w.gear_latch==4&&w.gear_fresh_for_ns==247000000u);
         CHECK(state.PublishFromPoll("ID",raw,7,2,2,ms(250),ms(251)));
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(256),&gear)&&w.state==DAYTONA_WHEEL_LIVE&&!w.gear_latch);
         gear.Publish(journal.sample,0,ms(252));
@@ -153,8 +153,10 @@ int main(){
         CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(6),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC&&w.fresh_for_ns==245000000u);
         const auto old_steer=w.steering;
         raw[0]=30000;CHECK(state.PublishFromPoll("ID",raw,7,0,0,ms(100),ms(101)));
-        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(102),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC&&w.steering==old_steer&&w.fresh_for_ns==151000000u);
-        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(253),&evidence)&&w.state==DAYTONA_WHEEL_LIVE&&w.steering!=old_steer);
+        const auto current=state.ReadGear(true,ms(101)).sample;
+        evidence.Publish(current,2,ms(101));
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(102),&evidence)&&w.state==DAYTONA_WHEEL_SELECTED_ADC&&w.steering==old_steer&&w.fresh_for_ns==151000000u&&w.gear_latch==3&&w.gear_fresh_for_ns==248000000u);
+        CHECK(ReadDaytonaWheelTelemetry(state,&w,ms(253),&evidence)&&w.state==DAYTONA_WHEEL_LIVE&&w.steering!=old_steer&&w.gear_latch==3&&w.gear_fresh_for_ns==97000000u);
         auto live=state.ReadCabinet(true,ms(254));CHECK(live.fresh);
         evidence.PublishSelectedAdc(live,0,live.cabinet.steering,ms(254));
         evidence.PublishSelectedAdc(live,1,live.cabinet.gas,ms(255));

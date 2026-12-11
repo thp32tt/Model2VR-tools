@@ -222,7 +222,9 @@ inline bool ReadDaytonaWheelTelemetry(SelectedWheelState& selected,DaytonaBridge
             out->steering=sample.cabinet.steering;out->gas=sample.cabinet.gas;out->brake=sample.cabinet.brake;
         }
         out->gear_latch=preview.value.gear_latch;
-        out->gear_fresh_for_ns=preview.value.gear_fresh_for_ns;
+        // A retained selected gear may outlive the committed ADC set, but
+        // never the current provider admission that authorized the sample.
+        out->gear_fresh_for_ns=std::min(preview.value.gear_fresh_for_ns,static_cast<uint32_t>(ns));
     }else if(wire==DAYTONA_WHEEL_REARM)out->rearm_mask=sample.rearm_mask;
     out->state=sample.fresh&&preview.value.state==DAYTONA_WHEEL_SELECTED_ADC?
         static_cast<uint32_t>(DAYTONA_WHEEL_SELECTED_ADC):wire;

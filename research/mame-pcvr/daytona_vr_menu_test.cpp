@@ -357,6 +357,16 @@ int main(){
     observed.Observe(selected_adc,at);
     CHECK(observed.Current(at+std::chrono::milliseconds(99)).state==DAYTONA_WHEEL_SELECTED_ADC);
     CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
+    selected_adc.gear_latch=4;selected_adc.gear_fresh_for_ns=150000000u;
+    observed.Observe(selected_adc,at);
+    const auto selected_gear=observed.Current(at+std::chrono::milliseconds(100));
+    CHECK(selected_gear.state==DAYTONA_WHEEL_SELECTED_GEAR&&selected_gear.gear_latch==4&&!selected_gear.steering&&!selected_gear.gas&&!selected_gear.brake&&!selected_gear.fresh_for_ns);
+    CHECK(DaytonaMenuWheelValid(selected_gear)&&DaytonaMenuWheelLabel(selected_gear)=="WHEEL: GAME ADC UNKNOWN LAST GEAR 3");
+    CHECK(observed.Current(at+std::chrono::milliseconds(149)).state==DAYTONA_WHEEL_SELECTED_GEAR);
+    CHECK(observed.Current(at+std::chrono::milliseconds(150)).state==DAYTONA_WHEEL_UNOBSERVED);
+    selected_adc.gear_fresh_for_ns=50000000u;observed.Observe(selected_adc,at);
+    CHECK(observed.Current(at+std::chrono::milliseconds(50)).state==DAYTONA_WHEEL_SELECTED_ADC&&!observed.Current(at+std::chrono::milliseconds(50)).gear_latch);
+    CHECK(observed.Current(at+std::chrono::milliseconds(100)).state==DAYTONA_WHEEL_UNOBSERVED);
     selected_adc.steering=31;CHECK(!DaytonaMenuWheelValid(selected_adc));
     auto renewed=wheel;renewed.fresh_for_ns=200000000u;
     CHECK(DaytonaMenuWheelEqual(wheel,renewed));

@@ -86,7 +86,7 @@ enum {
     DAYTONA_WHEEL_JOURNAL_OVERFLOW=16,
     /* Actual native main-board reads, not DirectInput/device admission. */
     DAYTONA_WHEEL_NATIVE_ADC=17, DAYTONA_WHEEL_CALIBRATED_ADC=18,
-    DAYTONA_WHEEL_NATIVE_CAL_INVALID=19, DAYTONA_WHEEL_SELECTED_ADC=20
+    DAYTONA_WHEEL_NATIVE_CAL_INVALID=19, DAYTONA_WHEEL_SELECTED_ADC=20, DAYTONA_WHEEL_SELECTED_GEAR=21
 };
 typedef struct DaytonaBridgeWheelTelemetry {
     uint32_t size,version,state,rearm_mask,steering,gas,brake;
