@@ -81,10 +81,12 @@ DaytonaStereoBuildFailure PreflightDaytonaView(const LiveScene& s,const DaytonaV
 }
 // Source -> both eyes in a single temporary packet. Original bucket/window
 // traversal remains untouched. Unclassified views are omitted, not called HUD.
-inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
-                            std::array<DaytonaEye,2> eyes,StereoPacket& out,
-                            const std::atomic<bool>* stop_requested=nullptr,
-                            const std::function<bool()>& admit={},DaytonaStereoBuildFailure* failure=nullptr){
+namespace detail {
+template<class Packet,class BindPayload>
+bool BuildDaytonaStereoPacket(const LiveScene& s,const DaytonaViewProfile& p,
+    std::array<DaytonaEye,2> eyes,Packet& out,BindPayload&& bind_payload,
+    const std::atomic<bool>* stop_requested,const std::function<bool()>& admit,
+    DaytonaStereoBuildFailure* failure){
     const auto report=[&](DaytonaStereoBuildFailure reason){if(failure)*failure=reason;};
     report(DaytonaStereoBuildFailure::InvalidData);
     const auto stopped=[&](){return stop_requested&&stop_requested->load();};
@@ -105,7 +107,7 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
     unsigned selected=0;
     const auto selection=PreflightDaytonaView(s,p,cancelled,selected);
     if(selection!=DaytonaStereoBuildFailure::None){report(selection);return false;}
-    StereoPacket next;
+    Packet next;
     next.frame=s.frame;next.total=static_cast<std::uint32_t>(s.polygons.size());next.source_depth=true;
     next.layer_left=static_cast<unsigned>(c[0]);next.layer_top=static_cast<unsigned>(c[1]);
     next.layer_width=static_cast<unsigned>(c[2]-c[0]+1);next.layer_height=static_cast<unsigned>(c[3]-c[1]+1);
@@ -155,15 +157,48 @@ inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
             ++next.selected;
         }
         if(next.selected!=selected||cancelled())return false;
-        // The source lease may expire during a multi-megabyte CPU copy.
-        // Preserve the previous complete packet until all three buffers and
-        // both eyes are admitted. Reuse the receiving ABI copy contract.
-        const auto copy_admitted=[&](){return !cancelled();};
-        if(!CopyDaytonaSceneBytes(next.material,s.material.data(),s.material.size(),copy_admitted)||
-           !CopyDaytonaSceneBytes(next.background,s.background.data(),s.background.size(),copy_admitted)||
-           !CopyDaytonaSceneBytes(next.foreground,s.foreground.data(),s.foreground.size(),copy_admitted))return false;
+        if(!bind_payload(next,[&](){return !cancelled();}))return false;
     }catch(...){return false;}
     if(cancelled())return false;
     out=std::move(next);report(DaytonaStereoBuildFailure::None);return true;
 }
+} // namespace detail
+
+// The standalone/offline API still owns all bytes after the caller releases
+// the source. It may never retain a borrowed LiveScene reference.
+inline bool BuildLiveStereo(const LiveScene& s,const DaytonaViewProfile& p,
+    std::array<DaytonaEye,2> eyes,StereoPacket& out,
+    const std::atomic<bool>* stop_requested=nullptr,
+    const std::function<bool()>& admit={},DaytonaStereoBuildFailure* failure=nullptr){
+    return detail::BuildDaytonaStereoPacket(s,p,eyes,out,[&](StereoPacket& next,const auto& allowed){
+        return CopyDaytonaSceneBytes(next.material,s.material.data(),s.material.size(),allowed)&&
+            CopyDaytonaSceneBytes(next.background,s.background.data(),s.background.size(),allowed)&&
+            CopyDaytonaSceneBytes(next.foreground,s.foreground.data(),s.foreground.size(),allowed);
+    },stop_requested,admit,failure);
+}
+
+// One frame-local owner pins the exact, immutable DLL snapshot behind the
+// current eye geometry. It is not MAME memory, a cross-frame cache or a new
+// lease: a still-live shared_ptr cannot authorize rendering after reset.
+class DaytonaLeasedStereoPacket : public DaytonaStereoGeometry {
+    std::shared_ptr<const LiveScene> source_;
+    static const std::vector<std::uint8_t>& Empty() noexcept {
+        static const std::vector<std::uint8_t> empty;return empty;
+    }
+public:
+    const auto& Material() const noexcept {return source_?source_->material:Empty();}
+    const auto& Background() const noexcept {return source_?source_->background:Empty();}
+    const auto& Foreground() const noexcept {return source_?source_->foreground:Empty();}
+    bool Build(DaytonaSceneMailbox& box,const DaytonaSceneLease& lease,const DaytonaViewProfile& p,
+        const std::array<DaytonaEye,2>& eyes,const std::atomic<bool>* stop_requested=nullptr,
+        DaytonaStereoBuildFailure* failure=nullptr){
+        if(!lease.scene){
+            if(failure)*failure=DaytonaStereoBuildFailure::InvalidData;
+            return false;
+        }
+        return detail::BuildDaytonaStereoPacket(*lease.scene,p,eyes,*this,
+            [&](DaytonaLeasedStereoPacket& next,const auto&){next.source_=lease.scene;return true;},
+            stop_requested,[&](){return box.Valid(lease);},failure);
+    }
+};
 }

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_view_profile.hpp"
+#include "model2vr_geometry_source.hpp"
 #include <cstdio>
 #include <cstdint>
 #include <iomanip>
@@ -69,6 +70,24 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
                 g.kind<=2&&std::isfinite(p.focus[0])&&std::isfinite(p.focus[1])&&
                 std::isfinite(g.zmin)&&std::isfinite(g.zmax)&&g.zmin<=g.zmax&&g.polys>0&&g.polys<=total-sum&&
                 g.corners>=3*g.polys&&g.corners<=4*g.polys,"invalid camera group");
+            if(epoch_observed){
+                // Native V3 uses DaytonaGeometrySourceValid before collecting
+                // and merges equal (window, viewport, center, kind, focus)
+                // keys BEFORE computing each group's counters and extrema.
+                // Matrix elements are not serialized; check represented
+                // source fields only, never claim matrix provenance.
+                GeometrySource source{};
+                source.kind=static_cast<GeometryKind>(g.kind);
+                source.focus_x=p.focus[0];source.focus_y=p.focus[1];
+                Require(DaytonaGeometrySourceValid(source),"inconsistent camera group kind and focus");
+                const auto key=ConvertDaytonaBridgeProfile(p);
+                for(const auto& prior:record.groups){
+                    const auto other=ConvertDaytonaBridgeProfile(prior.p);
+                    Require(prior.kind!=g.kind||key.focus!=other.focus||
+                        !SameDaytonaView(key,other.window,other.viewport,other.center),
+                        "duplicate native camera group key");
+                }
+            }
             sum+=g.polys;record.groups.push_back(g);
         }
         std::int64_t end=0;

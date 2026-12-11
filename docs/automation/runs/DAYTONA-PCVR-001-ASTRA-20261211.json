@@ -1,0 +1,29 @@
+{
+  "work_id": "DAYTONA-PCVR-001",
+  "lane": "Astra 6.2 Extra High first-playable candidate",
+  "branch": "daytona-pcvr-astra-completion-20261211",
+  "scheduled_branch_unchanged": "daytona-pcvr",
+  "base_head": "019b1713a73828148780c524ba308cc879ce82fb",
+  "baseline_material": "970ef0d3a81780f5f74de124045c073aaa8a1e65",
+  "baseline_ci": [48682773780, 48682773756, 48682773787],
+  "baseline_artifact_id": 16475590711,
+  "baseline_artifact_sha256": "b54c5980d083b50c7a8bf0c932c2fd0b52595de12092b0a0a2cd08ac428cac76",
+  "implemented": [
+    "Request one original screen callback for a current sealed live parse despite hidden/frameskip mirror; preserve desktop flags, scope to live scene and reject partial or expired capture.",
+    "Use an immutable scene lease for two-eye pose reprojection without recopying the board pixel payload; protect replacement under reused frame IDs and negotiate correct OpenXR color transfer.",
+    "Revoke a lost selected wheel before bounded DirectInput reacquisition; require a new neutral-eligible sample; widen arithmetic before full signed range normalization.",
+    "Add optional Quest Touch navigation to the actual F11 OpenXR quad; keep keyboard/MOZA unaffected and avoid stale held commands.",
+    "Bundle standalone MSVC runtime linkage where needed; check x64 package import closure and execute the shipped launcher against real missing-ROM conditions during Windows staging.",
+    "Reject impossible real-camera trace metadata and preserve legal local capture path; do not invent camera or force calibration."
+  ],
+  "validation": {
+    "proof_scope": "source and synthetic fixtures only until exact Windows gates complete",
+    "windows_ci": "PENDING_EXACT_MATERIAL",
+    "real_rom": "UNTESTED",
+    "quest3_vdxr": "UNTESTED",
+    "moza_r3_physical": "UNTESTED",
+    "drive_board_torque": "DISABLED_UNTIL_VERIFIED",
+    "120hz": "TARGET_NOT_MEASURED"
+  },
+  "next_action": "Verify all three push workflows and the exact Windows test ZIP. Then exercise launcher desktop Capture with lawful ROM, collect matching camera and drive timeline, establish independently measured camera axes/scale, and verify actual Quest cockpit rendering and MOZA R3; do not promote a full release until evidence exists."
+}

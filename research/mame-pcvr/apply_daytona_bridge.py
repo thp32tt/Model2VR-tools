@@ -11,6 +11,13 @@ def replace_once(text,old,new):
     if text.count(old)!=1:
         raise ValueError("Daytona bridge anchor mismatch")
     return text.replace(old,new)
+SCREEN_H_BLOB="8def429c15f0f0d2c769350b3a667c726864f3bb"
+def patch_screen_header(original):
+    if git_blob(original)!=SCREEN_H_BLOB:
+        raise ValueError("Expected exact MAME 0.289 screen.h")
+    anchor="\tscreen_device &set_video_attributes(u32 flags)"
+    return replace_once(original.decode(),anchor,
+        "\tu32 video_attributes() const noexcept { return m_video_attributes; }\n"+anchor).encode()
 def patch_winmain(original):
     if git_blob(original)!=WINMAIN_BLOB:
         raise ValueError("Expected exact MAME 0.289 winmain.cpp")
@@ -46,6 +53,21 @@ def patch_dinput(original):
         "\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
         "\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
         "\t\tresult = m_device->Acquire();")
+    # Poll and immediate-state retrieval can lose foreground acquisition
+    # independently. Preserve the original shared helper for native/probe-only
+    # devices. For a selected wheel, make at most one Acquire per poll and
+    # never convert a failed state read into an admitted sample.
+    s=replace_once(s,"\tif ((result == DIERR_INPUTLOST) || (result == DIERR_NOTACQUIRED))",
+        "\tconst bool daytona_poll_lost = (result == DIERR_INPUTLOST) || (result == DIERR_NOTACQUIRED);\n"
+        "\tif (daytona_poll_lost)")
+    s=replace_once(s,"\t\tresult = m_device->GetDeviceState(m_format->dwDataSize, pState);",
+        "\t{\n\t\tresult = m_device->GetDeviceState(m_format->dwDataSize, pState);\n"
+        "\t\tif (result == DIERR_INPUTLOST && !daytona_poll_lost && model2vr_mame::SelectedDaytonaWheel().Matches(id()))\n"
+        "\t\t{\n"
+        "\t\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
+        "\t\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t\t\t(void)m_device->Acquire(); // Keep the original GetDeviceState failure; a later poll must prove recovery.\n"
+        "\t\t}\n\t}")
     s=replace_once(s,"void dinput_joystick_device::reset()\n{",
         "void dinput_joystick_device::reset()\n{\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
@@ -53,6 +75,13 @@ def patch_dinput(original):
     start=s.index("void dinput_joystick_device::poll(bool relative_reset)")
     end=s.index("void dinput_joystick_device::configure(input_device &device)",start)
     segment=s[start:end]
+    # DIPROPRANGE uses signed 32-bit LONGs; a full-width or reversed axis
+    # can overflow before the upstream double conversion. Widen operands,
+    # keeping the same clamp/lround and all ordinary calibrated results.
+    segment=replace_once(segment,"m_joystick.rangemax[axisnum] - m_joystick.rangemin[axisnum]",
+        "double(m_joystick.rangemax[axisnum]) - double(m_joystick.rangemin[axisnum])")
+    segment=replace_once(segment,"double const offset = *axis - m_joystick.rangemin[axisnum];",
+        "double const offset = double(*axis) - double(m_joystick.rangemin[axisnum]);")
     segment=replace_once(segment,"\t// poll the device first",
         "\tconst auto daytona_poll_started = model2vr_mame::SelectedWheelState::Clock::now();\n"
         "\t// poll the device first")
@@ -76,6 +105,11 @@ def patch_dinput(original):
         "\t\t\tprobe.PublishFromPoll(id(),axes,available,buttons,count,daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
         "\t\t}\n"
         "\t} else {\n"
+        "\t\tif (model2vr_mame::SelectedDaytonaWheel().Matches(id())) {\n"
+        "\t\t\t// MAME bindings read this same cache, including ordinary cabinet/UI buttons.\n"
+        "\t\t\tm_joystick.state = {};\n"
+        "\t\t\tstd::fill(std::begin(m_joystick.state.rgdwPOV), std::end(m_joystick.state.rgdwPOV), 0xffff);\n"
+        "\t\t}\n"
         "\t\tconst auto daytona_poll_finished = model2vr_mame::SelectedWheelState::Clock::now();\n"
         "\t\tmodel2vr_mame::SelectedDaytonaWheel().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
         "\t\tmodel2vr_mame::DaytonaWheelProbeState().LostFromPoll(id(),daytona_poll_started,daytona_poll_finished, model2vr_mame::SelectedWheelState::Clock::now);\n"
@@ -119,24 +153,36 @@ def patch_video(original):
         "\t\t\traster->model2vr_preclip.Capture(object, NumVerts, float_to_zval(zvalue, raster->z_adjust),\n"
         "\t\t\t\traster->cur_window, raster->viewport, raster->center[raster->center_sel], raster->model2vr_active_source);")
     s=replace_once(s,"void model2_state::render_frame_start()\n{",
-        "void model2_state::daytona_preclip_invalidate()\n{\n\tif (m_raster) {\n"
+        # Use the ordinary MAME end-of-VBLANK redraw, not an out-of-band desktop
+        # render. Its skip/non-live predicate would otherwise eat the only chance
+        # to consume this parse. Own ONLY a bit this driver added itself.
+        "void model2_state::daytona_require_screen_update(bool request)\n{\n"
+        "\tif (request) {\n"
+        "\t\tconst u32 flags = m_screen->video_attributes();\n"
+        "\t\tif (!(flags & VIDEO_ALWAYS_UPDATE)) {\n"
+        "\t\t\tm_screen->set_video_attributes(flags | VIDEO_ALWAYS_UPDATE);\n"
+        "\t\t\tm_daytona_added_always_update = true;\n\t\t}\n"
+        "\t} else if (m_daytona_added_always_update) {\n"
+        "\t\tm_screen->set_video_attributes(m_screen->video_attributes() & ~VIDEO_ALWAYS_UPDATE);\n"
+        "\t\tm_daytona_added_always_update = false;\n\t}\n}\n\n"
+        "void model2_state::daytona_preclip_invalidate()\n{\n\tdaytona_require_screen_update(false);\n\tif (m_raster) {\n"
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::ResetOrLoad, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n"
         "#ifdef _WIN32\n\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().InvalidateTimeline();\n#endif\n}\n\n"
-        "void model2_state::daytona_scene_pause(bool paused)\n{\n"
+        "void model2_state::daytona_scene_pause(bool paused)\n{\n\tdaytona_require_screen_update(false);\n"
         "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().SetPaused(paused);\n#else\n\t(void)paused;\n#endif\n"
         "\tif (m_raster) {\n"
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::DaytonaCameraObservations().SetSuspended(paused);\n}\n\n"
-        "void model2_state::daytona_scene_exit()\n{\n"
+        "void model2_state::daytona_scene_exit()\n{\n\tdaytona_require_screen_update(false);\n"
         "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().EndMachine();\n#endif\n"
         "\tif (m_raster) {\n"
         "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::FinishDaytonaCameraObservations();\n}\n\n"
-        "void model2_state::render_frame_start()\n{")
+        "void model2_state::render_frame_start()\n{\n\tdaytona_require_screen_update(false);")
     s=replace_once(s,"\t/* reset the polygon list index */",
         "#ifdef _WIN32\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\")\n"
@@ -156,6 +202,12 @@ def patch_video(original):
         "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"
         "\tm_raster->model2vr_geometry_ticket.Seal(end_code);\n"
         "\tm_raster->model2vr_preclip.Seal(end_code);\n"
+        "#ifdef _WIN32\n"
+        "\tconst auto daytona_pending = m_raster->model2vr_geometry_ticket.PendingScreenEpoch();\n"
+        "\tdaytona_require_screen_update(daytona_pending && !m_render_test_mode &&\n"
+        "\t\t(m_raster->poly_list_index != 0 || m_raster->model2vr_preclip.HasSealed()) &&\n"
+        "\t\tmodel2vr_mame::DaytonaBridge().CheckStaging(daytona_pending));\n"
+        "#endif\n"
         "\tif (model2vr_mame::DaytonaCameraObservations().Active()) {\n"
         "\t\tconst auto t=machine().time();\n"
         "\t\tauto &camera=model2vr_mame::DaytonaCameraObservations();\n"
@@ -179,6 +231,7 @@ def patch_video(original):
         'std::string_view(machine().system().name) == "daytona" && daytona_geometry_ready && model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_screen_epoch, daytona_admission.expires, daytona_staging_check, daytona_admission.publication);\n\tmodel2vr_trace.Plane(bitmap, false);')
     # Admission must precede SceneFrame construction; recheck at export.
     s=replace_once(s,"\tmodel2vr_mame::SceneFrame model2vr_trace(",
+        "\tdaytona_require_screen_update(false);\n"
         "#ifdef _WIN32\n"
         "\tconst auto daytona_capture_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaBridge().BeginCapture() : 0;\n"
         "\tconst auto daytona_staging_check = +[](std::uint64_t epoch){return model2vr_mame::DaytonaBridge().CheckStaging(epoch);};\n"
@@ -215,7 +268,8 @@ def patch_header(original):
         "\tmodel2vr_mame::DaytonaPreclipStage model2vr_preclip;\n"
         "\tmodel2vr_mame::DaytonaGeometryTicket model2vr_geometry_ticket;")
     s=replace_once(s,"\tvoid render_frame_start();",
-        "\tvoid render_frame_start();\n\tvoid daytona_preclip_invalidate();\n"
+        "\tvoid render_frame_start();\n\tvoid daytona_require_screen_update(bool request);\n"
+        "\tbool m_daytona_added_always_update = false;\n\tvoid daytona_preclip_invalidate();\n"
         "\tvoid daytona_scene_pause(bool paused);\n\tvoid daytona_scene_exit();\n\tvoid daytona_wheel_pause();\n\tvoid daytona_wheel_resume();\n\tvoid daytona_wheel_exit();\n\tvoid daytona_wheel_postload();")
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
@@ -420,7 +474,7 @@ def main():
     sega=a.mame_root/"src/mame/sega"
     win=a.mame_root/"src/osd/windows/winmain.cpp"
     dinput=a.mame_root/"src/osd/modules/input/input_dinput.cpp"
-    source={sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
+    source={a.mame_root/"src/emu/screen.h":patch_screen_header,sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
             sega/"model2.cpp":patch_driver,win:patch_winmain,dinput:patch_dinput}
     original={p:p.read_bytes() for p in source}
     # Windows Git may materialize CRLF. Each patch function still validates

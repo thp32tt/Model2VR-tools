@@ -52,6 +52,8 @@ if(WIN32 AND DAYTONA_OPENXR)
   add_custom_command(TARGET DaytonaVRRenderer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenXR::openxr_loader> $<TARGET_FILE_DIR:DaytonaVRRenderer>)
   add_dependencies(daytona_bridge_test DaytonaVRRenderer)
+  add_executable(daytona_touch_actions_test daytona_touch_actions_test.cpp)
+  target_link_libraries(daytona_touch_actions_test PRIVATE OpenXR::openxr_loader)
   add_executable(daytona_xr_runtime_test daytona_xr_runtime_test.cpp)
   target_compile_definitions(daytona_xr_runtime_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D11)
   target_link_libraries(daytona_xr_runtime_test PRIVATE OpenXR::openxr_loader d3d11 d3dcompiler dxgi)
@@ -62,4 +64,17 @@ if(WIN32 AND DAYTONA_OPENXR)
   target_link_libraries(daytona_xr_frame_test PRIVATE OpenXR::openxr_loader d3d11 d3dcompiler)
   add_custom_command(TARGET daytona_xr_frame_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:OpenXR::openxr_loader> $<TARGET_FILE_DIR:daytona_xr_frame_test>)
+endif()
+
+# These four binaries are shipped on clean PCs. The executable/DLL ABI uses
+# fixed-layout C records + caller-owned buffers (daytona_bridge_abi.h); no CRT
+# allocation, file handle, exception or STL object transfers ownership. Do not
+# change the pinned OpenXR SDK/JsonCpp build or the MAME UCRT64 toolchain.
+if(MSVC)
+  set(daytona_standalone_msvc_targets DaytonaWheelCalibrate DaytonaCameraCheck DaytonaDriveCheck)
+  if(TARGET DaytonaVRRenderer)
+    list(APPEND daytona_standalone_msvc_targets DaytonaVRRenderer)
+  endif()
+  set_property(TARGET ${daytona_standalone_msvc_targets} PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()

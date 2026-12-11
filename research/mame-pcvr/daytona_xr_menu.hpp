@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_vr_menu.hpp"
+#include "daytona_display_color.hpp"
 #include <atomic>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -12,10 +13,9 @@ struct DaytonaMenuXrCalls {
     PFN_xrEnumerateSwapchainImages enumerate=xrEnumerateSwapchainImages;
     PFN_xrDestroySwapchain destroy=xrDestroySwapchain;
 };
-// Keep the established UNORM path when available; accept an explicitly
-// advertised sRGB RGBA8 swapchain as a compatibility fallback. CopyResource
-// preserves the stored palette/menu bytes, not a color-space conversion.
-// Physical color matching is a separate acceptance test.
+// The board palette has already gone through the original monitor gamma
+// table. Prefer the OpenXR sRGB interpretation for these display bytes.
+// On linear-only RGBA8 the game and menu explicitly decode RGB before copy.
 inline bool DaytonaXrColorFormat(DXGI_FORMAT format) noexcept {
     return format==DXGI_FORMAT_R8G8B8A8_UNORM||format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
 }
@@ -35,7 +35,7 @@ inline bool DaytonaXrTargetTexture(ID3D11Texture2D* texture,ID3D11Device* device
         desc.Usage==D3D11_USAGE_DEFAULT&&DaytonaXrColorResource(desc.Format,selected);
 }
 inline DXGI_FORMAT DaytonaSelectXrColorFormat(const std::vector<int64_t>& formats) {
-    for(auto preferred:{DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})
+    for(auto preferred:{DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})
         for(auto available:formats)if(available==preferred)return preferred;
     return DXGI_FORMAT_UNKNOWN;
 }
@@ -71,6 +71,7 @@ class DaytonaXrMenu {
     DXGI_FORMAT format_=DXGI_FORMAT_UNKNOWN;
     std::vector<XrSwapchainImageD3D11KHR> images_;
     bool uploaded_=false,flat_=false;
+    DaytonaTouchChoice touch_choice_=DaytonaTouchChoice::Off,uploaded_touch_=DaytonaTouchChoice::Off;
     DaytonaMenuSize size_=DaytonaMenuSize::Standard,uploaded_size_=DaytonaMenuSize::Standard;
     DaytonaFlatLayers uploaded_layers_=DaytonaFlatLayers::Both;
     DaytonaForegroundOpacity opacity_=DaytonaForegroundOpacity::Full,uploaded_opacity_=DaytonaForegroundOpacity::Full;
@@ -94,6 +95,10 @@ class DaytonaXrMenu {
     }
 public:
     DaytonaXrMenu()=default;
+    void SetTouchChoice(DaytonaTouchChoice c) noexcept {touch_choice_=c;}
+    bool ReleasedTouchChoice(DaytonaTouchChoice c) const noexcept {
+        return c!=DaytonaTouchChoice::Off&&uploaded_&&uploaded_touch_==c;
+    }
     void SetSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {settings_=status;}
     void SetWheelTelemetry(DaytonaBridgeWheelTelemetry wheel,DaytonaMenuWheelObservation::Clock::time_point began) noexcept {
         wheel_observation_.Observe(wheel,began);
@@ -185,13 +190,14 @@ public:
         if(cancelled())return DaytonaMenuFrameResult::Unavailable;
         const auto wheel=wheel_observation_.Current();
         const auto wheel_current=[&](){return DaytonaMenuWheelEqual(wheel,wheel_observation_.Current());};
-        if(uploaded_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel)){
+        if(uploaded_&&uploaded_touch_==touch_choice_&&flat_==flat&&uploaded_layers_==layers&&uploaded_size_==size_&&uploaded_opacity_==opacity_&&scene_status_==status&&uploaded_settings_==settings_&&uploaded_recenter_==recenter&&uploaded_tracking_==tracking&&uploaded_predicted_hz_==predicted_hz&&DaytonaMenuWheelEqual(uploaded_wheel_,wheel)){
             if(!wheel_current())return DaytonaMenuFrameResult::Unavailable;
             Describe(layer);return DaytonaMenuFrameResult::Ready;
         }
         Microsoft::WRL::ComPtr<ID3D11Texture2D> src;
         try{
-            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz,wheel);
+            auto pixels=BuildDaytonaMenuPixels(flat,status,settings_,recenter,tracking,layers,opacity_,size_,predicted_hz,wheel,touch_choice_);
+            if(format_==DXGI_FORMAT_R8G8B8A8_UNORM)DaytonaDecodeMenuRgb(pixels);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width=DaytonaMenuWidth;desc.Height=DaytonaMenuHeight;desc.MipLevels=desc.ArraySize=1;
             desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_IMMUTABLE;
@@ -227,11 +233,12 @@ public:
         // A lease may expire during wait/copy/release. Always balance a
         // successful image wait, but do not submit its expired diagnostics.
         if(cancelled()||!wheel_current())return DaytonaMenuFrameResult::Unavailable;
-        uploaded_=true;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;uploaded_wheel_=wheel;Describe(layer);return DaytonaMenuFrameResult::Ready;
+        uploaded_=true;uploaded_touch_=touch_choice_;flat_=flat;uploaded_layers_=layers;uploaded_size_=size_;uploaded_opacity_=opacity_;scene_status_=status;uploaded_settings_=settings_;uploaded_recenter_=recenter;uploaded_tracking_=tracking;uploaded_predicted_hz_=predicted_hz;uploaded_wheel_=wheel;Describe(layer);return DaytonaMenuFrameResult::Ready;
     }
     void Close() noexcept {
         if(chain_&&calls_.destroy)calls_.destroy(chain_);
         chain_=XR_NULL_HANDLE;view_=XR_NULL_HANDLE;images_.clear();uploaded_=false;graphics_device_.Reset();format_=DXGI_FORMAT_UNKNOWN;
+        touch_choice_=uploaded_touch_=DaytonaTouchChoice::Off;
         size_=DaytonaMenuSize::Standard;opacity_=DaytonaForegroundOpacity::Full;
         wheel_observation_.Clear();uploaded_wheel_=DaytonaMenuWheelEmpty();
     }

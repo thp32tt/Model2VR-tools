@@ -23,25 +23,32 @@ struct Triangle {
     std::int32_t lod=0;
     std::array<EyeVertex,3> vertices{};
 };
-struct StereoPacket {
+struct DaytonaStereoGeometry {
     std::uint64_t frame=0;
     std::uint32_t total=0,selected=0;
     std::vector<Triangle> triangles;
-    std::vector<std::uint8_t> material;
     bool source_depth=false;
     std::uint32_t layer_left=0,layer_top=0,layer_width=0,layer_height=0;
-    std::vector<std::uint8_t> background,foreground;
+};
+// Offline packets own their payload. The native HMD renderer also accepts
+// a leased packet with the same read-only accessors but no payload copies.
+struct StereoPacket : DaytonaStereoGeometry {
+    std::vector<std::uint8_t> material,background,foreground;
+    const auto& Material() const noexcept {return material;}
+    const auto& Background() const noexcept {return background;}
+    const auto& Foreground() const noexcept {return foreground;}
 };
 // Full flat-plane payload is validated before GPU allocations. The bounds
 // and binary alpha contract are the original captured 512x512 tile space.
-template<class Admit>
-bool ValidateDaytonaPlanePayload(const StereoPacket& p,Admit&& admit){
+template<class Packet,class Admit>
+bool ValidateDaytonaPlanePayload(const Packet& p,Admit&& admit){
+    const auto& bg=p.Background();const auto& fg=p.Foreground();
     const auto w=p.layer_width,h=p.layer_height;
     if(p.layer_left>511||p.layer_top>511||!w||!h||w>512-p.layer_left||h>512-p.layer_top||
-       p.background.size()!=std::size_t(w)*h*4||p.foreground.size()!=p.background.size())return false;
-    for(std::size_t i=3;i<p.background.size();i+=4){
+       bg.size()!=std::size_t(w)*h*4||fg.size()!=bg.size())return false;
+    for(std::size_t i=3;i<bg.size();i+=4){
         if((i%65536)==3&&!admit())return false;
-        if(p.background[i]!=255||(p.foreground[i]!=0&&p.foreground[i]!=255))return false;
+        if(bg[i]!=255||(fg[i]!=0&&fg[i]!=255))return false;
     }
     return admit();
 }

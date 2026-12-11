@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'
@@ -49,8 +49,15 @@ jobs:
           update: true
           install: >-
             git make
+            mingw-w64-ucrt-x86_64-binutils
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
+      - name: Prove renderer and helpers need no developer-installed runtime before MAME build
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python research/mame-pcvr/test_daytona_windows_imports.py
+          python research/mame-pcvr/daytona_windows_imports.py build-daytona/Release --renderer-preflight
       - name: Verify WASAPI SDK GUID link on the actual game toolchain
         shell: msys2 {0}
         run: |
@@ -138,7 +145,10 @@ jobs:
           } finally { Pop-Location }
           @'
           Developer test build only; no ROMs, proprietary assets or motor torque included.
+          Extract the complete archive to a writable local folder on Windows 10/11 x64.
           Supply your own original Daytona ROMs in a local directory.
+          Visual Studio and a separately installed Visual C++ runtime are not required for the included tools.
+          VR needs a working headset and active Windows OpenXR runtime; do not replace openxr_loader.dll.
           Package integrity without ROMs: .\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha <exact-integration-sha>
           Desktop: .\Launch-DaytonaVR.ps1 -RomPath C:\roms
           Verify ROMs only: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -VerifyOnly
@@ -158,6 +168,8 @@ jobs:
           Capture retains game-verbose.log, including device candidates and separate projection/menu-only counts.
           Optional -VrSettings C:\daytona\vr-settings.txt saves only the F11 flat HUD toggle in an explicit local file.
           F11 open/close; Ctrl+F11 recenter; Shift+F11 toggle flat HUD while menu is open. No torque settings.
+          Quest Touch (optional, right hand): B opens or closes the F11 menu, stick click selects, A applies.
+          Capture evidence is not a calibrated profile. For first validation keep the legal ROM local and share only logs when asked.
           No calibrated camera profile included. XR fallback and physical wheel/HMD are unverified.
           Full corresponding MAME source and notices required for further distribution.
           '@ | Set-Content stage-daytona/READ-ME.txt
@@ -167,6 +179,15 @@ jobs:
             "$hash *$($_.Name)"
           } | Set-Content stage-daytona/SHA256.txt -Encoding ASCII
           & .\stage-daytona\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha $env:GITHUB_SHA
+      - name: Verify static DLL imports of every staged x64 EXE and DLL
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          python research/mame-pcvr/daytona_windows_imports.py stage-daytona
+      - name: Exercise shipped launcher in Windows PowerShell with an empty ROM directory
+        shell: powershell
+        run: |
+          & .\research\mame-pcvr\test_daytona_staged_entry.ps1 -PackageDirectory stage-daytona -ExpectedIntegrationSha $env:GITHUB_SHA
       - uses: actions/upload-artifact@v4
         with:
           name: DaytonaVR-Windows-x64-developer-test

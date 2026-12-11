@@ -181,13 +181,15 @@ int main(){
     CHECK(!DaytonaXrCreatedHandle(XR_SESSION_LOSS_PENDING,created_eye,right)&&created_eye==left);
     CHECK(DaytonaXrCreatedHandle(XR_SUCCESS,created_eye,right));
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
-    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM);
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB})==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB);
+    CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_R8G8B8A8_UNORM})==DXGI_FORMAT_R8G8B8A8_UNORM);
     CHECK(DaytonaSelectXrColorFormat({DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_FORMAT_R8G8B8A8_TYPELESS})==DXGI_FORMAT_UNKNOWN);
     CHECK(!DaytonaXrColorResource(DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_R8G8B8A8_UNORM_SRGB));
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,d.GetAddressOf(),nullptr,c.GetAddressOf())));
-    DiagnosticD3D11Renderer renderer(d.Get(),c.Get());CHECK(renderer.Initialize());
+    DiagnosticD3D11Renderer renderer(d.Get(),c.Get());CHECK(renderer.Initialize(true));
     DaytonaSceneMailbox box;const auto epoch=box.Subscribe();CHECK(epoch);
     // WARP fixtures intentionally allow slow CI machines; production keeps 100 ms.
     DaytonaLiveRenderer live(box,renderer,std::chrono::seconds(5));
@@ -282,7 +284,7 @@ int main(){
         for(unsigned y=0;y<128;++y)std::memcpy(pixels[e].data()+y*512,
           static_cast<const std::uint8_t*>(map.pData)+std::size_t(y)*map.RowPitch,512);
         c->Unmap(staging.Get(),0);const auto mid=(64*128+64)*4;
-        CHECK(pixels[e][mid]==17&&pixels[e][mid+1]==91&&pixels[e][mid+2]==203);
+        CHECK(pixels[e][mid]==1&&pixels[e][mid+1]==27&&pixels[e][mid+2]==152);
     }
     CHECK(pixels[0]!=pixels[1]);
     // Explicit exit drains the frame protocol even when shouldRender is
@@ -383,7 +385,7 @@ int main(){
     c->CopyResource(asym_staging.Get(),asym_right.Get());D3D11_MAPPED_SUBRESOURCE asym_map{};
     CHECK(SUCCEEDED(c->Map(asym_staging.Get(),0,D3D11_MAP_READ,0,&asym_map)));
     const auto* mid=static_cast<const std::uint8_t*>(asym_map.pData)+48*asym_map.RowPitch+80*4;
-    const bool asym_ok=mid[0]==17&&mid[1]==91&&mid[2]==203;
+    const bool asym_ok=mid[0]==1&&mid[1]==27&&mid[2]==152;
     c->Unmap(asym_staging.Get(),0);CHECK(asym_ok);
     targets[1].images[0].texture=tex[1].Get();count=0;
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::SessionError);
@@ -557,6 +559,16 @@ int main(){
     count=0;
     CHECK(SubmitDaytonaXrMenuFrame(xr,session,space,menu,c.Get(),false,true,nullptr,&menu_tracking)==DaytonaXrResult::MenuOnly);
     CHECK(count==4&&submitted==1);
+    // Touch apply may use only the choice actually in the released image,
+    // combined by the owner with its successful last EndFrame evidence.
+    using Choice=DaytonaTouchChoice;
+    for(auto choice:{Choice::Size,Choice::Tiles,Choice::Off}){
+        menu.SetTouchChoice(choice);
+        CHECK(!menu.ReleasedTouchChoice(choice));
+        CHECK(preflight_frame()&&count==7&&submitted==1);
+        CHECK(menu.ReleasedTouchChoice(choice)==(choice!=Choice::Off));
+        CHECK(preflight_frame()&&count==4&&submitted==1);
+    }
     // The actual quad size and its current-value label update atomically
     // on one image transaction; an unchanged setting reuses the cache.
     for(auto size:{DaytonaMenuSize::Large,DaytonaMenuSize::Compact,DaytonaMenuSize::Standard}){
@@ -812,7 +824,7 @@ int main(){
     c->CopyResource(menu_readback.Get(),menu_gpu.Get());D3D11_MAPPED_SUBRESOURCE map{};
     CHECK(SUCCEEDED(c->Map(menu_readback.Get(),0,D3D11_MAP_READ,0,&map)));
     const auto* pixel=static_cast<const std::uint8_t*>(map.pData);
-    const bool pixel_ok=pixel[0]==25&&pixel[1]==69&&pixel[2]==88&&pixel[3]==255;
+    const bool pixel_ok=pixel[0]==2&&pixel[1]==15&&pixel[2]==25&&pixel[3]==255;
     c->Unmap(menu_readback.Get(),0);CHECK(pixel_ok);
     // LOCAL tracking loss can still submit a VIEW-space settings quad.
     // No game eye acquisition and no recenter commit until tracking returns.
@@ -899,13 +911,15 @@ int main(){
         DaytonaForegroundOpacity::Full,&quad_submitted)==DaytonaXrResult::SessionError);
     CHECK(!quad_submitted&&count==8&&submitted==0&&calls[3]==11&&calls[4]==12&&calls[5]==12&&calls[6]==12&&calls[7]==10);
     timeout_chain=XR_NULL_HANDLE;menu.Close();
-    // The sRGB-only fallback must work in the actual frame and menu caller,
+    CHECK(renderer.Initialize(false));
+    // The preferred sRGB format must work in the actual frame and menu caller,
     // with concrete or typeless runtime images. Mismatched concrete format
     // must reject the entire pair, not partially copy.
     const auto srgb_epoch=box.Subscribe();CHECK(srgb_epoch);
     auto srgb_scene=std::make_unique<LiveScene>();
     srgb_scene->frame=1;srgb_scene->clip={0,0,1,1};
     srgb_scene->material.resize(MaterialBytes);
+    srgb_scene->material[GammaOffset]=128; // neutral gray in display bytes
     srgb_scene->background.resize(16);srgb_scene->foreground.resize(16);
     for(unsigned i=3;i<16;i+=4)srgb_scene->background[i]=255;
     LivePolygon srgb_poly;srgb_poly.window=1;srgb_poly.viewport=profile.viewport;
@@ -928,6 +942,21 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile,false,
         XR_NULL_HANDLE,nullptr,nullptr,&menu,true)==DaytonaXrResult::Submitted);
     CHECK(submitted==2&&count==13);
+    // The sRGB swapchain stores display bytes as-is, not 128 decoded to
+    // 55 a second time. Also read the separately uploaded menu quad.
+    const auto stored=[&](ID3D11Texture2D* t,unsigned x,unsigned y,std::array<std::uint8_t,4> expected){
+        D3D11_TEXTURE2D_DESC desc{};t->GetDesc(&desc);desc.Usage=D3D11_USAGE_STAGING;
+        desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        ComPtr<ID3D11Texture2D> stage;
+        if(FAILED(d->CreateTexture2D(&desc,nullptr,stage.GetAddressOf())))return false;
+        c->CopyResource(stage.Get(),t);D3D11_MAPPED_SUBRESOURCE read{};
+        if(FAILED(c->Map(stage.Get(),0,D3D11_MAP_READ,0,&read)))return false;
+        const auto* bytes=static_cast<const std::uint8_t*>(read.pData)+y*read.RowPitch+4*x;
+        const bool ok=std::equal(expected.begin(),expected.end(),bytes);c->Unmap(stage.Get(),0);return ok;
+    };
+    CHECK(stored(tex[0].Get(),64,64,{128,128,128,255}));
+    CHECK(stored(srgb_right.Get(),64,64,{128,128,128,255}));
+    CHECK(stored(menu_gpu.Get(),0,0,{25,69,88,255}));
     srgb_desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
     ComPtr<ID3D11Texture2D> wrong_format;
     CHECK(SUCCEEDED(d->CreateTexture2D(&srgb_desc,nullptr,wrong_format.GetAddressOf())));
@@ -935,7 +964,7 @@ int main(){
     CHECK(!DaytonaXrTargetPairValid(targets,d.Get()));
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),srgb_epoch,profile)==DaytonaXrResult::SessionError);
     CHECK(submitted==0&&count==10);
-    menu.Close();box.Unsubscribe(srgb_epoch);
+    menu.Close();box.Unsubscribe(srgb_epoch);CHECK(renderer.Initialize(true));
     targets[1].images[0].texture=tex[1].Get();
     for(auto& target:targets)target.format=DXGI_FORMAT_R8G8B8A8_UNORM;
     // Future change must not move the anchor at the earlier predicted time.
@@ -1182,7 +1211,7 @@ int main(){
             XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,layers)==DaytonaXrResult::Submitted);
         CHECK(count==10&&submitted==1&&observation==DaytonaSceneStatus::Ready);
         const std::array<std::uint8_t,4> expected=layers==DaytonaFlatLayers::Background?
-            std::array<std::uint8_t,4>{17,34,51,255}:std::array<std::uint8_t,4>{210,12,34,255};
+            std::array<std::uint8_t,4>{1,4,8,255}:std::array<std::uint8_t,4>{164,1,4,255};
         for(unsigned e=0;e<2;++e){
             c->CopyResource(split_readback.Get(),tex[e].Get());
             D3D11_MAPPED_SUBRESOURCE read{};
@@ -1201,7 +1230,7 @@ int main(){
             XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,DaytonaFlatLayers::Both,opacity)==DaytonaXrResult::Submitted);
         CHECK(count==10&&submitted==1);
         const float factor=DaytonaOpacityFactor(opacity);
-        const std::array<int,3> bg{17,34,51},fg{210,12,34};
+        const std::array<int,3> bg{1,4,8},fg{164,1,4};
         for(unsigned e=0;e<2;++e){
             c->CopyResource(split_readback.Get(),tex[e].Get());
             D3D11_MAPPED_SUBRESOURCE read{};
@@ -1219,7 +1248,7 @@ int main(){
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),resumed_epoch,profile,true,
         XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observation,nullptr,false,DaytonaFlatLayers::Both,Opacity::Quarter)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
-    const std::array<std::uint8_t,4> bg_pixel{17,34,51,255};
+    const std::array<std::uint8_t,4> bg_pixel{1,4,8,255};
     for(unsigned e=0;e<2;++e){
         c->CopyResource(split_readback.Get(),tex[e].Get());
         D3D11_MAPPED_SUBRESOURCE read{};

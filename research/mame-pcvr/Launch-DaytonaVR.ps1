@@ -685,7 +685,10 @@ try {
     $global:LASTEXITCODE=$null
     & $exe -verifyroms daytona -rompath $roms
     $auditExit=Get-DaytonaNativeExit 'ROM audit'
-    if ($auditExit -ne 0) { throw "Original Daytona ROM audit failed ($auditExit). No game or VR session started." }
+    if ($auditExit -eq 2) {
+        throw "Daytona ROM audit: the daytona set is missing, incomplete or incorrect (MAME exit 2). Check the MAME audit output above. Pass the folder containing your own original daytona ROM set to -RomPath: $roms. No game or VR session started."
+    }
+    if ($auditExit -ne 0) { throw "Daytona ROM audit could not complete (native exit $auditExit). Check that the matching Windows x64 package is intact. No game or VR session started." }
     if ($VerifyOnly) { return }
 
     if ($CaptureDirectory) {

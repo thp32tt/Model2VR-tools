@@ -88,3 +88,25 @@ The packaged inspector emits a `selected_generation` row index for matching stde
 ITER144: F11 selected-wheel telemetry distinguishes `POLL ADC` (admitted provider sample) from `GAME ADC` (three actual committed MAME channel returns in the same current selected admission generation). The oldest committed callback and current provider admission independently bound the display lease. Disconnect/reconnect, lifecycle, invalid values and reversed chronology cannot reuse stale axes. Additive ABI v3 state 20, layout unchanged; old receivers reject the new state. No extra DirectInput ownership, synthetic callbacks, input mutation or force output.
 
 Selected gear remaining life is capped by the same admitted provider poll/journal lease. The receiver can degrade GAME ADC to receiver-only state 21 (`GAME ADC UNKNOWN LAST GEAR`) when the oldest game ADC callback expires first; the gear is removed at its own bounded deadline. The renderer never substitutes provider axes for expired game axes or extends a foreign clock lease. Pixel cache keys distinguish these states.
+
+### Selected wheel after focus loss
+
+DirectInput can report loss in `GetDeviceState` even when `Poll` succeeded
+or returned `DI_NOEFFECT`. On that read error (`DIERR_INPUTLOST`), the
+game revokes the selected wheel before trying to reacquire it once. The failed
+read cannot supply cabinet input. MAME's selected-device button/axis cache is
+cleared and hats return to the unpressed state. A later successful poll of the
+same device must satisfy any configured pedal/steering/shifter rearm checks.
+The ordinary native and probe-only acquisition paths do not change. This does
+not rescan for a new USB identity or enable force effects.
+
+To check on Windows: drive with the selected profile, switch focus and return,
+then release the configured controls and select a gear again. Check that the
+cabinet does not repeat the old gear or throttle; capture the game and control
+observations separately from any motor tests. The scripted provider regression
+covers this return-code sequence, not physical MOZA reconnect or FFB.
+
+The joystick normalizer accepts full signed 32-bit driver ranges in either
+direction without wrapping the range or offset before conversion. Ordinary
+16-bit ranges retain the original rounding and clamp. This removes a possible
+center-to-end-stop jump; it does not assume what range your wheel advertises.

@@ -57,6 +57,13 @@ public:
         if(state_!=State::Complete||!id||camera_parse_)return false;
         camera_parse_=id;return true;
     }
+    // Advisory only: ask MAME to deliver its normal screen callback even if
+    // desktop rendering would skip it. Never consume or renew the real ticket.
+    std::uint64_t PendingScreenEpoch(Clock::time_point now=Clock::now()) const noexcept {
+        return state_==State::Complete&&epoch_&&publication_.owner&&
+            publication_.owner->PublicationCurrent(publication_)&&now>=sealed_at_&&
+            now-sealed_at_<std::chrono::milliseconds(100)?epoch_:0;
+    }
     DaytonaGeometryAdmission TakeAdmission(std::uint64_t epoch,Clock::time_point now=Clock::now()) noexcept {
         using Outcome=DaytonaGeometryOutcome;
         const auto expires=sealed_at_+std::chrono::milliseconds(100);

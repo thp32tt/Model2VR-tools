@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "daytona_selected_wheel.hpp"
+#include <cassert>
+#include <cstring>
+#include <vector>
+using HRESULT=int;
+using LPVOID=void*;
+using LONG=std::int32_t;
+constexpr int DI_OK=0, DI_NOEFFECT=1, S_FALSE=1, DIERR_INPUTLOST=-1,
+              DIERR_NOTACQUIRED=-2, DIERR_OTHERAPPHASPRIO=-3, E_PENDING=-4;
+struct input_device {enum {ABSOLUTE_MIN=-65536, ABSOLUTE_MAX=65536};};
+struct State {
+    LONG lX{},lY{},lZ{},lRx{},lRy{},lRz{},rglSlider[2]{};
+    std::uint32_t rgdwPOV[4]{};
+    std::uint8_t rgbButtons[32]{};
+};
+struct ScriptedDevice {
+    std::vector<int> polls;
+    int read_result=DI_OK,acquire_result=DI_OK,poll_calls=0,reads=0,acquires=0;
+    State raw{};
+    bool live_at_acquire=false;
+    HRESULT Poll(){++poll_calls;if(polls.empty())return DI_NOEFFECT;
+        const auto r=polls.front();polls.erase(polls.begin());return r;}
+    HRESULT GetDeviceState(unsigned size,void* target){
+        assert(size==sizeof(State));++reads;
+        if(read_result==DI_OK)std::memcpy(target,&raw,sizeof(raw));
+        return read_result;
+    }
+    HRESULT Acquire(){++acquires;live_at_acquire=model2vr_mame::SelectedDaytonaWheel().Read().fresh;return acquire_result;}
+};
+struct dinput_device {
+    struct Format{unsigned dwDataSize=sizeof(State);} format;
+    Format *m_format=&format;
+    ScriptedDevice api;
+    ScriptedDevice *m_device=&api;
+    struct {unsigned dwButtons=4;} m_caps;
+    std::string name="fixture-wheel";
+    const std::string& id()const{return name;}
+    HRESULT poll_dinput(LPVOID pState)const;
+};
+struct dinput_joystick_device : dinput_device {
+    struct {State state;LONG rangemin[8]{-65536,-65536,-65536};
+          LONG rangemax[8]{65536,65536,65536};} m_joystick;
+    void poll(bool relative_reset);
+};
+
+// INSERT_GENERATED_PROVIDER
+
+int main(int argc,char**argv){
+    assert(argc==2);const std::string mode=argv[1];
+    dinput_joystick_device device;
+    if(mode=="other")device.name="unselected device";
+    auto& api=device.api;
+    if(mode=="wide"){
+        // Signed DirectInput DIPROPRANGE endpoints are Windows LONGs, not
+        // limited to a 16-bit hardware range. Measure both polarities.
+        const auto lo=std::numeric_limits<LONG>::min(),hi=std::numeric_limits<LONG>::max();
+        device.m_joystick.rangemin[0]=lo;device.m_joystick.rangemax[0]=hi;
+        device.m_joystick.rangemin[1]=hi;device.m_joystick.rangemax[1]=lo;
+        api.raw.lX=lo;api.raw.lY=hi;device.poll(false);
+        assert(device.m_joystick.state.lX==-65536&&device.m_joystick.state.lY==-65536);
+        api.raw.lX=hi;api.raw.lY=lo;device.poll(false);
+        assert(device.m_joystick.state.lX==65536&&device.m_joystick.state.lY==65536);
+        api.raw.lX=0;api.raw.lY=0;device.poll(false);
+        assert(device.m_joystick.state.lX==0&&device.m_joystick.state.lY==0);
+        api.raw.lX=hi/2;api.raw.lY=hi/2;device.poll(false);
+        assert(device.m_joystick.state.lX==32768&&device.m_joystick.state.lY==-32768);
+        return 0;
+    }
+    auto& wheels=model2vr_mame::SelectedDaytonaWheel();
+    auto& cache=device.m_joystick.state;
+    std::uint8_t gear=0,previous=0x60;std::uint64_t gen=0;
+    const auto cabinet_gear=[&]{
+        return gear=StepSelectedDaytonaGear(wheels.ReadGear(),0,gear,previous,gen);
+    };
+    device.poll(false); // neutral/released, interlocks armed
+    api.raw.lY=65536;api.raw.rgbButtons[2]=0x80;api.raw.rgdwPOV[0]=9000;
+    device.poll(false);assert(cache.rgbButtons[2]&&cache.rgdwPOV[0]==9000);
+    if(mode=="selected")assert(wheels.Read().cabinet.gas==224&&cabinet_gear()==3);
+    const auto live_gen=gen;
+    api.read_result=DIERR_INPUTLOST;
+    auto n=api.reads;
+    device.poll(false); // Poll==DI_NOEFFECT, loss is reported by GetDeviceState
+    assert(api.reads==n+1);
+    if(mode!="selected"){
+        // No profile, a different device or a passive probe alone does not
+        // change stock MAME acquisition or mutate its cache on read failure.
+        assert(api.acquires==0&&cache.rgbButtons[2]&&cache.rgdwPOV[0]==9000);
+        if(mode=="probe"){
+            model2vr_mame::DaytonaWheelProbeReport report;
+            assert(model2vr_mame::DaytonaWheelProbeState().Finish(report)&&report.live_rows);
+        }
+        return 0;
+    }
+    assert(api.acquires==1&&!api.live_at_acquire);
+    assert(cache.lY==0&&!cache.rgbButtons[2]&&cache.rgdwPOV[0]==0xffff);
+    assert(!wheels.Read().fresh&&wheels.Read().cabinet.gas==32&&cabinet_gear()==0);
+    const auto lost_gen=gen;assert(lost_gen!=live_gen);
+    api.read_result=DI_OK;device.poll(false);
+    assert(!wheels.Read().fresh&&cabinet_gear()==0); // held pedal/third cannot rearm
+    api.raw={};device.poll(false);assert(wheels.Read().fresh&&cabinet_gear()==0&&gen==lost_gen);
+    api.raw.rgbButtons[1]=0x80;device.poll(false);assert(cabinet_gear()==2);
+    // Cable loss or background refusal: no extra reads, acquire loops or
+    // synthetic post-acquire sample, even when actual Acquire fails.
+    api.acquire_result=DIERR_OTHERAPPHASPRIO;api.read_result=DIERR_INPUTLOST;
+    n=api.poll_calls;device.poll(false);
+    assert(api.acquires==2&&api.poll_calls==n+1&&!wheels.Read().fresh);
+    for(auto r:{DIERR_NOTACQUIRED,E_PENDING}){
+        api.read_result=r;device.poll(false);assert(api.acquires==2&&!wheels.Read().fresh);
+    }
+    // Upstream already tried acquisition at Poll. Never add a second try
+    // when GetDeviceState then reports another loss in that same callback.
+    api.acquire_result=S_FALSE;api.polls={DIERR_NOTACQUIRED,DI_OK};api.read_result=DIERR_INPUTLOST;
+    n=api.poll_calls;device.poll(false);
+    assert(api.acquires==3&&api.poll_calls==n+2&&!wheels.Read().fresh);
+    api.raw={};api.read_result=DI_OK;device.poll(false);assert(wheels.Read().fresh&&cabinet_gear()==0);
+    // If the upstream poll-phase Acquire succeeds, that callback still began
+    // before revocation; neither fresh gear nor held pedals can leak through.
+    api.polls={DIERR_INPUTLOST,DI_OK};api.raw.rgbButtons[0]=0x80;device.poll(false);
+    assert(api.acquires==4&&!wheels.Read().fresh&&cabinet_gear()==0);
+}

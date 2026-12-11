@@ -7,6 +7,48 @@ int main(){
     // A successfully opened swapchain is not evidence that its quad was
     // actually submitted. No hidden change, reset or save retry.
     using A=DaytonaMenuAction;
+    // Native right-controller buttons: only a released, eligible input and
+    // a previously submitted selection are authority to change preferences.
+    using Choice=DaytonaTouchChoice;
+    DaytonaVrMenuState touch;
+    CHECK(touch.PollTouch(1,false)==A::None&&!touch.Visible()); // held at startup
+    touch.PollTouch(0,false);
+    CHECK(touch.PollTouch(1,false)==A::Changed&&touch.Visible());
+    CHECK(touch.TouchChoice()==Choice::Size);
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(4,false)==A::None&&touch.MenuSize()==DaytonaMenuSize::Standard);
+    CHECK(touch.PollTouch(4,true)==A::None); // no delayed replay
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(4,true)==A::Changed&&touch.MenuSize()==DaytonaMenuSize::Large);
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(2,true)==A::Changed&&touch.TouchChoice()==Choice::Tiles);
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(6,true)==A::None&&!touch.FlatTiles());
+    CHECK(touch.PollTouch(4,true)==A::None&&!touch.FlatTiles());
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(4,true,true)==A::None&&!touch.FlatTiles()); // F11 wins
+    touch.PollTouch(std::nullopt,false);
+    CHECK(touch.TouchChoice()==Choice::Off&&touch.PollTouch(4,true)==A::None);
+    touch.PollTouch(0,true);
+    CHECK(touch.PollTouch(4,true)==A::Changed&&touch.FlatTiles());
+    for(auto choice:{Choice::Layers,Choice::Opacity,Choice::Recenter}){
+        touch.PollTouch(0,true);touch.PollTouch(2,true);CHECK(touch.TouchChoice()==choice);
+        touch.PollTouch(0,true);
+        CHECK(touch.PollTouch(4,true)==(choice==Choice::Recenter?A::Recenter:A::Changed));
+    }
+    CHECK(touch.FlatLayers()==DaytonaFlatLayers::Foreground&&touch.ForegroundOpacity()==DaytonaForegroundOpacity::Half);
+    touch.PollTouch(0,true);touch.PollTouch(1,true);CHECK(!touch.Visible());
+    touch.PollTouch(0,true);CHECK(touch.PollTouch(4,true)==A::None); // invisible
+    DaytonaVrMenuState vr_menu(false,true);
+    vr_menu.Poll(true,false,false,false); // F11 preflight automatic opening
+    for(int i=0;i<8;++i){
+        vr_menu.PollTouch(0,true);vr_menu.PollTouch(2,true);
+        CHECK(vr_menu.TouchChoice()!=Choice::Recenter);
+    }
+    const auto bitmap=[&](Choice c){return BuildDaytonaMenuPixels(false,DaytonaSceneStatus::Ready,
+        DaytonaMenuSettingsStatus::SessionOnly,DaytonaMenuRecenterStatus::Unavailable,{},
+        DaytonaFlatLayers::Both,DaytonaForegroundOpacity::Full,DaytonaMenuSize::Standard,0,DaytonaMenuWheelEmpty(),c);};
+    CHECK(bitmap(Choice::Size)!=bitmap(Choice::Tiles)&&bitmap(Choice::Off)!=bitmap(Choice::Size));
     DaytonaVrMenuState gate(false);
     gate.Poll(true,false,false,false,false,true,false);
     CHECK(gate.Poll(true,true,false,false,false,true,false)==A::Changed&&gate.Visible());

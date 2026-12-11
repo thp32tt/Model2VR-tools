@@ -304,12 +304,18 @@ int main(){
     ticket.BeginCaptured(original);ticket.Seal(true);CHECK(ticket.AttachCameraParse(99));
     stage.Begin(epoch,nullptr,original);capture(2,1,111);stage.Seal(true);
     box.InvalidateTimeline();
+    CHECK(!ticket.PendingScreenEpoch());
     auto retired=ticket.TakeAdmission(epoch);
     CHECK(retired.outcome==Outcome::EpochMismatch&&retired.camera_parse==99&&!retired.publication.owner);
     CHECK(!stage.Transfer(epoch,output)&&output.empty());
     original=box.BeginPublication(epoch);
-    ticket.BeginCaptured(original);ticket.Seal(true);
-    auto admitted=ticket.TakeAdmission(epoch);
+    ticket.BeginCaptured(original);
+    CHECK(!ticket.PendingScreenEpoch(ts));
+    ticket.Seal(true,ts);
+    CHECK(!ticket.PendingScreenEpoch(ts-Ms(1))&&ticket.PendingScreenEpoch(ts)==epoch&&
+        ticket.PendingScreenEpoch(ts+Ms(99))==epoch&&!ticket.PendingScreenEpoch(ts+Ms(100)));
+    auto admitted=ticket.TakeAdmission(epoch,ts+Ms(99));
+    CHECK(!ticket.PendingScreenEpoch(ts+Ms(99)));
     CHECK(admitted.outcome==Outcome::Ready&&admitted.publication.timeline==original.timeline);
     box.InvalidateTimeline();
     // Timeline regression is independent of debug-build material copy speed.

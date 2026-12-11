@@ -43,11 +43,13 @@ using DaytonaRenderAdmission=std::function<bool(DaytonaRenderStage,unsigned)>;
 inline bool DaytonaRenderAllowed(const DaytonaRenderAdmission& admit,DaytonaRenderStage stage,unsigned eye=0){
     return !admit||admit(stage,eye);
 }
-inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
+template<class Packet>
+inline bool BuildPreviewVertices(const Packet& p,unsigned eye,
                                   std::vector<PreviewVertex>& output,const DaytonaRenderAdmission& admit={}){
+    const auto& material=p.Material();
     if(eye>1||p.triangles.empty()||p.triangles.size()>32768u*6u||
-       (!p.material.empty()&&p.material.size()!=MaterialBytes)||
-       (p.source_depth&&p.material.empty()))return false;
+       (!material.empty()&&material.size()!=MaterialBytes)||
+       (p.source_depth&&material.empty()))return false;
     try{
         std::vector<PreviewVertex> vertices;
         vertices.reserve(p.triangles.size()*3);
@@ -56,7 +58,7 @@ inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
             if((index++%256)==0&&!DaytonaRenderAllowed(admit,DaytonaRenderStage::VertexBatch,eye))return false;
             if(triangle.luma>255||triangle.lod< -1000000||triangle.lod>1000000)return false;
             const auto& h=triangle.texture;
-            if(!p.material.empty()&&(h[0]&0x4000u)){
+            if(!material.empty()&&(h[0]&0x4000u)){
                 const unsigned width=32u<<(h[0]&7u),height=32u<<((h[0]>>3)&7u);
                 if(32u*(h[2]&63u)+width>2048u||32u*((h[2]>>6)&31u)+height>1024u)return false;
             }
@@ -70,7 +72,7 @@ inline bool BuildPreviewVertices(const StereoPacket& p,unsigned eye,
                 for(float x:v.uv)if(!std::isfinite(x)||std::abs(x)>65536.f)return false;
                 if(!std::isfinite(v.source_z)||std::abs(v.source_z)>1e12f)return false;
                 vertices.push_back({v.clip[eye],color,v.uv,{h[0],h[1],h[2],h[3]},
-                    {triangle.luma,p.material.empty()?0u:p.source_depth?2u:1u,
+                    {triangle.luma,material.empty()?0u:p.source_depth?2u:1u,
                      static_cast<std::uint32_t>(triangle.lod)},v.source_z});
             }
         }
@@ -85,7 +87,8 @@ public:
     // Own a dedicated immediate context; never modify emulator render state.
     explicit DiagnosticD3D11Renderer(ID3D11Device* device,ID3D11DeviceContext* context)
         :device_(device),context_(context){}
-    bool Initialize(){
+    bool Initialize(bool linear_xr_output=false){
+        linear_xr_output_=linear_xr_output;
         ready_=false;
         if(!device_||!context_||context_->GetType()!=D3D11_DEVICE_CONTEXT_IMMEDIATE)return false;
         ComPtr<ID3D11Device> owner;
@@ -104,12 +107,19 @@ struct P { float4 pos:SV_Position; nointerpolation float4 col:COLOR;
 P VS(V v) { P p; p.pos=v.pos; p.col=v.col; p.uv=v.uv; p.head=v.head; p.mat=v.mat; p.source_z=v.source_z; return p; }
 uint byte_at(uint n) { return (board[n>>2]>>((n&3)*8))&255; }
 uint word_at(uint n) { return (board[n>>2]>>((n&2)*8))&65535; }
+float decode_srgb(float c) {
+    return c<=0.04045 ? c/12.92 : pow((c+0.055)/1.055,2.4);
+}
 float4 palette_color(uint h3,uint lum) {
     uint c=word_at(2*(4096+(h3>>6)));
     uint r=byte_at(16384+2*((c&31)*256+lum));
     uint g=byte_at(16384+2*(8192+((c>>5)&31)*256+lum));
     uint b=byte_at(16384+2*(16384+((c>>10)&31)*256+lum));
-    return float4(float(byte_at(98304+r)),float(byte_at(98304+g)),float(byte_at(98304+b)),255.0)/255.0;
+    float3 rgb=float3(byte_at(98304+r),byte_at(98304+g),byte_at(98304+b))/255.0;
+#if DAYTONA_LINEAR_XR
+    rgb=float3(decode_srgb(rgb.r),decode_srgb(rgb.g),decode_srgb(rgb.b));
+#endif
+    return float4(rgb,1.0);
 }
 uint texel(uint2 origin,uint2 p,uint sheet) {
     uint2 xy=origin+p;
@@ -203,10 +213,11 @@ float4 PS(P p):SV_Target {
     return palette_color(p.head.w,lum);
 }
 )";
+        const D3D_SHADER_MACRO defines[]={{"DAYTONA_LINEAR_XR",linear_xr_output_?"1":"0"},{nullptr,nullptr}};
         ComPtr<ID3DBlob> vs,ps,errors;
-        if(FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,
+        if(FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,defines,nullptr,
                 "VS","vs_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,vs.GetAddressOf(),errors.GetAddressOf()))||
-           FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,
+           FAILED(D3DCompile(shader,sizeof(shader)-1,nullptr,defines,nullptr,
                 "PS","ps_4_0",D3DCOMPILE_ENABLE_STRICTNESS,0,ps.GetAddressOf(),nullptr)))return false;
         if(FAILED(device_->CreateVertexShader(vs->GetBufferPointer(),vs->GetBufferSize(),nullptr,vs_.ReleaseAndGetAddressOf()))||
            FAILED(device_->CreatePixelShader(ps->GetBufferPointer(),ps->GetBufferSize(),nullptr,ps_.ReleaseAndGetAddressOf())))return false;
@@ -269,7 +280,8 @@ float4 PS(P p):SV_Target {
     bool Render(const StereoPacket& p,unsigned width,unsigned height,PreviewEyePair& out,bool composite_layers=false){
         return Render(p,DaytonaEyeExtents{{{width,height},{width,height}}},out,composite_layers);
     }
-    bool Render(const StereoPacket& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
+    template<class Packet>
+    bool Render(const Packet& p,const DaytonaEyeExtents& extents,PreviewEyePair& out,bool composite_layers=false,
                 const DaytonaRenderAdmission& admit={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
                 DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full){
         if((layers!=DaytonaFlatLayers::Both&&layers!=DaytonaFlatLayers::Foreground&&layers!=DaytonaFlatLayers::Background)||
@@ -334,21 +346,22 @@ float4 PS(P p):SV_Target {
         // Same scene at a new HMD pose needs new geometry and eye targets,
         // not another identical immutable board/plane upload. Compare exact
         // contents across frame IDs and timelines; never cache by identity.
+        const auto& material=p.Material();
         using Upload=DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>>;
         Upload pending_material;
         std::array<Upload,2> pending_planes;
         ComPtr<ID3D11ShaderResourceView> material_view;
-        if(!p.material.empty()){
+        if(!material.empty()){
             const auto allowed=[&](){return DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadMaterial)&&
                 SUCCEEDED(device_->GetDeviceRemovedReason());};
             const auto result=PrepareDaytonaImmutableUpload(material_cache_,pending_material,
-                p.material,static_cast<unsigned>(p.material.size()/4),1,material_view,allowed,
+                material,static_cast<unsigned>(material.size()/4),1,material_view,allowed,
                 [&](ComPtr<ID3D11ShaderResourceView>& srv){
                     ComPtr<ID3D11Buffer> board;
                     D3D11_BUFFER_DESC b{};
-                    b.ByteWidth=static_cast<UINT>(p.material.size());b.Usage=D3D11_USAGE_IMMUTABLE;
+                    b.ByteWidth=static_cast<UINT>(material.size());b.Usage=D3D11_USAGE_IMMUTABLE;
                     b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-                    D3D11_SUBRESOURCE_DATA data{};data.pSysMem=p.material.data();
+                    D3D11_SUBRESOURCE_DATA data{};data.pSysMem=material.data();
                     D3D11_SHADER_RESOURCE_VIEW_DESC view{};
                     view.Format=DXGI_FORMAT_R32_UINT;view.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
                     view.Buffer.NumElements=b.ByteWidth/4;
@@ -364,10 +377,13 @@ float4 PS(P p):SV_Target {
             // Shape and alpha already passed full CPU preflight.
             D3D11_TEXTURE2D_DESC desc=color;
             desc.Width=w;desc.Height=h;desc.Usage=D3D11_USAGE_IMMUTABLE;
+            // Sampling the typed sRGB tile view decodes RGB in hardware;
+            // alpha remains linear. The private output remains plain UNORM.
+            if(linear_xr_output_)desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
             desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
             for(unsigned j=0;j<2;++j){
                 if(!DaytonaDrawFlatLayer(layers,j))continue;
-                const auto& bytes=j?p.foreground:p.background;
+                const auto& bytes=j?p.Foreground():p.Background();
                 const auto allowed=[&](){return DaytonaRenderAllowed(admit,DaytonaRenderStage::UploadPlane,j)&&
                     SUCCEEDED(device_->GetDeviceRemovedReason());};
                 const auto result=PrepareDaytonaImmutableUpload(plane_cache_[j],pending_planes[j],bytes,w,h,
@@ -474,6 +490,6 @@ private:
     ComPtr<ID3D11BlendState> foreground_blend_;
     DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>> material_cache_;
     std::array<DaytonaImmutableUpload<ComPtr<ID3D11ShaderResourceView>>,2> plane_cache_;
-    bool ready_=false;
+    bool ready_=false,linear_xr_output_=false;
 };
 }

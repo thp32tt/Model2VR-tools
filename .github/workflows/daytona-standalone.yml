@@ -1,7 +1,7 @@
 name: Daytona standalone scene integration
 on:
   push:
-    branches: [daytona-pcvr]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211]
 jobs:
   native-producer:
     runs-on: ubuntu-latest
@@ -64,7 +64,12 @@ jobs:
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/windows/winmain.cpp -o /tmp/daytona-mame/src/osd/windows/winmain.cpp
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/osd/modules/input/input_dinput.cpp -o /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
           python3 -c 'from pathlib import Path; root=Path("/tmp/daytona-mame"); [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.cpp")]; [p.write_bytes(p.read_bytes().replace(b"\n",b"\r\n")) for p in root.rglob("*.h")]'
+          mkdir -p /tmp/daytona-mame/src/emu
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/screen.h -o /tmp/daytona-mame/src/emu/screen.h
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/screen.cpp -o /tmp/daytona-core-screen.cpp
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
+          python3 research/mame-pcvr/test_daytona_dinput_recovery.py /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
+          python3 research/mame-pcvr/test_daytona_screen_delivery.py /tmp/daytona-mame /tmp/daytona-core-screen.cpp
           grep -F 'ioboard.an_callback<0>().set(FUNC(model2o_state::daytona_steer_r))' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'RecordDaytonaCabinet(1,input.gas,source' /tmp/daytona-mame/src/mame/sega/model2.cpp
           grep -F 'm_joystick.rangemax[a]!=m_joystick.rangemin[a]' /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
@@ -221,6 +226,8 @@ jobs:
           python research/mame-pcvr/test_daytona_drive_check.py .\build\Release\DaytonaDriveCheck.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_drive_bus_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build\Release\daytona_touch_actions_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_xr_runtime_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

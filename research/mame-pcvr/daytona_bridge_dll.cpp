@@ -73,15 +73,26 @@ void Run(std::optional<DaytonaViewProfile> profile) noexcept {
             // controls. Do not apply a key against last tick's stale focus.
             const auto tick=runtime.Tick(menu.FlatTiles(),menu.Visible(),
                 [&](bool focused,bool& flat,bool& visible){
-                    DWORD foreground_pid=0;
-                    GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
+                    const auto eligible=[&](){
+                        DWORD pid=0;
+                        return focused&&!exiting&&!stop_requested.load()&&
+                            GetWindowThreadProcessId(GetForegroundWindow(),&pid)&&pid==GetCurrentProcessId();
+                    };
+                    auto buttons=runtime.ReadMenuTouch(eligible(),&stop_requested);
+                    // OpenXR input can block. Never apply its snapshot after
+                    // the game lost desktop focus or shutdown was requested.
+                    const bool allowed=eligible();
+                    if(!allowed)buttons.reset();
+                    const bool f11=(GetAsyncKeyState(VK_F11)&0x8000)!=0;
                     const bool old_flat=menu.FlatTiles();const auto old_layers=menu.FlatLayers();
                     const auto old_size=menu.MenuSize();const auto old_opacity=menu.ForegroundOpacity();
-                    const auto action=menu.Poll(focused&&!exiting&&!stop_requested.load()&&
-                        foreground_pid==GetCurrentProcessId(),
-                        (GetAsyncKeyState(VK_F11)&0x8000)!=0,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
+                    auto action=menu.Poll(allowed,f11,(GetAsyncKeyState(VK_CONTROL)&0x8000)!=0,
                         (GetAsyncKeyState(VK_SHIFT)&0x8000)!=0,(GetAsyncKeyState(VK_MENU)&0x8000)!=0,
                         runtime.MenuAvailable(),runtime.MenuSubmitted());
+                    const auto touch_action=menu.PollTouch(buttons,runtime.MenuTouchSubmitted(menu.TouchChoice()),
+                        f11||action!=DaytonaMenuAction::None);
+                    if(action==DaytonaMenuAction::None)action=touch_action;
+                    runtime.SetMenuTouchChoice(menu.TouchChoice());
                     runtime.SetFlatLayers(menu.FlatLayers());
                     runtime.SetMenuSize(menu.MenuSize());
                     runtime.SetForegroundOpacity(menu.ForegroundOpacity());

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_xr_frame.hpp"
+#include "daytona_touch_actions.hpp"
 #include <dxgi1_2.h>
 #include <algorithm>
 #include <atomic>
@@ -174,6 +175,7 @@ class DaytonaXrRuntime {
     std::array<DaytonaXrTarget,2> targets_{};
     DXGI_FORMAT color_format_=DXGI_FORMAT_UNKNOWN;
     DaytonaXrMenu menu_;
+    DaytonaTouchActions touch_;
     DaytonaSceneStatus last_scene_status_=DaytonaSceneStatus::NotEvaluated;
     DaytonaMenuTrackingStatus last_menu_tracking_=DaytonaMenuTrackingStatus::Unobserved;
     ComPtr<ID3D11Device> device_;
@@ -296,6 +298,10 @@ class DaytonaXrRuntime {
                 const auto& e=*reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(&event);
                 if(!menu_only_&&e.session==session_&&e.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL&&
                    !recenter_.Schedule(e.changeTime))return Fail();
+            }
+            if(event.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED){
+                const auto& e=*reinterpret_cast<const XrEventDataInteractionProfileChanged*>(&event);
+                if(e.session==session_)touch_.ProfileChanged();
             }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             const auto& e=*reinterpret_cast<const XrEventDataSessionStateChanged*>(&event);
@@ -439,8 +445,15 @@ private:
             if(CancelStartup(stop_requested))return false;
             if(!menu_only_){
                 renderer_=std::make_unique<DiagnosticD3D11Renderer>(device_.Get(),context_.Get());
-                if(!renderer_->Initialize())return Fail();
+                if(!renderer_->Initialize(color_format_==DXGI_FORMAT_R8G8B8A8_UNORM))return Fail();
                 live_=std::make_unique<DaytonaLiveRenderer>(mailbox_,*renderer_);
+            }
+            if(CancelStartup(stop_requested))return false;
+            // Attach once, before READY/begin. An unsupported Touch profile
+            // cannot prevent a keyboard-only or wheel-only session.
+            if(menu_.IsOpen()&&!touch_.Open(instance_,session_,stop_requested)){
+                if(CancelStartup(stop_requested))return false;
+                std::cerr<<"DaytonaVR: Touch menu controls unavailable; use F11\n";
             }
             if(CancelStartup(stop_requested))return false;
             XrInstanceProperties instance_props{XR_TYPE_INSTANCE_PROPERTIES};
@@ -481,6 +494,14 @@ public:
     bool MenuReady()const{return menu_only_&&Owner()&&!error_&&!exit_&&!exit_requested_&&!events_pending_&&running_;}
     bool Focused()const{return (SceneReady()||MenuReady())&&state_==XR_SESSION_STATE_FOCUSED;}
     // Called by the existing sole XR owner before frame submission.
+    std::optional<unsigned> ReadMenuTouch(bool eligible,const std::atomic<bool>* stop){
+        if(!Owner())return std::nullopt;
+        return touch_.Read(eligible&&Focused()&&menu_.IsOpen(),stop);
+    }
+    void SetMenuTouchChoice(DaytonaTouchChoice choice) noexcept {if(Owner())menu_.SetTouchChoice(choice);}
+    bool MenuTouchSubmitted(DaytonaTouchChoice choice)const{
+        return MenuSubmitted()&&menu_.ReleasedTouchChoice(choice);
+    }
     void SetMenuSettingsStatus(DaytonaMenuSettingsStatus status) noexcept {
         if(Owner())menu_.SetSettingsStatus(status);
     }
@@ -615,6 +636,7 @@ public:
         view_=local_=XR_NULL_HANDLE;
         if(session_)xrDestroySession(session_);
         session_=XR_NULL_HANDLE;
+        touch_.Close(); // after session teardown, before destroying its instance
         context_.Reset();device_.Reset();
         if(instance_)xrDestroyInstance(instance_);
         instance_=XR_NULL_HANDLE;system_=XR_NULL_SYSTEM_ID;

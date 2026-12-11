@@ -63,6 +63,26 @@ with tempfile.TemporaryDirectory() as tmp:
     trace.write_bytes(raw.encode())
     assert b"UNKNOWN\tNA\tNA\t1" in cli("--epochs", trace)
     v3 = v2.replace("M2CAMERA2", "M2CAMERA3").replace("BEGIN\t1\t1\t2\t2\t3\n", "BEGIN\t1\t1\t2\t2\t3\t1\n")
+    # The native V3 collector merges equal keys and enforces kind-specific
+    # focus before sealing. A malformed unselected group invalidates all
+    # derived evidence, including attempts to build from a valid first row.
+    duplicate = v3.replace("G\t1\t", "G\t0\t").replace(
+        "\t2\t0\t0\t1\t3", "\t1\t240\t250\t1\t3")
+    for malformed in (duplicate,
+                      v3.replace("\t2\t0\t0\t1\t3", "\t2\t1\t0\t1\t3"),
+                      v3.replace("\t2\t0\t0\t1\t3", "\t0\t0\t2\t1\t3"),
+                      v3.replace("\t1\t240\t250\t2\t7", "\t1\t0\t250\t2\t7"),
+                      v3.replace("\t1\t240\t250\t2\t7", "\t1\t240\t-0\t2\t7")):
+        assert malformed != v3
+        trace.write_bytes(malformed.encode())
+        assert not cli("--inspect", trace, expected=1)
+        assert not cli("--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, output, expected=1)
+        assert not output.exists()
+    # Two real keys that differ only in measured focus must remain distinct
+    # mixed-view observations, never discarded as malformed duplicates.
+    trace.write_bytes(duplicate.replace("\t1\t240\t250\t1\t3", "\t1\t241\t250\t1\t3").encode())
+    assert cli("--inspect", trace).count(b"REJECTED") == 2
+    trace.write_bytes(v3.encode())
     body = v3.split("\n", 1)[1]
     later = body.replace("BEGIN\t1\t1\t2\t", "BEGIN\t2\t1\t3\t").replace("END\t1", "END\t2")
     reset = body.replace("BEGIN\t1\t1\t2\t2\t3\t1", "BEGIN\t3\t0\t0\t2\t3\t3").replace("END\t1", "END\t3")

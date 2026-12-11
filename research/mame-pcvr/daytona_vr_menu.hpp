@@ -4,6 +4,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -243,6 +244,17 @@ inline constexpr std::string_view DaytonaOpacityLabel(DaytonaForegroundOpacity v
     return value==DaytonaForegroundOpacity::Half?"ALT+SHIFT+F11 FG OPACITY: 50":
         value==DaytonaForegroundOpacity::Quarter?"ALT+SHIFT+F11 FG OPACITY: 25":"ALT+SHIFT+F11 FG OPACITY: 100";
 }
+enum class DaytonaTouchChoice {Off,Size,Tiles,Layers,Opacity,Recenter};
+inline constexpr std::string_view DaytonaTouchLabel(DaytonaTouchChoice c) noexcept {
+    switch(c){
+    case DaytonaTouchChoice::Size:return "MENU SIZE";
+    case DaytonaTouchChoice::Tiles:return "FLAT TILES";
+    case DaytonaTouchChoice::Layers:return "TILE PLANES";
+    case DaytonaTouchChoice::Opacity:return "FG OPACITY";
+    case DaytonaTouchChoice::Recenter:return "RECENTER";
+    default:return {};
+    }
+}
 enum class DaytonaMenuAction { None, Changed, Recenter, RetrySave };
 inline constexpr bool DaytonaShouldSaveHud(DaytonaMenuAction action,bool changed,bool enabled,
     DaytonaMenuSettingsStatus status) noexcept {
@@ -255,6 +267,8 @@ class DaytonaVrMenuState {
     DaytonaFlatLayers layers_=DaytonaFlatLayers::Both;
     DaytonaMenuSize size_=DaytonaMenuSize::Standard;
     DaytonaForegroundOpacity opacity_=DaytonaForegroundOpacity::Full;
+    bool touch_active_=false,touch_armed_=false;
+    DaytonaTouchChoice choice_=DaytonaTouchChoice::Size;
     const bool preflight_;
     bool initial_display_pending_;
 public:
@@ -268,6 +282,39 @@ public:
     DaytonaFlatLayers FlatLayers() const noexcept {return layers_;}
     DaytonaMenuSize MenuSize() const noexcept {return size_;}
     DaytonaForegroundOpacity ForegroundOpacity() const noexcept {return opacity_;}
+    DaytonaTouchChoice TouchChoice()const noexcept{return touch_active_?choice_:DaytonaTouchChoice::Off;}
+    // Null means inactive/unfocused, never "all buttons released". A single
+    // neutral snapshot arms a press; overlapping buttons consume that edge.
+    // Selection and apply require the last submitted quad to show this choice.
+    DaytonaMenuAction PollTouch(std::optional<unsigned> buttons,bool choice_submitted,bool keyboard_busy=false) noexcept {
+        touch_active_=buttons.has_value();
+        if(!buttons||keyboard_busy){touch_armed_=false;return DaytonaMenuAction::None;}
+        if(!*buttons){touch_armed_=true;return DaytonaMenuAction::None;}
+        if(!touch_armed_)return DaytonaMenuAction::None;
+        touch_armed_=false;
+        if(*buttons==1){visible_=!visible_;return DaytonaMenuAction::Changed;}
+        if(!visible_||!choice_submitted)return DaytonaMenuAction::None;
+        if(*buttons==2){
+            switch(choice_){
+            case DaytonaTouchChoice::Size:choice_=DaytonaTouchChoice::Tiles;break;
+            case DaytonaTouchChoice::Tiles:choice_=DaytonaTouchChoice::Layers;break;
+            case DaytonaTouchChoice::Layers:choice_=DaytonaTouchChoice::Opacity;break;
+            case DaytonaTouchChoice::Opacity:choice_=preflight_?DaytonaTouchChoice::Size:DaytonaTouchChoice::Recenter;break;
+            default:choice_=DaytonaTouchChoice::Size;break;
+            }
+            return DaytonaMenuAction::Changed;
+        }
+        if(*buttons!=4)return DaytonaMenuAction::None;
+        switch(choice_){
+        case DaytonaTouchChoice::Size:size_=DaytonaNextMenuSize(size_);break;
+        case DaytonaTouchChoice::Tiles:flat_=!flat_;break;
+        case DaytonaTouchChoice::Layers:layers_=DaytonaNextFlatLayers(layers_);break;
+        case DaytonaTouchChoice::Opacity:opacity_=DaytonaNextOpacity(opacity_);break;
+        case DaytonaTouchChoice::Recenter:return preflight_?DaytonaMenuAction::None:DaytonaMenuAction::Recenter;
+        default:return DaytonaMenuAction::None;
+        }
+        return DaytonaMenuAction::Changed;
+    }
     // Menu edits require successful previous-frame software submission;
     // opening/closing and independent recenter do not require a visible quad.
     DaytonaMenuAction Poll(bool eligible,bool f11,bool ctrl,bool shift,bool alt=false,bool menu_available=true,bool menu_submitted=false) noexcept {
@@ -344,7 +391,7 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
     DaytonaMenuTracking tracking={},DaytonaFlatLayers layers=DaytonaFlatLayers::Both,
     DaytonaForegroundOpacity opacity=DaytonaForegroundOpacity::Full,
     DaytonaMenuSize size=DaytonaMenuSize::Standard,unsigned predicted_hz=0,
-    DaytonaBridgeWheelTelemetry wheel=DaytonaMenuWheelEmpty()){
+    DaytonaBridgeWheelTelemetry wheel=DaytonaMenuWheelEmpty(),DaytonaTouchChoice choice=DaytonaTouchChoice::Off){
     using RGB=std::array<std::uint8_t,3>;
     std::vector<std::uint8_t> pixels(std::size_t(DaytonaMenuWidth)*DaytonaMenuHeight*4);
     const auto put=[&](unsigned x,unsigned y,RGB color){
@@ -364,7 +411,8 @@ inline std::vector<std::uint8_t> BuildDaytonaMenuPixels(bool flat,DaytonaSceneSt
             x+=6*scale;
         }
     };
-    text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
+    if(choice==DaytonaTouchChoice::Off)text("DAYTONA VR SETTINGS",24,17,4,{245,249,255});
+    else text("R TOUCH: B MENU  STICK CLICK NEXT  A: "+std::string(DaytonaTouchLabel(choice)),24,19,2,{245,249,255});
     text(DaytonaOpacityLabel(opacity),24,48,2,{144,224,237});
     text(DaytonaMenuPredictedRateLabel(predicted_hz),410,48,2,
         predicted_hz&&predicted_hz<=1000?RGB{144,224,237}:RGB{185,195,208});

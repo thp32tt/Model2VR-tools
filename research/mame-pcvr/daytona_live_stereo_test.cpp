@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_live_stereo.hpp"
+#include "daytona_display_color.hpp"
 #include "model2vr_scene_tap.hpp"
 #ifdef _WIN32
 #include "daytona_live_renderer.hpp"
@@ -21,6 +22,12 @@ struct BitmapFixture {
     std::uint32_t pix(int,int)const{return fg?0:0xff112233;}
 };
 int main(){
+    {
+        std::vector<std::uint8_t> rgb{0,128,255,64,17,91,203,255};
+        DaytonaDecodeMenuRgb(rgb);
+        const std::vector<std::uint8_t> linear{0,55,255,64,1,27,152,255};
+        CHECK(rgb==linear);
+    }
     {
         StereoPacket planes;
         planes.layer_left=510;planes.layer_top=510;
@@ -126,6 +133,46 @@ int main(){
         eyes[e].orientation_xyzw={0,0,0,1};eyes[e].fov_tangents={-1,1,-1,1};
     }
     StereoPacket packet;CHECK(BuildLiveStereo(*source,profile,eyes,packet));
+    // A native HMD render must not duplicate the board/plane bytes of
+    // the exact already-immutable DLL snapshot on every new eye pose.
+    {
+        auto lease=box.AcquireLease(epoch,std::chrono::seconds(5));
+        DaytonaLeasedStereoPacket live_packet;
+        CHECK(live_packet.Build(box,lease,profile,eyes));
+        CHECK(live_packet.Material().data()==lease.scene->material.data());
+        CHECK(live_packet.Background().data()==lease.scene->background.data());
+        CHECK(live_packet.Foreground().data()==lease.scene->foreground.data());
+        CHECK(ValidateDaytonaPlanePayload(live_packet,[](){return true;}));
+        const auto prior=live_packet.triangles[0].vertices[0];
+        CHECK(prior.clip[0]==packet.triangles[0].vertices[0].clip[0]&&
+              prior.clip[1]==packet.triangles[0].vertices[0].clip[1]);
+        auto next_eyes=eyes;for(auto& eye:next_eyes)eye.position_m[0]+=.12;
+        CHECK(live_packet.Build(box,lease,profile,next_eyes));
+        CHECK(live_packet.Material().data()==lease.scene->material.data());
+        for(unsigned i=0;i<2;++i)
+            CHECK(live_packet.triangles[0].vertices[0].clip[i]!=prior.clip[i]);
+
+        // Reset + same frame ID + different material: memory safety is
+        // distinct from permission to draw; never renew the old lease.
+        DaytonaSceneMailbox reset;const auto e=reset.Subscribe();
+        CHECK(reset.Publish(e,std::make_unique<LiveScene>(*source)));
+        auto old=reset.AcquireLease(e,std::chrono::seconds(5));
+        CHECK(live_packet.Build(reset,old,profile,eyes));
+        const auto old_material=live_packet.Material().data();
+        const std::weak_ptr<const LiveScene> old_owner=old.scene;
+        reset.InvalidateTimeline();
+        auto replacement=std::make_unique<LiveScene>(*source);
+        replacement->material[10]^=0xff;
+        CHECK(reset.Publish(e,std::move(replacement)));
+        CHECK(!reset.Valid(old)&&!live_packet.Build(reset,old,profile,eyes));
+        old={};CHECK(!old_owner.expired()&&live_packet.Material().data()==old_material);
+        auto current=reset.AcquireLease(e,std::chrono::seconds(5));
+        CHECK(current.scene&&current.scene->frame==live_packet.frame);
+        CHECK(live_packet.Build(reset,current,profile,eyes)&&old_owner.expired());
+        CHECK(live_packet.Material().data()==current.scene->material.data()&&
+              live_packet.Material()[10]!=source->material[10]);
+        CHECK(!live_packet.Build(box,current,profile,eyes)); // wrong mailbox
+    }
     CHECK(packet.frame==20&&packet.selected==1&&packet.total==2&&packet.triangles.size()==2);
     // Actual preflight distinguishes an absent exact key from mixed
     // source geometry; neither can replace the previous complete packet.
@@ -374,6 +421,46 @@ int main(){
     };
     const std::array<std::uint8_t,4> geometry_pixel{17,91,203,255};
     for(unsigned e=0;e<2;++e)CHECK(center(cached_pair,e,scratch_pixel)&&scratch_pixel==geometry_pixel);
+    // Production live caller after a pause/load reset can receive a reused
+    // frame ID. Both new colors must use the replacement board, and neither
+    // previously returned D3D texture may be mutated by the new projection.
+    {
+        DaytonaSceneMailbox reset;const auto e=reset.Subscribe();
+        DaytonaLiveRenderer rx(reset,renderer,std::chrono::seconds(5));
+        CHECK(reset.Publish(e,std::make_unique<LiveScene>(*source)));
+        PreviewEyePair before,after;DaytonaSceneLease old;
+        CHECK(rx.RenderDetailed(e,profile,eyes,split_extents,before,true,&old)==DaytonaSceneStatus::Ready);
+        reset.InvalidateTimeline();CHECK(!rx.Valid(old));
+        CHECK(rx.RenderDetailed(e,profile,eyes,split_extents,after,true)==DaytonaSceneStatus::NoSnapshot);
+        auto next=std::make_unique<LiveScene>(*source);next->material[ColorOffset+2*(256+32)]=77;
+        CHECK(reset.Publish(e,std::move(next)));
+        CHECK(rx.RenderDetailed(e,profile,eyes,split_extents,after,true)==DaytonaSceneStatus::Ready);
+        CHECK(before.frame==after.frame&&after.material_uploaded&&!rx.Valid(old));
+        const std::array<std::uint8_t,4> new_color{77,91,203,255};
+        for(unsigned i=0;i<2;++i){
+            CHECK(center(after,i,scratch_pixel)&&scratch_pixel==new_color);
+            CHECK(center(before,i,scratch_pixel)&&scratch_pixel==geometry_pixel);
+        }
+        // Restore the original board cache for the allocation tests below.
+        CHECK(renderer.Render(cached,split_extents,cached_pair,true)&&cached_pair.material_uploaded);
+        CHECK(renderer.Render(cached,split_extents,cached_pair,true)&&!cached_pair.material_uploaded);
+    }
+    // WARP readback of the same calibrated scene in the linear-only
+    // compositor fallback. Original material and tile pixels are display
+    // values. Alpha and the default offline/sRGB byte path above stay intact.
+    {
+        DiagnosticD3D11Renderer linear(d.Get(),c.Get());CHECK(linear.Initialize(true));
+        DaytonaSceneMailbox colors;const auto e=colors.Subscribe();
+        DaytonaLiveRenderer rx(colors,linear,std::chrono::seconds(5));
+        CHECK(colors.Publish(e,std::make_unique<LiveScene>(*source)));
+        PreviewEyePair result;
+        CHECK(rx.Render(e,profile,eyes,128,128,result,true));
+        const std::array<std::uint8_t,4> linear_center{1,27,152,255},linear_corner{1,4,8,255};
+        for(unsigned i=0;i<2;++i){
+            CHECK(center(result,i,scratch_pixel)&&scratch_pixel==linear_center);
+            CHECK(corner(result,i,scratch_pixel)&&scratch_pixel==linear_corner);
+        }
+    }
     const DaytonaEyeExtents resized{{{128,128},{96,160}}};
     auto held_right=cached_pair.colors[1];
     CHECK(!renderer.Render(cached,resized,cached_pair,true,

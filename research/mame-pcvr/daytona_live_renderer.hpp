@@ -57,10 +57,10 @@ public:
         auto lease=mailbox_.AcquireLease(epoch,max_age_);
         if(cancelled())return DaytonaSceneStatus::NotEvaluated;
         if(!lease.scene)return DaytonaSceneStatus::NoSnapshot;
-        StereoPacket packet;
+        DaytonaLeasedStereoPacket packet;
         const auto source_admitted=[&](){return mailbox_.Valid(lease);};
         DaytonaStereoBuildFailure failure{};
-        if(!BuildLiveStereo(*lease.scene,view,eyes,packet,stop_requested,source_admitted,&failure)){
+        if(!packet.Build(mailbox_,lease,view,eyes,stop_requested,&failure)){
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
             if(!source_admitted())return DaytonaSceneStatus::Expired;
             if(cancelled())return DaytonaSceneStatus::NotEvaluated;
