@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'

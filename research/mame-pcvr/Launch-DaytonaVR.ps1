@@ -192,7 +192,7 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
     $versions=@($Drive | Where-Object { $_.ToString().StartsWith("version`t",[StringComparison]::Ordinal) })
     $markers=@($Drive | Where-Object { $_.ToString().StartsWith("capture_camera_markers`t",[StringComparison]::Ordinal) })
     if ($counts.Count -ne 1 -or $epochs.Count -ne 1 -or $epochs[0] -cne "capture_native_epochs`t1" -or
-        $versions.Count -ne 1 -or $versions[0] -cne "version`t4" -or $markers.Count -ne 1) { return 'UNKNOWN' }
+        $versions.Count -ne 1 -or $versions[0] -cnotin @("version`t4","version`t5") -or $markers.Count -ne 1) { return 'UNKNOWN' }
     $c=[regex]::Match($counts[0],'\Acapture_records\t([1-9][0-9]{0,2})\z')
     $d=[regex]::Match($markers[0],'\Acapture_camera_markers\t(0|[1-9][0-9]{0,2})\z')
     if (!$c.Success -or !$d.Success) { return 'UNKNOWN' }
@@ -836,7 +836,7 @@ try {
                     $driveAgreement=Compare-DaytonaDriveEvidence $driveTerminal $driveReport
                     $validatedDriveReport=$driveReport
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
-                    Write-Host 'For timeline v4, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
+                    Write-Host 'For timelines v4 and v5, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
                 } else {
                     Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
                     $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }

@@ -408,13 +408,21 @@ try {
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaCameraTerminal $log 'complete')) { throw 'Malformed camera log admitted' }
     $linkCamera=@("capture_records`t2","capture_native_epochs`t1","capture_parse`t1`t3`t4","capture_parse`t61`t0`t5")
-    $linkDrive=@("version`t4","capture_camera_markers`t2","capture_camera_marker`t1`t3`t4","capture_camera_marker`t61`t0`t5")
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'MATCHED_MARKERS') { throw 'Exact camera links rejected' }
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t61`t0`t5")) -cne 'PARTIAL_MARKERS') { throw 'Partial camera links mislabeled' }
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t0")) -cne 'NO_MARKERS') { throw 'Missing marker evidence mislabeled' }
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t61`t0`t6")) -cne 'MISMATCH') { throw 'Timestamp mismatch hidden' }
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera @("version`t4","capture_camera_markers`t1","capture_camera_marker`t2`t3`t4")) -cne 'MISMATCH') { throw 'Unknown parse hidden' }
-    if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("capture_camera_marker`t61`t0`t5"))) -cne 'UNKNOWN') { throw 'Duplicate marker admitted' }
+    # Current RecordDaytonaTimeline emits v5 even without a selected
+    # wheel. Both v4 and v5 carry the same parse/time marker fields.
+    foreach ($version in @("version`t4","version`t5")) {
+        $linkDrive=@($version,"capture_camera_markers`t2","capture_camera_marker`t1`t3`t4","capture_camera_marker`t61`t0`t5")
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'MATCHED_MARKERS') { throw 'Exact camera links rejected' }
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t61`t0`t5")) -cne 'PARTIAL_MARKERS') { throw 'Partial camera links mislabeled' }
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t0")) -cne 'NO_MARKERS') { throw 'Missing marker evidence mislabeled' }
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t61`t0`t6")) -cne 'MISMATCH') { throw 'Timestamp mismatch hidden' }
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t2`t3`t4")) -cne 'MISMATCH') { throw 'Unknown parse hidden' }
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("capture_camera_marker`t61`t0`t5"))) -cne 'UNKNOWN') { throw 'Duplicate marker admitted' }
+    }
+    foreach ($badVersion in @("version`t3","version`t6","version`t05","VERSION`t5","version`t5 ")) {
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @($badVersion,"capture_camera_markers`t0")) -cne 'UNKNOWN') { throw 'Unsupported drive version admitted' }
+    }
+    if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("version`t4"))) -cne 'UNKNOWN') { throw 'Duplicate drive version admitted' }
     if ((Compare-DaytonaCameraDriveLinks $linkCamera @()) -cne 'UNKNOWN') { throw 'Missing structural drive report admitted' }
     $stateReport=$linkDrive+@("capture_camera_state`t1`t10`t1","capture_camera_value`t1`tC`t0`t4`t1`t3`t4`t42`t0","capture_camera_state`t61`t20`t0")
     foreach ($linked in @('MATCHED_MARKERS','PARTIAL_MARKERS')) {

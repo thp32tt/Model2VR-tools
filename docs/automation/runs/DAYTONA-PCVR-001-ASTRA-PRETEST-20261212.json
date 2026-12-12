@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "task_id": "DAYTONA-PCVR-001",
+  "attempt": "ASTRA-6.3-EXTRA-HIGH-PRETEST-20261212",
+  "branch": "daytona-pcvr-dec12-astra-pretest",
+  "base_head": "8f9e9f661cc35cbc352210db0e7cd5d203982ca3",
+  "finding": "Real Capture recordings always use drive timeline v5 but the actual launcher rejected v5 cross-file markers as unknown even when exact camera, drive epoch and parse identity matched.",
+  "fix": "Accept only the supported v4/v5 native schemas, still reject duplicates/unknown versions, keep structural capture separate from calibration or force output.",
+  "red_green": "Compiled native v5 timeline and camera observations around the planned 30s/120s window run through actual CameraCheck, DriveCheck, and launcher PowerShell: UNKNOWN with zero links before; MATCHED_MARKERS with three active link types after. PowerShell fixtures retain v4 golden, v5 matched/partial/mismatch and malformed-schema refusal.",
+  "required_exact_ci": ["Public tools CI", "Daytona standalone scene integration", "Daytona standalone Windows game build"],
+  "runtime_validation": "UNTESTED; no ROM in archive, no physically calibrated camera or certified motor output",
+  "next_action": "Verify exact-source Windows package including checked launcher, and perform safe Desktop Capture of the user's ROM; request camera.tsv and drive-timeline.tsv only."
+}
