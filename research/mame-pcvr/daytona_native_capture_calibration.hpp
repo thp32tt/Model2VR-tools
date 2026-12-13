@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_native_calibration.hpp"
-#include "daytona_drive_bus.hpp"
+#include "daytona_timeline_reader.hpp"
 #include <charconv>
 #include <iomanip>
 #include <optional>
@@ -41,22 +41,20 @@ template<class T> inline bool DaytonaCaptureNumber(std::string_view f,T& result)
     const auto n=std::from_chars(f.data(),f.data()+f.size(),result);
     return !f.empty()&&n.ec==std::errc{}&&n.ptr==f.data()+f.size();
 }
-// V3/V4 have explicit lifecycle records. Select distinct, operator-labelled
+// V3 and later have explicit lifecycle records. Select distinct, operator-labelled
 // raw native ADC rows in one uninterrupted active input segment. A structural
 // prefix can supply observations but never proves trace completeness,
 // physical endpoint semantics, wheel identity, or motor protocol.
 inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCaptureRows& selected,
     DaytonaNativeEndpoints& endpoints){
-    for(unsigned i=0;i<selected.size();++i){
-        if(!selected[i]||selected[i]>DaytonaDriveBusTrace::Limit)return false;
-        for(unsigned j=0;j<i;++j)if(selected[i]==selected[j])return false;
-    }
+    std::size_t bytes=0,byte_limit=DaytonaTimelineReader::MaxBytes;
     std::string line;
     auto next=[&](){
         // Bound allocation before reading an untrusted row. getline followed
         // by a length check would allocate the entire oversized row first.
         line.clear();
         for(char ch;in.get(ch);){
+            if(++bytes>byte_limit)return false;
             if(ch=='\n'){
                 if(!line.empty()&&line.back()=='\r')line.pop_back();
                 return true;
@@ -67,8 +65,13 @@ inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCapture
         return false; // missing final newline or I/O failure
     };
     if(!next())return false;
-    const bool v4=line=="M2DRIVETIMELINE4\tdaytona";
-    if(!v4&&line!="M2DRIVETIMELINE3\tdaytona")return false;
+    DaytonaTimelineReader reader(line);
+    if(reader.version<3)return false;
+    byte_limit=reader.ByteLimit();
+    for(unsigned i=0;i<selected.size();++i){
+        if(!selected[i]||selected[i]>reader.RowLimit())return false;
+        for(unsigned j=0;j<i;++j)if(selected[i]==selected[j])return false;
+    }
     DaytonaNativeEndpoints candidate{};
     constexpr std::array<unsigned,7> channels{0,0,0,1,1,2,2};
     std::uint64_t count=0,segment=1,selected_segment=0;
@@ -76,7 +79,7 @@ inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCapture
     unsigned found=0,last_camera=0,camera_count=0;
     bool paused=false,exited=false;
     while(in.peek()!=std::char_traits<char>::eof()){
-        if(!next()||exited||count>=DaytonaDriveBusTrace::Limit)return false;
+        if(!next()||exited||count>=reader.RowLimit())return false;
         std::array<std::string_view,7> f{};
         std::string_view rest(line);
         for(unsigned i=0;i<f.size();++i){
@@ -90,7 +93,7 @@ inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCapture
            f[3].size()!=1||!DaytonaCaptureNumber(f[4],channel)||!DaytonaCaptureNumber(f[5],value)||
            !DaytonaCaptureNumber(f[6],source))return false;
         const char kind=f[3][0];
-        if(!DaytonaDriveEventValid(kind,channel,value,source)||(!v4&&kind=='V'))return false;
+        if(reader.EventError(kind,channel,value,source))return false;
         if(count&&!DaytonaDriveBoundary(kind,channel)&&(sec<last_sec||(sec==last_sec&&atto<last_atto)))return false;
         if(kind=='V'){
             if(channel<=last_camera||++camera_count>600)return false;
@@ -103,7 +106,7 @@ inline bool DaytonaReadNativeCapture(std::istream& in,const DaytonaNativeCapture
             if(channel==0)paused=true;
             if(channel==1)paused=false;
             if(channel==4)exited=true;
-        }else if(kind=='A'&&channel<3&&source!=0)++segment;
+        }else if(kind=='G'||(kind=='A'&&channel<3&&source!=0))++segment;
         for(unsigned i=0;i<selected.size();++i)if(id==selected[i]){
             if(paused||kind!='A'||source!=0||channel!=channels[i]||value<32||value>224||
                (selected_segment&&selected_segment!=segment))return false;

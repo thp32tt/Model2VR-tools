@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-#include "daytona_drive_bus.hpp"
+#include "daytona_timeline_reader.hpp"
 #include "daytona_cabinet_controls.hpp"
 #include <charconv>
 #include <algorithm>
@@ -102,7 +102,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                 "window must contain 1..4096 rows within the timeline limit");
     Require(std::filesystem::is_regular_file(path),"not a regular timeline trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
-    std::size_t byte_limit=64*1024*1024;
+    std::size_t byte_limit=DaytonaTimelineReader::MaxBytes;
     Require(bool(in)&&in.tellg()>0&&in.tellg()<=std::streamoff(byte_limit),"missing or oversized timeline trace");
     in.seekg(0);
     std::string line;std::size_t total_bytes=0;
@@ -116,21 +116,15 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         Require(line.empty()&&in.eof()&&!in.bad(),"partial or invalid timeline row");return false;
     };
     Require(next(),"missing timeline header");
-    unsigned version=0;
-    if(line=="M2DRIVETIMELINE1\tdaytona")version=1;
-    else if(line=="M2DRIVETIMELINE2\tdaytona")version=2;
-    else if(line=="M2DRIVETIMELINE3\tdaytona")version=3;
-    else if(line=="M2DRIVETIMELINE4\tdaytona")version=4;
-    else if(line=="M2DRIVETIMELINE5\tdaytona")version=5;
-    else if(line=="M2DRIVETIMELINE6\tdaytona")version=6;
+    DaytonaTimelineReader reader(line);
+    const auto version=reader.version;
     Require(version!=0,"unknown timeline format");
-    if(version<6)byte_limit=8*1024*1024;
-    const auto row_limit=version>=6?DaytonaDriveTimeline::CaptureLimit:DaytonaDriveBusTrace::Limit;
+    byte_limit=reader.ByteLimit();
+    const auto row_limit=reader.RowLimit();
     Require(last<=row_limit,"window exceeds timeline version limit");
     std::uint64_t count=0;
     std::int64_t sec=0,atto=0;
-    bool exit=false,generation_seen=false,generation_live=false;
-    unsigned generation=0;
+    bool exit=false;
     std::uint64_t cabinet_epoch=0;
     std::vector<Observation> generation_boundaries;
     std::map<std::pair<char,unsigned>,std::uint64_t> counts;
@@ -285,20 +279,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         const char kind=f[3][0];
         const auto channel=Number<unsigned>(f[4]),value=Number<unsigned>(f[5]),source=Number<unsigned>(f[6]);
         Require(id==count+1&&s>=0&&t>=0&&t<1000000000000000000LL,"invalid sequence or timestamp");
-        Require(DaytonaDriveEventValid(kind,channel,value,source)&&
-                (version>=2||(kind!='O'&&kind!='T'))&&(version>=3||kind!='L')&&
-                (version>=4||kind!='V')&&(version>=5||kind!='G'),"invalid event for timeline version");
-        if(kind=='L')generation_seen=false;
-        if(kind=='G'){
-            Require(!generation_seen||channel>=generation,"selected generation rewind");
-            Require(!generation_seen||channel!=generation||generation_live!=(source==2),"duplicate selected generation boundary");
-            generation_seen=true;generation=channel;generation_live=source==2;
-        }
-        if(version>=5&&kind=='A'&&source==2)Require(generation_seen&&generation_live,"selected ADC/gear without live generation");
-        if(version>=5&&kind=='A'&&generation_seen){
-            Require(generation_live?(channel==3?(source==0||source==2):source==2):source==3,
-                    "cabinet source disagrees with selected generation");
-        }
+        if(const auto* error=reader.EventError(kind,channel,value,source))throw std::runtime_error(error);
         const bool boundary=DaytonaDriveBoundary(kind,channel);
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});

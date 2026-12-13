@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'
@@ -166,7 +166,9 @@ jobs:
           VR: add -Mode VR -CameraProfile <verified-profile-file>; optional -Preclip.
           DaytonaCameraCheck.exe checks the explicit profile structure and numerical bounds only; it does not calibrate the camera.
           Inspect drive evidence: .\DaytonaDriveCheck.exe C:\daytona-capture-01\drive-timeline.tsv
-          Supports v1/v2/v3/v4; reports sequence, clock segments and per-channel counts, not torque.
+          Supports v1-v6; reports sequence, clock segments and per-channel counts, not torque.
+          Native ADC profile export from v3-v6 requires seven explicit endpoint rows. Do not guess from a race.
+          See integration-source/CAPTURE-CLOCK.md for linked camera evidence and its limits.
           Selected-wheel FFB capability lines are read-only device declarations, not tested motor output.
           Capture includes package-integrity.txt for the checked packaged launcher preflight.
           Capture retains game-verbose.log, including device candidates and separate projection/menu-only counts.

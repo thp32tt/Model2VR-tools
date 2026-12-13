@@ -482,6 +482,43 @@ try {
     if ((Compare-DaytonaDriveEvidence $native @("rows`t524287","termination`tLIMIT_REACHED")) -cne 'UNKNOWN') { throw 'Inconsistent structural limit admitted' }
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw 'Malformed UTF-8 drive log admitted' }
+    # Exercise the actual BAT target against synthetic postflight evidence.
+    # Stub only the game launch: use the launcher's own identity/time comparison.
+    $wrapper=Join-Path $root 'Start-DaytonaCapture.ps1'
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-DaytonaCapture.ps1') -Destination $wrapper
+    @'
+param($RomPath,$Mode,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$CameraSampleParses,$CaptureSeconds)
+$null=New-Item -ItemType Directory -Path $CaptureDirectory
+$status,$n,$last,$end=$wrapperCase[0..3]
+$camera=@("capture_records`t$n","capture_native_epochs`t1","capture_last_parse`t$n")
+$drive=@("version`t6","capture_camera_markers`t$n")
+for ($i=1;$i -le $n;$i++) {
+    $camera+="capture_parse`t$i`t$(29+$i)`t0"
+    $drive+="capture_camera_marker`t$i`t$(29+$i)`t0"
+}
+$native=[pscustomobject]@{Status=$status;Records=$n;LastParse=$last}
+$agreement=Compare-DaytonaCameraEvidence $native $camera
+$links=Compare-DaytonaCameraDriveLinks $camera $drive
+'status=EXIT_RECORDED' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
+'status=AGREES_TERMINAL_METADATA' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-agreement.txt')
+"status=$links" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt')
+"status=$status","native_flushed_records=$n","native_last_parse=$last" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-terminal.txt')
+"status=$agreement" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt')
+"4`t$end`t0`tL`t4`t0`t0" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-timeline.tsv')
+'@ | Set-Content -LiteralPath (Join-Path $root 'Launch-DaytonaVR.ps1') -Encoding ASCII
+    foreach ($wrapperCase in @(
+        @('SEALED_PREFIX',2,2,120,0),
+        @('WRITE_FAILED',2,2,120,1),
+        @('SEALED_PREFIX',2,3,120,1),
+        @('UNKNOWN',2,2,120,1),
+        @('SEALED_PREFIX',1,1,120,1),
+        @('SEALED_PREFIX',2,2,118,1),
+        @('SEALED_PREFIX',90,90,120,0)
+    )) {
+        $global:LASTEXITCODE=$null
+        & $wrapper
+        if ($LASTEXITCODE -ne $wrapperCase[4]) { throw "Unexpected wrapper exit $LASTEXITCODE for $wrapperCase" }
+    }
     Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

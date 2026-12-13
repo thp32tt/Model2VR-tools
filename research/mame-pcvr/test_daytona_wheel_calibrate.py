@@ -22,6 +22,65 @@ with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run([exe, *map(str, parts)], capture_output=True, text=True, timeout=10)
         assert (p.returncode == 0) == ok, (p.returncode, p.stdout, p.stderr, parts)
         return p.stdout
+
+    # Both historical (v5) and current scheduler-clock (v6) captures must
+    # round-trip via the shipped CLI and actual native game profile parser.
+    timeline = root / "한글 drive-timeline.tsv"
+    export = root / "한글 measured-native.txt"
+    endpoints = ("A\t0\t200\t0", "A\t0\t120\t0", "A\t0\t40\t0",
+                 "A\t1\t220\t0", "A\t1\t40\t0", "A\t2\t35\t0", "A\t2\t210\t0")
+    marker, terminal = "V\t1801\t0\t0", "L\t4\t0\t0"
+    native_args = ("--create-native-from-timeline", timeline, export)
+    def capture(version, events, padding=0):
+        # All rows may share an emulated slice; row sequence orders them.
+        with timeline.open("wb") as f:
+            f.write(f"M2DRIVETIMELINE{version}\tdaytona\r\n".encode())
+            for i in range(1, padding+1):
+                f.write(f"{i}\t30\t100000000000000000\tR\t128\t0\t0\r\n".encode())
+            for i, event in enumerate(events, padding+1):
+                f.write(f"{i}\t30\t100000000000000000\t{event}\r\n".encode())
+    def reject_native(*ids):
+        run(*native_args, *ids, ok=False)
+        assert not export.exists()
+    ids = tuple(range(1,8))
+    for version in (3,4,5,6):
+        capture(version, (*endpoints, terminal))
+        run(*native_args, *ids)
+        assert export.read_text() == "40 120 200 1 220 40 35 210\n"
+        run("--validate-native", export)
+        assert run("--preview-native", export, 200, 220, 35) == "steering\tgas\tbrake\n32\t32\t32\n"
+        assert run("--preview-native", export, 40, 40, 210) == "steering\tgas\tbrake\n224\t224\t224\n"
+        export.unlink()
+    live, lost = "G\t7\t0\t2", "G\t7\t0\t3"
+    selected = "A\t0\t128\t2"
+    for version, tail in ((4, (live,)), (3, (marker,)), (7, (marker,)),
+                          (5, (selected,)), (6, (live, live)),
+                          (6, (live, "G\t6\t0\t3")), (6, (lost, selected)),
+                          (6, (live, endpoints[0])), (6, (marker, marker))):
+        # Even a malformed suffix must not produce a plausible profile.
+        capture(version, (*endpoints, *tail, terminal))
+        reject_native(*ids)
+    capture(6, (live, selected, lost, "A\t1\t32\t3", "L\t2\t0\t0",
+                *endpoints, marker, terminal))
+    run(*native_args, *range(6,13))
+    export.unlink()
+    for fence in (("L\t0\t0\t0", "L\t1\t0\t0"), (live, "L\t3\t0\t0"),
+                  ("A\t1\t32\t1", "C\t0\t1\t0")):
+        capture(6, (*endpoints[:3], *fence, *endpoints[3:], terminal))
+        reject_native(1,2,3,6,7,8,9)
+    # No v5 expansion. v6 must accept the last legal endpoint beyond 8 MiB
+    # without accepting a 524,289th row, even when the selected rows precede it.
+    capture(5, (*endpoints, terminal), 65529)
+    reject_native(*range(65530,65537))
+    capture(6, endpoints, 524281)
+    assert timeline.stat().st_size > 8*1024*1024
+    late = tuple(range(524282,524289))
+    run(*native_args, *late)
+    assert export.read_text() == "40 120 200 1 220 40 35 210\n"
+    export.unlink()
+    with timeline.open("ab") as f:
+        f.write(b"524289\t31\t0\tL\t4\t0\t0\r\n")
+    reject_native(*late)
     trace.write_bytes((header + "".join(samples)).replace("\n", "\r\n").encode())
     assert "Measured Device ID" in run("--inspect", trace)
     run(trace, out, *args)

@@ -16,6 +16,17 @@ try {
     if ($tail.Count -ne 7 -or $terminal -cne 'status=EXIT_RECORDED' -or $links -cne 'status=MATCHED_MARKERS' -or $agreement -cne 'status=AGREES_TERMINAL_METADATA' -or [int64]$tail[1] -lt 119) {
         throw 'Incomplete or shortened capture. Keep the new capture folder for diagnosis.'
     }
+    # A complete marker join can still describe a truncated camera prefix.
+    # Require two linked observations, not a particular parse rate or count.
+    $camera=@(Get-Content -LiteralPath (Join-Path $cap 'camera-terminal.txt') -TotalCount 2)
+    $cameraAgreement=Get-Content -LiteralPath (Join-Path $cap 'camera-agreement.txt') -TotalCount 1
+    Write-Host "Camera: $($camera -join ' ') / $cameraAgreement"
+    if ($camera.Count -ne 2 -or $camera[0] -cne 'status=SEALED_PREFIX' -or
+        $cameraAgreement -cne 'status=AGREES_SEALED_METADATA' -or
+        $camera[1] -cnotmatch '\Anative_flushed_records=([1-9][0-9]{0,2})\z' -or
+        [int]$Matches[1] -lt 2 -or [int]$Matches[1] -ge 600) {
+        throw 'Camera capture incomplete or inconsistent. Keep the capture folder for diagnosis.'
+    }
     Write-Host "Linked capture saved (last drive second $($tail[1])). Keep: $cap"
     exit 0
 } catch {

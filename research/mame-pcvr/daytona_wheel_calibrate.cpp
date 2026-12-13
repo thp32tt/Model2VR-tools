@@ -670,7 +670,8 @@ template<class Char> int Run(int argc,Char** argv){
                 const auto path=std::filesystem::path(argv[2]);
                 Require(std::filesystem::is_regular_file(path),"timeline must be a regular file");
                 std::ifstream in(path,std::ios::binary|std::ios::ate);
-                Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline");
+                Require(bool(in)&&in.tellg()>0&&in.tellg()<=std::streamoff(DaytonaTimelineReader::MaxBytes),
+                    "missing or oversized timeline");
                 in.seekg(0);
                 DaytonaNativeCaptureRows rows{};
                 for(unsigned i=0;i<rows.size();++i)rows[i]=Number<std::uint64_t>(std::filesystem::path(argv[first+i]).string());
