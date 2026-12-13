@@ -408,9 +408,9 @@ try {
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaCameraTerminal $log 'complete')) { throw 'Malformed camera log admitted' }
     $linkCamera=@("capture_records`t2","capture_native_epochs`t1","capture_parse`t1`t3`t4","capture_parse`t61`t0`t5")
-    # Current RecordDaytonaTimeline emits v5 even without a selected
-    # wheel. Both v4 and v5 carry the same parse/time marker fields.
-    foreach ($version in @("version`t4","version`t5")) {
+    # Current RecordDaytonaTimeline emits v6 even without a selected
+    # wheel. Versions 4 through 6 carry the same parse/time marker fields.
+    foreach ($version in @("version`t4","version`t5","version`t6")) {
         $linkDrive=@($version,"capture_camera_markers`t2","capture_camera_marker`t1`t3`t4","capture_camera_marker`t61`t0`t5")
         if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'MATCHED_MARKERS') { throw 'Exact camera links rejected' }
         if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t61`t0`t5")) -cne 'PARTIAL_MARKERS') { throw 'Partial camera links mislabeled' }
@@ -419,7 +419,7 @@ try {
         if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t2`t3`t4")) -cne 'MISMATCH') { throw 'Unknown parse hidden' }
         if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("capture_camera_marker`t61`t0`t5"))) -cne 'UNKNOWN') { throw 'Duplicate marker admitted' }
     }
-    foreach ($badVersion in @("version`t3","version`t6","version`t05","VERSION`t5","version`t5 ")) {
+    foreach ($badVersion in @("version`t3","version`t7","version`t05","VERSION`t5","version`t5 ")) {
         if ((Compare-DaytonaCameraDriveLinks $linkCamera @($badVersion,"capture_camera_markers`t0")) -cne 'UNKNOWN') { throw 'Unsupported drive version admitted' }
     }
     if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+@("version`t4"))) -cne 'UNKNOWN') { throw 'Duplicate drive version admitted' }
@@ -445,6 +445,7 @@ try {
         $driveTerminal.Replace('EXIT_BEFORE_START','EXIT_RECORDED'),
         $driveTerminal.Replace('EXIT_BEFORE_START','LIMIT_REACHED'),
         $driveTerminal.Replace('rows=0','rows=00'),
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=524289'),
         ($driveTerminal+' extra')
     )) {
         [IO.File]::WriteAllText($log,$badDrive,$utf8)
@@ -454,8 +455,8 @@ try {
     }
     foreach ($goodDrive in @(
         $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=3'),
-        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=65536'),
-        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','LIMIT_REACHED, rows=65536'),
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','EXIT_RECORDED, rows=524288'),
+        $driveTerminal.Replace('EXIT_BEFORE_START, rows=0','LIMIT_REACHED, rows=524288'),
         $driveTerminal.Replace('EXIT_BEFORE_START','WAITING_FOR_START'),
         $driveTerminal.Replace('EXIT_BEFORE_START','OPEN_FAILED')
     )) {
@@ -474,9 +475,11 @@ try {
     $native.Status='IO_ERROR'
     if ((Compare-DaytonaDriveEvidence $native @("rows`t3","termination`tUNKNOWN")) -cne 'AGREES_PARTIAL_PREFIX_ONLY') { throw 'Partial prefix mislabeled' }
     if ((Compare-DaytonaDriveEvidence $native $summary) -cne 'MISMATCH') { throw 'Inconsistent terminal state admitted' }
-    $native.Status='LIMIT_REACHED';$native.Rows=65536
-    if ((Compare-DaytonaDriveEvidence $native @("rows`t65536","termination`tLIMIT_REACHED")) -cne 'AGREES_TERMINAL_METADATA') { throw 'Matching row limit rejected' }
-    if ((Compare-DaytonaDriveEvidence $native @("rows`t65535","termination`tLIMIT_REACHED")) -cne 'UNKNOWN') { throw 'Inconsistent structural limit admitted' }
+    $native.Status='EXIT_RECORDED';$native.Rows=216091
+    if ((Compare-DaytonaDriveEvidence $native @("version`t6","rows`t216091","termination`tEXIT_RECORDED")) -cne 'AGREES_TERMINAL_METADATA') { throw 'Long v6 recording rejected' }
+    $native.Status='LIMIT_REACHED';$native.Rows=524288
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t524288","termination`tLIMIT_REACHED")) -cne 'AGREES_TERMINAL_METADATA') { throw 'Matching row limit rejected' }
+    if ((Compare-DaytonaDriveEvidence $native @("rows`t524287","termination`tLIMIT_REACHED")) -cne 'UNKNOWN') { throw 'Inconsistent structural limit admitted' }
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw 'Malformed UTF-8 drive log admitted' }
     Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'

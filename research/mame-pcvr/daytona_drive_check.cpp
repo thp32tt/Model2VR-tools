@@ -98,17 +98,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
              unsigned camera_parse=0,unsigned radius=0){
     if(camera_parse)Require(radius<=2047,"camera window radius must be 0..2047 rows");
     if(first||last)
-        Require(first>0&&last>=first&&last<=DaytonaDriveBusTrace::Limit&&last-first<4096,
+        Require(first>0&&last>=first&&last<=DaytonaDriveTimeline::CaptureLimit&&last-first<4096,
                 "window must contain 1..4096 rows within the timeline limit");
     Require(std::filesystem::is_regular_file(path),"not a regular timeline trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
-    Require(bool(in)&&in.tellg()>0&&in.tellg()<=8*1024*1024,"missing or oversized timeline trace");
+    std::size_t byte_limit=64*1024*1024;
+    Require(bool(in)&&in.tellg()>0&&in.tellg()<=std::streamoff(byte_limit),"missing or oversized timeline trace");
     in.seekg(0);
     std::string line;std::size_t total_bytes=0;
     auto next=[&](){
         line.clear();char ch=0;
         while(in.get(ch)){
-            Require(++total_bytes<=8*1024*1024&&ch!='\0',"oversized or invalid timeline trace");
+            Require(++total_bytes<=byte_limit&&ch!='\0',"oversized or invalid timeline trace");
             if(ch=='\n'){if(!line.empty()&&line.back()=='\r')line.pop_back();return true;}
             Require(line.size()<128,"oversized timeline row");line.push_back(ch);
         }
@@ -121,7 +122,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     else if(line=="M2DRIVETIMELINE3\tdaytona")version=3;
     else if(line=="M2DRIVETIMELINE4\tdaytona")version=4;
     else if(line=="M2DRIVETIMELINE5\tdaytona")version=5;
+    else if(line=="M2DRIVETIMELINE6\tdaytona")version=6;
     Require(version!=0,"unknown timeline format");
+    if(version<6)byte_limit=8*1024*1024;
+    const auto row_limit=version>=6?DaytonaDriveTimeline::CaptureLimit:DaytonaDriveBusTrace::Limit;
+    Require(last<=row_limit,"window exceeds timeline version limit");
     std::uint64_t count=0;
     std::int64_t sec=0,atto=0;
     bool exit=false,generation_seen=false,generation_live=false;
@@ -272,7 +277,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::array<bool,4> cabinet_seen{},marker_seen{};
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
-        Require(!exit&&count<DaytonaDriveBusTrace::Limit,"row after exit or row limit exceeded");
+        Require(!exit&&count<row_limit,"row after exit or row limit exceeded");
         const auto f=Fields(line);
         const auto id=Number<std::uint64_t>(f[0]);
         const auto s=Number<std::int64_t>(f[1]),t=Number<std::int64_t>(f[2]);
@@ -420,7 +425,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // Only emit results after complete structural validation. A valid prefix
     // without terminal exit is still useful but never proof of completeness.
     std::cout<<"version\t"<<version<<"\nrows\t"<<count<<"\nsegments\t"<<segments.size()
-             <<"\ntermination\t"<<(exit?"EXIT_RECORDED":count==DaytonaDriveBusTrace::Limit?"LIMIT_REACHED":"UNKNOWN")<<'\n';
+             <<"\ntermination\t"<<(exit?"EXIT_RECORDED":count==row_limit?"LIMIT_REACHED":"UNKNOWN")<<'\n';
     std::cout<<"segment\tfirst_row\tlast_row\tstart_sec\tstart_atto\tend_sec\tend_atto\n";
     for(std::size_t i=0;i<segments.size();++i){const auto& g=segments[i];
         std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
@@ -628,6 +633,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
                  <<'\t'<<range.minimum<<'\t'<<range.maximum<<'\t'<<range.first_row<<'\t'<<range.last_row<<'\n';
     }
     std::cout<<"Command callback ranges group raw observations by preceding command within a lifecycle; not command response, motor state or torque\n";
+    if(version>=6)std::cout<<"clock_basis\tscheduler_slice_base\n";
     if(version>=5){
         std::cout<<"selected_generation_index\trow\tepoch\tsec\tatto\tgeneration\tstate\n";
         for(const auto& o:generation_boundaries)

@@ -117,14 +117,19 @@ class DaytonaDriveTimeline {
         if(elapsed_atto<0){--elapsed_sec;elapsed_atto+=1000000000000000000LL;}
         return elapsed_sec>0||(elapsed_sec==0&&elapsed_atto>=CabinetHeartbeat);
     }
-    bool generation_events_=false,generation_seen_=false,generation_fresh_=false;
+    bool scheduler_clock_=false,generation_events_=false,generation_seen_=false,generation_fresh_=false;
     std::uint64_t generation_=0;
     bool observed_=false;
     unsigned last_camera_parse_=0,camera_markers_=0;
     DaytonaTimelineState state_;
 public:
-    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false,bool generation_events=false) noexcept
-        :file_(file),start_sec_(start_sec),generation_events_(generation_events),state_(start_sec<0?DaytonaTimelineState::InvalidStart:
+    // v6: enough headroom for 90 s at >5,800 callbacks/s. Keep v1-v5
+    // and the separate raw I/O traces at their original bounds.
+    static constexpr std::uint64_t CaptureLimit=524288;
+    explicit DaytonaDriveTimeline(std::FILE* file,std::int64_t start_sec=0,bool requested=false,bool generation_events=false,
+                                  bool scheduler_clock=false) noexcept
+        :file_(file),start_sec_(start_sec),scheduler_clock_(scheduler_clock),
+         generation_events_(generation_events||scheduler_clock),state_(start_sec<0?DaytonaTimelineState::InvalidStart:
             file?DaytonaTimelineState::Waiting:requested?DaytonaTimelineState::OpenFailed:DaytonaTimelineState::Disabled){}
     DaytonaTimelineState State()const noexcept{return state_;}
     std::uint64_t Count()const noexcept{return count_;}
@@ -140,6 +145,10 @@ public:
             state_=DaytonaTimelineState::InvalidEvent;return false;
         }
         if(observed_&&!boundary&&(sec<seconds_||(sec==seconds_&&atto<attoseconds_))){
+            if(scheduler_clock_)std::fprintf(stderr,
+                "Daytona capture clock fault: previous=%lld.%018lld rejected=%lld.%018lld kind=%c channel=%u\n",
+                static_cast<long long>(seconds_),static_cast<long long>(attoseconds_),
+                static_cast<long long>(sec),static_cast<long long>(atto),kind,channel);
             state_=DaytonaTimelineState::ClockRewind;return false;
         }
         // Arm once on emulated time. Once recording, preserve explicit reset/
@@ -180,7 +189,7 @@ public:
         // No timer-generated input, no reconstructed held values; unchanged
         // gear and ADC use independent emulated-time deadlines.
         if(kind=='A'&&cabinet_[channel]==code&&!CabinetDue(channel,sec,atto))return true;
-        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE%u\tdaytona\n",generation_events_?5u:4u)<0){state_=DaytonaTimelineState::IoError;return false;}
+        if(!count_&&std::fprintf(file_,"M2DRIVETIMELINE%u\tdaytona\n",scheduler_clock_?6u:generation_events_?5u:4u)<0){state_=DaytonaTimelineState::IoError;return false;}
         if(std::fprintf(file_,"%llu\t%lld\t%lld\t%c\t%u\t%u\t%u\n",
            static_cast<unsigned long long>(count_+1),static_cast<long long>(sec),
            static_cast<long long>(atto),kind,channel,value,source)<0||std::fflush(file_)!=0){
@@ -190,7 +199,7 @@ public:
         if(kind=='V'){last_camera_parse_=channel;++camera_markers_;}
         ++count_;
         state_=(kind=='L'&&channel==4)?DaytonaTimelineState::ExitRecorded:
-            count_==DaytonaDriveBusTrace::Limit?DaytonaTimelineState::LimitReached:DaytonaTimelineState::Recording;
+            count_==(scheduler_clock_?CaptureLimit:DaytonaDriveBusTrace::Limit)?DaytonaTimelineState::LimitReached:DaytonaTimelineState::Recording;
         return true;
     }
     // A real committed selected callback carries the sample generation. A
@@ -240,7 +249,7 @@ inline void RecordDaytonaTimeline(char kind,unsigned channel,unsigned value,unsi
             return start>=0?DaytonaOpenTrace("MODEL2VR_DAYTONA_DRIVE_TIMELINE"):nullptr;
         }
         Sink():start(DaytonaTimelineStart(std::getenv("MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS"))),
-            requested(Requested()),file(requested?Open(start):nullptr),trace(file,start,requested,true){}
+            requested(Requested()),file(requested?Open(start):nullptr),trace(file,start,requested,true,true){}
         void Report() noexcept {
             if(!requested||reported)return;
             reported=true;

@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'
@@ -130,6 +130,8 @@ jobs:
           }
           Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
           Copy-Item research/mame-pcvr/Launch-DaytonaVR.ps1 stage-daytona/
+          Copy-Item research/mame-pcvr/Start-DaytonaCapture.ps1 stage-daytona/
+          Get-Content research/mame-pcvr/00-CAPTURE-DAYTONA.bat | Set-Content stage-daytona/00-CAPTURE-DAYTONA.bat -Encoding ASCII
           $tokens=$null; $parseErrors=$null
           $null=[System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path stage-daytona/Launch-DaytonaVR.ps1).Path,[ref]$tokens,[ref]$parseErrors)
@@ -150,6 +152,8 @@ jobs:
           Visual Studio and a separately installed Visual C++ runtime are not required for the included tools.
           VR needs a working headset and active Windows OpenXR runtime; do not replace openxr_loader.dll.
           Package integrity without ROMs: .\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha <exact-integration-sha>
+          Desktop clock test: 00-CAPTURE-DAYTONA.bat (ROM folder prompt, game seconds 30-120).
+          The batch uses Windows PowerShell for this process only. No global policy change.
           Desktop: .\Launch-DaytonaVR.ps1 -RomPath C:\roms
           Verify ROMs only: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -VerifyOnly
           Capture: .\Launch-DaytonaVR.ps1 -RomPath C:\roms -Mode Capture -CaptureDirectory C:\daytona-capture-01
@@ -187,6 +191,8 @@ jobs:
       - name: Exercise shipped launcher in Windows PowerShell with an empty ROM directory
         shell: powershell
         run: |
+          python research/mame-pcvr/test_daytona_capture_bat.py stage-daytona
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\research\mame-pcvr\test_daytona_staged_entry.ps1 -PackageDirectory stage-daytona -ExpectedIntegrationSha $env:GITHUB_SHA
       - uses: actions/upload-artifact@v4
         with:

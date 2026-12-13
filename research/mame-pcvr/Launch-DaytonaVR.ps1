@@ -192,7 +192,7 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
     $versions=@($Drive | Where-Object { $_.ToString().StartsWith("version`t",[StringComparison]::Ordinal) })
     $markers=@($Drive | Where-Object { $_.ToString().StartsWith("capture_camera_markers`t",[StringComparison]::Ordinal) })
     if ($counts.Count -ne 1 -or $epochs.Count -ne 1 -or $epochs[0] -cne "capture_native_epochs`t1" -or
-        $versions.Count -ne 1 -or $versions[0] -cnotin @("version`t4","version`t5") -or $markers.Count -ne 1) { return 'UNKNOWN' }
+        $versions.Count -ne 1 -or $versions[0] -cnotin @("version`t4","version`t5","version`t6") -or $markers.Count -ne 1) { return 'UNKNOWN' }
     $c=[regex]::Match($counts[0],'\Acapture_records\t([1-9][0-9]{0,2})\z')
     $d=[regex]::Match($markers[0],'\Acapture_camera_markers\t(0|[1-9][0-9]{0,2})\z')
     if (!$c.Success -or !$d.Success) { return 'UNKNOWN' }
@@ -246,13 +246,13 @@ function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
         while ($null -ne ($line=$reader.ReadLine())) {
             if (!$line.StartsWith('Daytona drive timeline:',[StringComparison]::Ordinal)) { continue }
             if ($null -ne $result) { return $null }
-            $m=[regex]::Match($line,'\ADaytona drive timeline: (INVALID_START|OPEN_FAILED|WAITING_FOR_START|RECORDING|INVALID_EVENT|CLOCK_REWIND|IO_ERROR|LIMIT_REACHED|EXIT_RECORDED|EXIT_BEFORE_START), rows=(0|[1-9][0-9]{0,4}) \(raw evidence; no torque\)\z')
+            $m=[regex]::Match($line,'\ADaytona drive timeline: (INVALID_START|OPEN_FAILED|WAITING_FOR_START|RECORDING|INVALID_EVENT|CLOCK_REWIND|IO_ERROR|LIMIT_REACHED|EXIT_RECORDED|EXIT_BEFORE_START), rows=(0|[1-9][0-9]{0,5}) \(raw evidence; no torque\)\z')
             if (!$m.Success) { return $null }
             $status=$m.Groups[1].Value
             $rows=[int]$m.Groups[2].Value
-            if ($rows -gt 65536 -or
-                ($status -ceq 'LIMIT_REACHED' -and $rows -ne 65536) -or
-                ($status -cnotin @('LIMIT_REACHED','EXIT_RECORDED') -and $rows -eq 65536) -or
+            if ($rows -gt 524288 -or
+                ($status -ceq 'LIMIT_REACHED' -and $rows -ne 524288) -or
+                ($status -cnotin @('LIMIT_REACHED','EXIT_RECORDED') -and $rows -eq 524288) -or
                 ($status -cin @('INVALID_START','OPEN_FAILED','WAITING_FOR_START','EXIT_BEFORE_START') -and $rows -ne 0) -or
                 ($status -cin @('RECORDING','EXIT_RECORDED','CLOCK_REWIND') -and $rows -eq 0)) { return $null }
             $result=[pscustomobject]@{Status=$status;Rows=$rows}
@@ -268,14 +268,14 @@ function Compare-DaytonaDriveEvidence($Native,[object[]]$Report) {
     $rows=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("rows`t",[StringComparison]::Ordinal) })
     $terminal=@($Report | ForEach-Object { $_.ToString() } | Where-Object { $_.StartsWith("termination`t",[StringComparison]::Ordinal) })
     if ($rows.Count -ne 1 -or $terminal.Count -ne 1) { return 'UNKNOWN' }
-    $m=[regex]::Match($rows[0],'\Arows\t([1-9][0-9]{0,4})\z')
+    $m=[regex]::Match($rows[0],'\Arows\t([1-9][0-9]{0,5})\z')
     $t=[regex]::Match($terminal[0],'\Atermination\t(EXIT_RECORDED|LIMIT_REACHED|UNKNOWN)\z')
     if (!$m.Success -or !$t.Success) { return 'UNKNOWN' }
     $count=[int]$m.Groups[1].Value
-    if ($count -gt 65536) { return 'UNKNOWN' }
+    if ($count -gt 524288) { return 'UNKNOWN' }
     $end=$t.Groups[1].Value
-    if (($end -ceq 'LIMIT_REACHED' -and $count -ne 65536) -or
-        ($end -ceq 'UNKNOWN' -and $count -eq 65536)) { return 'UNKNOWN' }
+    if (($end -ceq 'LIMIT_REACHED' -and $count -ne 524288) -or
+        ($end -ceq 'UNKNOWN' -and $count -eq 524288)) { return 'UNKNOWN' }
     if ($count -ne $Native.Rows) { return 'MISMATCH' }
     if ($Native.Status -cin @('EXIT_RECORDED','LIMIT_REACHED')) {
         if ($end -ceq $Native.Status) { return 'AGREES_TERMINAL_METADATA' }
@@ -836,7 +836,7 @@ try {
                     $driveAgreement=Compare-DaytonaDriveEvidence $driveTerminal $driveReport
                     $validatedDriveReport=$driveReport
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
-                    Write-Host 'For timelines v4 and v5, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
+                    Write-Host 'For timelines v4 through v6, camera_parse rows link completed camera.tsv parses to the drive row and epoch from this launch only. Missing markers are not proof of missing geometry.'
                 } else {
                     Write-Warning "Drive trace rejected by checker ($driveExit). Preserve original capture for investigation."
                     $driveReport | ForEach-Object { Write-Warning ($_.ToString()) }

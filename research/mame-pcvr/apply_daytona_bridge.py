@@ -12,6 +12,16 @@ def replace_once(text,old,new):
         raise ValueError("Daytona bridge anchor mismatch")
     return text.replace(old,new)
 SCREEN_H_BLOB="8def429c15f0f0d2c769350b3a667c726864f3bb"
+SCHEDULE_H_BLOB="b8515c0a00dfc27a959f3100899f61ffbdb4a85d"
+def patch_schedule_header(original):
+    # MAME time() is CPU-local while executing, or a timer expiration in a
+    # timer callback. Observe the scheduler's own saved/restored slice base
+    # instead. No scheduler writes, artificial offsets, sorting or clamping.
+    if git_blob(original)!=SCHEDULE_H_BLOB:
+        raise ValueError("Expected exact MAME 0.289 schedule.h")
+    anchor="\tattotime time() const noexcept;"
+    return replace_once(original.decode(),anchor,anchor+
+        "\n\tattotime daytona_capture_time() const noexcept { return m_basetime; }").encode()
 def patch_screen_header(original):
     if git_blob(original)!=SCREEN_H_BLOB:
         raise ValueError("Expected exact MAME 0.289 screen.h")
@@ -166,20 +176,20 @@ def patch_video(original):
         "\t\tm_screen->set_video_attributes(m_screen->video_attributes() & ~VIDEO_ALWAYS_UPDATE);\n"
         "\t\tm_daytona_added_always_update = false;\n\t}\n}\n\n"
         "void model2_state::daytona_preclip_invalidate()\n{\n\tdaytona_require_screen_update(false);\n\tif (m_raster) {\n"
-        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::ResetOrLoad, [this](){return machine().time();});\n"
+        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::ResetOrLoad, [this](){return machine().scheduler().daytona_capture_time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n\tmodel2vr_mame::DaytonaCameraObservations().ResetSampling();\n"
         "#ifdef _WIN32\n\tif (std::string_view(machine().system().name) == \"daytona\")\n"
         "\t\tmodel2vr_mame::DaytonaBridge().InvalidateTimeline();\n#endif\n}\n\n"
         "void model2_state::daytona_scene_pause(bool paused)\n{\n\tdaytona_require_screen_update(false);\n"
         "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().SetPaused(paused);\n#else\n\t(void)paused;\n#endif\n"
         "\tif (m_raster) {\n"
-        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary, [this](){return machine().time();});\n"
+        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::PauseBoundary, [this](){return machine().scheduler().daytona_capture_time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::DaytonaCameraObservations().SetSuspended(paused);\n}\n\n"
         "void model2_state::daytona_scene_exit()\n{\n\tdaytona_require_screen_update(false);\n"
         "#ifdef _WIN32\n\tmodel2vr_mame::DaytonaBridge().EndMachine();\n#endif\n"
         "\tif (m_raster) {\n"
-        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().time();});\n"
+        "\t\tmodel2vr_mame::RetireDaytonaGeometry(m_raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::Exit, [this](){return machine().scheduler().daytona_capture_time();});\n"
         "\t\tm_raster->model2vr_preclip.Invalidate();\n\t}\n"
         "\tmodel2vr_mame::FinishDaytonaCameraObservations();\n}\n\n"
         "void model2_state::render_frame_start()\n{\n\tdaytona_require_screen_update(false);")
@@ -192,11 +202,11 @@ def patch_video(original):
         "\tconst model2vr_mame::DaytonaPreclipStage::StagingCheck daytona_parse_check = nullptr;\n"
         "#endif\n"
         "\tconst auto daytona_parse_epoch = std::string_view(machine().system().name) == \"daytona\" ? model2vr_mame::DaytonaScenes().ProducerEpoch() : 0;\n"
-        "\tmodel2vr_mame::RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse, [this](){return machine().time();});\n"
+        "\tmodel2vr_mame::RetireDaytonaGeometry(raster->model2vr_geometry_ticket, model2vr_mame::DaytonaCameraRetireReason::NewParse, [this](){return machine().scheduler().daytona_capture_time();});\n"
         "\tconst auto daytona_parse_publication = model2vr_mame::DaytonaScenes().BeginPublication(daytona_parse_epoch);\n"
         "\traster->model2vr_geometry_ticket.BeginCaptured(daytona_parse_publication);\n"
         "\traster->model2vr_preclip.Begin(model2vr_mame::DaytonaPreclipEnabled() ? daytona_parse_publication.epoch : 0, daytona_parse_check, daytona_parse_publication);\n"
-        "\tif (std::string_view(machine().system().name) == \"daytona\") { const auto t=machine().time(); model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds()); }\n"
+        "\tif (std::string_view(machine().system().name) == \"daytona\") { const auto t=machine().scheduler().daytona_capture_time(); model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds()); }\n"
         "\t/* reset the polygon list index */")
     s=replace_once(s,"\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n}",
         "\t\tinput = geo_process_command(m_geo.get(), opcode, input, &end_code);\n\t}\n"
@@ -209,7 +219,7 @@ def patch_video(original):
         "\t\tmodel2vr_mame::DaytonaBridge().CheckStaging(daytona_pending));\n"
         "#endif\n"
         "\tif (model2vr_mame::DaytonaCameraObservations().Active()) {\n"
-        "\t\tconst auto t=machine().time();\n"
+        "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\tauto &camera=model2vr_mame::DaytonaCameraObservations();\n"
         "\t\tif (camera.Seal(end_code,t.seconds(),t.attoseconds())) {\n"
         "\t\t\tm_raster->model2vr_geometry_ticket.AttachCameraParse(camera.LastSealedParse());\n"
@@ -256,7 +266,7 @@ def patch_video(original):
         '\t\tdaytona_forwarded = model2vr_mame::DaytonaBridge().Forward(screen.frame_number(), daytona_scene_published, daytona_capture_epoch);\n'
         '#endif\n'
         '\t\tif (daytona_admission.camera_parse) {\n'
-        '\t\t\tconst auto t = machine().time();\n'
+        '\t\t\tconst auto t = machine().scheduler().daytona_capture_time();\n'
         '\t\t\tmodel2vr_mame::WriteDaytonaCameraScreenLink(stderr, daytona_admission, screen.frame_number(), t.seconds(), t.attoseconds(), model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_scene_published, daytona_forwarded);\n'
         '\t\t}\n\t}').encode()
 def patch_header(original):
@@ -294,7 +304,8 @@ def patch_driver(original):
         anchor=(f"\tmodel2vr_mame::RecordDriveEvent(machine().system().name, model2vr_mame::DriveSource::{source}, data, model2vr_time.seconds(), model2vr_time.attoseconds());")
         s=replace_once(s,anchor,anchor+
             "\n\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\")"
-            f" model2vr_mame::RecordDaytonaTimeline('{kind}',0,data,0,model2vr_time.seconds(),model2vr_time.attoseconds());")
+            " { const auto stamp=machine().scheduler().daytona_capture_time();"
+            f" model2vr_mame::RecordDaytonaTimeline('{kind}',0,data,0,stamp.seconds(),stamp.attoseconds()); }}")
     s=replace_once(s,"\tsave_item(NAME(m_ctrlmode));",
         "\tsave_item(NAME(m_ctrlmode));\n"
         "\tsave_item(NAME(m_gearsel));\n\tsave_item(NAME(m_daytona_paddle_previous));\n"
@@ -305,7 +316,7 @@ def patch_driver(original):
         "\t\tmachine().save().register_postload(save_prepost_delegate(FUNC(model2_state::daytona_wheel_postload), this));\n\t}")
     s=replace_once(s,"void model2_state::machine_reset()\n{",
         "void model2_state::daytona_wheel_pause()\n{\n"
-        "\tconst auto t=machine().time();\n"
+        "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Pause,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(true);\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(true);\n"
@@ -313,7 +324,7 @@ def patch_driver(original):
         "\tdaytona_scene_pause(true);\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::daytona_wheel_resume()\n{\n"
-        "\tconst auto t=machine().time();\n"
+        "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Resume,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(false);\n"
@@ -321,7 +332,7 @@ def patch_driver(original):
         "\tdaytona_scene_pause(false);\n"
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::daytona_wheel_exit()\n{\n"
-        "\tconst auto t=machine().time();\n"
+        "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().Finish();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Finish();\n"
@@ -330,7 +341,7 @@ def patch_driver(original):
         "\tm_daytona_paddle_previous = 0x60;\n"
         "\tmodel2vr_mame::FinishDaytonaWheelProbe();\n}\n\n"
         "void model2_state::daytona_wheel_postload()\n{\n"
-        "\tconst auto t=machine().time();\n"
+        "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Postload,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
@@ -338,7 +349,7 @@ def patch_driver(original):
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::machine_reset()\n{\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
-        "\t\tconst auto t=machine().time();\n"
+        "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Reset,t.seconds(),t.attoseconds());\n"
         "\t\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"
@@ -360,7 +371,7 @@ def patch_driver(original):
         "\t\t\tmodel2vr_mame::RecordDaytonaWheelAdmission(selected);\n"
         "\t\t\tm_gearsel=gear; m_daytona_paddle_previous=previous; m_daytona_wheel_generation=generation;\n"
         "\t\t\tmodel2vr_mame::DaytonaCommittedGear().Publish(selected,gear,gear_observed);\n"
-        "\t\t\tconst auto t=machine().time();\n"
+        "\t\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaCabinet(3,gearvalue[gear],source,t.seconds(),t.attoseconds());\n"
         "\t\t\tmodel2vr_mame::RecordDaytonaTimeline('A',3,gearvalue[gear],source,t.seconds(),t.attoseconds(),selected.mode==model2vr_mame::SelectedWheelMode::Explicit,selected.generation,selected.fresh);\n"
         "\t\t}\n"
@@ -390,7 +401,7 @@ def patch_driver(original):
             "\t\tsource=profile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Native?0:\n"
             "\t\t\tprofile.mode==model2vr_mame::DaytonaNativeCalibration::Mode::Calibrated?1:3;\n"
             "\t}\n"
-            "\tconst auto t=machine().time();\n"
+            "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
             "\tif (commit) {\n"
             f"\t\tif (selected.mode == model2vr_mame::SelectedWheelMode::Native) model2vr_mame::DaytonaCommittedGear().PublishNativeAdc({channel},input.{field},source,model2vr_mame::SelectedWheelState::Clock::now());\n"
             f"\t\telse if (selected.mode == model2vr_mame::SelectedWheelMode::Explicit) model2vr_mame::DaytonaCommittedGear().PublishSelectedAdc(selected,{channel},input.{field},adc_observed);\n"
@@ -419,7 +430,7 @@ def patch_driver(original):
         wrappers+=(
             f"void model2_state::{name}(offs_t offset, u8 data)\n{{\n"
             "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
-            "\t\tconst auto t = machine().time();\n"
+            "\t\tconst auto t = machine().scheduler().daytona_capture_time();\n"
             f"\t\tmodel2vr_mame::RecordDaytonaBusWrite(0x{base:02x} + offset, data, t.seconds(), t.attoseconds());\n"
             "\t}\n"
             f"\tsubdevice<{device}>(\"{tag}\")->{handler}(offset, data);\n"
@@ -434,7 +445,7 @@ def patch_driver(original):
             f"u8 model2_state::{name}({args})\n{{\n"
             f"\tconst u8 data=subdevice<{device}>(\"{tag}\")->{call};\n"
             "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
-            "\t\tconst auto t=machine().time();\n"
+            "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
             f"\t\tmodel2vr_mame::RecordDaytonaDriveTransaction(false,0x{base:02x} + offset,data,t.seconds(),t.attoseconds());\n"
             "\t}\n\treturn data;\n}\n\n")
     # Use the original 315-5296 device's emitted callbacks, not guessed
@@ -442,12 +453,12 @@ def patch_driver(original):
     wrappers+=(
         "template <unsigned Channel>\nvoid model2_state::daytona_drive_output(u8 data)\n{\n"
         "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
-        "\t\tconst auto t=machine().time();\n"
+        "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\tmodel2vr_mame::RecordDaytonaTimeline('O',Channel,data,0,t.seconds(),t.attoseconds());\n"
         "\t}\n}\n\n"
         "template <unsigned Channel>\nvoid model2_state::daytona_drive_control(int state)\n{\n"
         "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
-        "\t\tconst auto t=machine().time();\n"
+        "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\tmodel2vr_mame::RecordDaytonaTimeline('T',Channel,state,0,t.seconds(),t.attoseconds());\n"
         "\t}\n}\n\n")
     s=replace_once(s,"void model2_state::drive_io_map(address_map &map)",wrappers+"void model2_state::drive_io_map(address_map &map)")
@@ -474,7 +485,8 @@ def main():
     sega=a.mame_root/"src/mame/sega"
     win=a.mame_root/"src/osd/windows/winmain.cpp"
     dinput=a.mame_root/"src/osd/modules/input/input_dinput.cpp"
-    source={a.mame_root/"src/emu/screen.h":patch_screen_header,sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
+    source={a.mame_root/"src/emu/schedule.h":patch_schedule_header,
+            a.mame_root/"src/emu/screen.h":patch_screen_header,sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
             sega/"model2.cpp":patch_driver,win:patch_winmain,dinput:patch_dinput}
     original={p:p.read_bytes() for p in source}
     # Windows Git may materialize CRLF. Each patch function still validates
