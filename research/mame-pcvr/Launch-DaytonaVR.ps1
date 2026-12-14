@@ -51,7 +51,7 @@ function Test-DaytonaPostflightFile([string]$Trace,[int]$GameExit,[string]$Missi
 # ROM verification happens before any session folder exists. Keep at most
 # 32 recognized diagnostics plus one overflow indicator, never full native
 # output, absolute paths, checksums, command lines or environment values.
-function Add-DaytonaRomFinding($Rows,[string]$Line) {
+function Add-DaytonaRomFinding($Rows,[string]$Line,[ref]$BoardHint) {
     if ($Rows.Count -ge 33 -or $Line.Length -gt 512) { return }
     # MAME 0.289 includes these suffixes. Keep only the normalized status;
     # the anchored allow-list below still rejects extra text and detail lines.
@@ -61,6 +61,9 @@ function Add-DaytonaRomFinding($Rows,[string]$Line) {
     if (!$m.Success) { return }
     $finding=$m.Groups[1].Value+"`t"+$m.Groups[2].Value
     if ($m.Groups[3].Success) { $finding+="`t"+$m.Groups[3].Value }
+    # Console only: a pinned device BIOS was not found, not a bad dump.
+    if ($null -ne $BoardHint -and $Rows.Count -lt 32 -and $Line.Contains('(65536 bytes)') -and
+        $finding -cmatch '\Aepr-14869[bc]?\.25\tNOT FOUND\tmodel1io\z') { $BoardHint.Value=$true }
     if (!$Rows.Contains($finding)) { $Rows.Add($finding) }
 }
 function Write-DaytonaAuditFailure([string]$Path,[string]$Revision,[int]$Code,$Rows) {
@@ -807,6 +810,7 @@ try {
     foreach ($name in $managed) { Set-TestEnv $name $null }
     $saveAudit=$RequirePackage -and !$VerifyOnly -and $Mode -eq 'Capture' -and $CaptureDirectory
     $findings=[Collections.Generic.List[string]]::new()
+    $missingBoard=$false
     $previousPreference=$ErrorActionPreference
     try {
         # Drain both streams. Windows PowerShell represents diagnostic
@@ -815,7 +819,7 @@ try {
         $global:LASTEXITCODE=$null
         & $exe -verifyroms daytona -rompath $roms 2>&1 | ForEach-Object {
             $line=$_.ToString()
-            if ($saveAudit) { Add-DaytonaRomFinding $findings $line }
+            if ($saveAudit) { Add-DaytonaRomFinding $findings $line ([ref]$missingBoard) }
             $line
         }
         $auditExit=Get-DaytonaNativeExit 'ROM audit'
@@ -830,7 +834,11 @@ try {
         }
     }
     if ($auditExit -eq 2) {
-        throw "Daytona ROM audit: the daytona set is missing, incomplete or incorrect (MAME exit 2). Check the MAME audit output above. Pass the folder containing your own original daytona ROM set to -RomPath: $roms. No game or VR session started."
+        $next="Pass the folder containing your own original daytona ROM set to -RomPath: $roms."
+        if ($missingBoard) {
+            $next='Missing model1io data. Split set: select the folder with your daytona.zip and model1io.zip. A complete combined set needs no separate archive.'
+        }
+        throw "Daytona ROM audit: the daytona set is missing, incomplete or incorrect (MAME exit 2). Check the MAME audit output above. $next No game or VR session started."
     }
     if ($auditExit -ne 0) { throw "Daytona ROM audit could not complete (native exit $auditExit). Check that the matching Windows x64 package is intact. No game or VR session started." }
     if ($VerifyOnly) { return }

@@ -73,6 +73,23 @@ try {
     $contents=[IO.File]::ReadAllText($large)
     if ($rows.Count -ne 33 -or !$contents.Contains('truncated=1') -or $contents.Length -ge 8192 -or
         [regex]::Matches($contents,'finding=').Count -ne 32) { throw 'ROM failure report limit failed' }
+    # Only the pinned I/O-board omissions merit a split/combined-set hint.
+    $sample='daytona     : epr-14869.25 (65536 bytes) - NOT FOUND (model1io)'
+    foreach ($name in @('epr-14869.25','epr-14869b.25','epr-14869c.25')) {
+        $hint=$false
+        $items=[Collections.Generic.List[string]]::new()
+        Add-DaytonaRomFinding $items ($sample.Replace('epr-14869.25',$name)) ([ref]$hint)
+        if (!$hint -or $items.Count -ne 1) { throw 'Missing model1io diagnostic omitted' }
+    }
+    foreach ($wrong in @($sample.Replace('model1io','model1io2'),$sample.Replace('.25','.26'),
+            $sample.Replace('65536','65535'),$sample.Replace('NOT FOUND','INCORRECT LENGTH'),
+            $sample.Replace('NOT FOUND','INCORRECT CHECKSUM'),$sample.Replace('daytona','daytona93'),
+            $sample.Replace(' (model1io)',''),($sample+' extra'))) {
+        $hint=$false
+        $items=[Collections.Generic.List[string]]::new()
+        Add-DaytonaRomFinding $items $wrong ([ref]$hint)
+        if ($hint) { throw 'Unrelated ROM audit prompted for a device archive' }
+    }
     # Actual Windows native exit propagation plus missing-result fail closed.
     $global:LASTEXITCODE=$null
     $rejected=$false
