@@ -31,7 +31,56 @@ with TemporaryDirectory() as tmp:
     assert 'native_exit=2' in data and 'integration_sha='+(package/'integration-revision.txt').read_text().strip() in data
     assert 'ROM folder' not in data and str(package) not in data and len(data)<8192
     assert reports[0].name.encode('ascii') in p.stdout
+    assert b'Capture folder:' not in p.stdout and b'Local capture:' not in p.stdout,p.stdout
     print('Staged BAT passed: empty ROM rejected with bounded audit report, no game session.')
+
+    # A fresh package has no roms directory. Nothing should look like a
+    # new session or audit until the relevant step has actually run.
+    prior={f.name:f.read_bytes() for f in reports}
+    caller=package/'other'
+    (caller/'roms').mkdir(parents=True)
+    (package/'not-a-rom.zip').touch()  # path type only, never opened
+    def from_elsewhere(entry):
+        result=subprocess.run([os.environ['COMSPEC'],'/d','/c',r'..\00-CAPTURE-DAYTONA.bat'],
+                              cwd=caller,input=entry+b'\r\n\r\n',timeout=90,
+                              stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        assert result.returncode==1 and b'Capture not confirmed.' in result.stdout,result.stdout
+        assert b'Capture folder:' not in result.stdout and b'Local capture:' not in result.stdout,result.stdout
+        assert not list(package.glob('capture-*')) and not list(caller.glob('capture-*'))
+        return result.stdout
+    for entry in (b'',b'"not-a-rom.zip"',b'""'):
+        if entry==b'""':
+            (package/'roms').mkdir()  # only Enter should use this default
+        out=from_elsewhere(entry)
+        assert b'ROM folder unavailable.' in out and b'Daytona ROM audit:' not in out,out
+        assert {f.name:f.read_bytes() for f in package.glob('daytona-rom-audit-*.txt')}==prior
+    out=from_elsewhere(b'')
+    reports=list(package.glob('daytona-rom-audit-*.txt'))
+    new=[f for f in reports if f.name not in prior]
+    assert len(new)==1 and new[0].name.encode('ascii') in out and b'Daytona ROM audit:' in out,out
+    assert 'native_exit=2' in new[0].read_text(encoding='ascii')
+    assert all((package/n).read_bytes()==data for n,data in prior.items())
+    assert not list(caller.glob('daytona-rom-audit-*.txt'))
+    print('Staged BAT: folder errors identified before audit; Enter kept prior reports and used package roms.')
+
+    # Exercise a different PowerShell working location deterministically.
+    # Only the package has the literal folder; both the caller's same name
+    # and the wildcard lookalike under the package are ordinary files.
+    ps=Path(os.environ['SystemRoot'])/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+    def separate_location(relative):
+        return subprocess.run([str(ps),'-NoLogo','-NoProfile','-ExecutionPolicy','Bypass',
+                               '-File',str(package/'Start-DaytonaCapture.ps1')],
+                              env=dict(os.environ,DAYTONA_CAPTURE_ROMS='"'+relative+'"'),
+                              cwd=caller,timeout=90,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+    literal='ROM [x] & !'
+    (package/literal).mkdir()
+    (caller/literal).touch()
+    (package/'ROM x & !').touch()
+    p=separate_location(literal)
+    assert p.returncode==1 and b'Daytona ROM audit:' in p.stdout,p.stdout
+    assert len(list(package.glob('daytona-rom-audit-*.txt')))==len(reports)+1
+    assert not list(package.glob('capture-*')) and not list(caller.glob('capture-*'))
+    reports=list(package.glob('daytona-rom-audit-*.txt'))
 
     # Start from another folder. Put Hangul in the Unicode working path,
     # not piped input (the active cmd.exe code page is machine-specific).
@@ -48,6 +97,9 @@ with TemporaryDirectory() as tmp:
                          cwd=caller,input=f'"{rom}"\r\n\r\n'.encode('ascii'),timeout=45,
                          stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
         assert p.returncode==1 and reason in p.stdout and b'Capture not confirmed.' in p.stdout,p.stdout
+        direct=separate_location(rom)
+        assert direct.returncode==1 and reason in direct.stdout,direct.stdout
+        assert b'Daytona ROM audit:' not in direct.stdout and b'Local capture:' not in direct.stdout,direct.stdout
         assert b'Daytona ROM audit:' not in p.stdout and not list(package.glob('capture-*'))
         assert {f.name:f.read_bytes() for f in package.glob('daytona-rom-audit-*.txt')}==prior
     print('Staged BAT: ambiguous ROM and timed snapshot paths rejected before audit.')

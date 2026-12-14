@@ -3,11 +3,18 @@
 $ErrorActionPreference='Stop'
 $gameReturned=$false
 try {
-    $rom=([string]$env:DAYTONA_CAPTURE_ROMS).Trim().Trim([char]34)
+    # Only a blank prompt selects the default. Do not turn "" into Enter.
+    $rom=([string]$env:DAYTONA_CAPTURE_ROMS).Trim()
     if (!$rom) { $rom=Join-Path $PSScriptRoot 'roms' }
+    elseif ($rom -cmatch '\A"([^"]+)"\z') { $rom=$Matches[1] }
+    # The BAT's relative input is package-relative, even if PowerShell's
+    # provider location differs. Prefix text only: resolve after package
+    # verification, and leave rooted, drive-qualified and UNC paths alone.
+    if ($rom -cnotmatch '\A[\\/]|[:"]' -and ![string]::IsNullOrWhiteSpace($rom)) {
+        $rom=$PSScriptRoot+[IO.Path]::DirectorySeparatorChar+$rom
+    }
     $cap=Join-Path $PSScriptRoot ('capture-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
     Write-Host "ROM folder: $rom"
-    Write-Host "Capture folder: $cap"
     $target=120
     & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds $target
     $gameReturned=$true

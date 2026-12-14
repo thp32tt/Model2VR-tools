@@ -465,6 +465,12 @@ if ($PSBoundParameters.ContainsKey('WheelProbeIdHex')) {
 }
 if ($PSBoundParameters.ContainsKey('WheelProbeId') -and [string]::IsNullOrEmpty($WheelProbeId)) { throw 'Explicit wheel probe identity cannot be empty.' }
 $exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
+# Keep package verification first. An unavailable folder is not a failed ROM audit.
+if ($RequirePackage -and !$VerifyOnly -and $Mode -eq 'Capture' -and
+    ($RomPath.Contains('"') -or [string]::IsNullOrWhiteSpace($RomPath) -or
+     !(Test-Path -LiteralPath $RomPath -PathType Container -ErrorAction SilentlyContinue))) {
+    throw 'ROM folder unavailable. Try again and paste the existing folder containing your ROM ZIPs, not a ZIP file. No audit or game started.'
+}
 $roms=Get-LocalPath $RomPath $true
 # MAME's path_iterator splits even a quoted folder at each ASCII ';'.
 if ($roms.Contains(';')) {
