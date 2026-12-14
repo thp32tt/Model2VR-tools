@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location -LiteralPath $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Test-DaytonaPostflightFile','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -136,6 +136,22 @@ try {
     $rejected=$false
     try { Write-CaptureRunMarker (Join-Path $CaptureDirectory 'invalid.txt') 'returned' 'Capture' $null } catch { $rejected=$true }
     if (!$rejected -or (Test-Path -LiteralPath (Join-Path $CaptureDirectory 'invalid.txt'))) { throw 'Unknown native exit reported as returned' }
+    # Exercise a failing lookup without changing permissions or requiring a game.
+    if (!(Test-DaytonaPostflightFile $exitMarker 7 'missing')) { throw 'Readable file rejected' }
+    foreach ($code in 0,7) {
+        $result=@(& {
+            function Test-Path {
+                [CmdletBinding()]param($LiteralPath,$PathType)
+                throw [UnauthorizedAccessException]::new('PRIVATE')
+            }
+            Test-DaytonaPostflightFile $exitMarker $code 'missing'
+        } 3>&1)
+        if ($result.Count -ne 2 -or $result[1] -ne $false -or
+            "$($result[0])" -cnotlike "Game exit $code; capture evidence inaccessible*" -or
+            "$($result[0])".Contains('PRIVATE') -or "$($result[0])".Contains($root)) {
+            throw 'Postflight lookup error lost the process result or exposed a private path.'
+        }
+    }
     $admissionLog=Join-Path $root 'admission.log'
     $admissionLines=@(
         'unrelated line',
@@ -568,6 +584,7 @@ if (!$RequirePackage) { throw 'Desktop wrapper omitted the packaged-launch guard
 $null=New-Item -ItemType Directory -Path $CaptureDirectory
 $status,$n,$last,$end=$wrapperCase[0..3]
 if ($CaptureSeconds -ne 120 -or $DriveStartSeconds -ne 30 -or $CameraStartSeconds -ne 30) { throw 'Wrong desktop recording window.' }
+if ($end -eq -2) { return } # process returned without readable postflight reports
 if ($end -lt 30) {
     if ($end -ge 0) {
         [IO.File]::WriteAllBytes((Join-Path $CaptureDirectory 'drive-timeline.tsv'),[byte[]]@())
@@ -631,6 +648,7 @@ if ($wrapperCase.Count -gt 9) { $rows=$wrapperCase[9] }
         @('NO_RECORDS',0,0,29,1),
         @('NO_RECORDS',0,0,30,1),
         @('UNKNOWN',0,0,-1,1),
+        @('UNKNOWN',0,0,-2,1),
         @('SEALED_PREFIX',2,2,118,1),
         @('SEALED_PREFIX',90,90,120,1,119,"0`t0"),
         @('SEALED_PREFIX',90,90,120,1,119,"0`t6"),
@@ -646,6 +664,10 @@ if ($wrapperCase.Count -gt 9) { $rows=$wrapperCase[9] }
             throw "Unexpected wrapper exit $LASTEXITCODE for $wrapperCase : $output"
         }
         $end=$wrapperCase[3]
+        if ($end -eq -2 -and (!$output.Contains('Daytona exited with code 0') -or
+            !$output.Contains('capture file is missing or inaccessible') -or ($output.TrimEnd() -split [char]10)[-1].Contains($root))) {
+            throw 'Unavailable evidence lost the process result or exposed the path in the failure summary.'
+        }
         if ($end -eq -1 -and (!$output.Contains('drive-terminal.txt') -or ($output.TrimEnd() -split "`n")[-1].Contains($root))) {
             throw "Missing drive evidence exposed a file error: $output"
         }

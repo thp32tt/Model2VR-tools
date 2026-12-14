@@ -37,6 +37,17 @@ function Get-DaytonaNativeExit([string]$Operation) {
     if ($null -eq $global:LASTEXITCODE) { throw "Native $Operation did not supply an exit code." }
     return [int]$global:LASTEXITCODE
 }
+# A lost capture directory must not mask the native process result.
+function Test-DaytonaPostflightFile([string]$Trace,[int]$GameExit,[string]$Missing) {
+    try {
+        if (Test-Path -LiteralPath $Trace -PathType Leaf -ErrorAction Stop) { return $true }
+    } catch {
+        Write-Warning "Game exit $GameExit; capture evidence inaccessible ($([IO.Path]::GetFileName($Trace)))."
+        return $false
+    }
+    Write-Warning $Missing
+    return $false
+}
 # ROM verification happens before any session folder exists. Keep at most
 # 32 recognized diagnostics plus one overflow indicator, never full native
 # output, absolute paths, checksums, command lines or environment values.
@@ -944,7 +955,7 @@ try {
         $driveAgreement='UNKNOWN'
         $validatedDriveReport=@()
         $timeline=Join-Path $CaptureDirectory 'drive-timeline.tsv'
-        if (Test-Path -LiteralPath $timeline -PathType Leaf) {
+        if (Test-DaytonaPostflightFile $timeline $gameExit 'No drive timeline file; check capture start time and game log.') {
             $previousPreference=$ErrorActionPreference
             try {
                 $ErrorActionPreference='Continue'
@@ -965,8 +976,6 @@ try {
             } catch {
                 Write-Warning "Drive trace postflight failed: $_"
             } finally { $ErrorActionPreference=$previousPreference }
-        } else {
-            Write-Warning 'No drive timeline file; check capture start time and game log.'
         }
         try {
             $boardIo=Get-DaytonaExitBoardIo $driveAgreement $validatedDriveReport
@@ -980,9 +989,7 @@ try {
         # Read-only independent evidence checks; neither a missing trace nor a
         # metadata match changes the real game exit or proves hardware success.
         function Write-CaptureReport([string]$Tool,[string[]]$Arguments,[string]$Trace,[string]$Report,[switch]$ReturnLines) {
-            if (!(Test-Path -LiteralPath $Trace -PathType Leaf)) {
-                Write-Warning "No capture file: $Trace"; return
-            }
+            if (!(Test-DaytonaPostflightFile $Trace $gameExit "No capture file: $Trace")) { return }
             $previousPreference=$ErrorActionPreference
             try {
                 $ErrorActionPreference='Continue'

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Called by 00-CAPTURE-DAYTONA.bat; never evaluate the supplied folder as code.
 $ErrorActionPreference='Stop'
+$gameReturned=$false
 try {
     $rom=([string]$env:DAYTONA_CAPTURE_ROMS).Trim().Trim([char]34)
     if (!$rom) { $rom=Join-Path $PSScriptRoot 'roms' }
@@ -9,6 +10,7 @@ try {
     Write-Host "Capture folder: $cap"
     $target=120
     & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds $target
+    $gameReturned=$true
     $terminal,$flushed=@(Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 2)
     $linkReport=@(Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 4)
     $links=$linkReport[0]
@@ -75,6 +77,10 @@ try {
     Write-Host "Linked capture saved (last drive second $exitSecond, last camera second $lastSec). Keep: $cap"
     exit 0
 } catch {
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    if ($gameReturned -and $_.CategoryInfo.Activity -in @('Get-Content','Test-Path')) {
+        Write-Host 'Daytona exited with code 0, but a capture file is missing or inaccessible. Keep the capture folder for diagnosis.' -ForegroundColor Red
+    } else {
+        Write-Host $_.Exception.Message -ForegroundColor Red
+    }
     exit 1
 }
