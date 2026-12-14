@@ -40,14 +40,30 @@ try {
             'daytona : c:\PRIVATE\stuff (1 bytes) - NOT FOUND (user)',
             'daytona : x.rom (1 bytes) - NOT FOUND (user) PRIVATE',
             'daytona : cart.rom (45 bytes) - INCORRECT CHECKSUM',
+            'daytona     : epr-14869b.25 (65536 bytes) - INCORRECT CHECKSUM:',
+            'EXPECTED: PRIVATE','   FOUND: PRIVATE',
+            'daytona     : epr-14869c.25 (65536 bytes) - INCORRECT LENGTH: 65535 bytes',
+            'daytona : bad.rom (1 bytes) - INCORRECT LENGTH: 2 bytes PRIVATE',
+            'daytona : bad.rom (1 bytes) - INCORRECT LENGTH: -1 bytes',
+            'daytona : bad.rom (1 bytes) - INCORRECT CHECKSUM: PRIVATE',
+            'daytona : bad.rom (1 bytes) - INCORRECT CHECKSUM: (user)',
+            'daytona : a/PRIVATE (1 bytes) - INCORRECT CHECKSUM:',
             'daytona : .. (111 bytes) - NOT FOUND',
             ('daytona : '+('PRIVATE'*200)+' (9 bytes) - NOT FOUND'))) {
         Add-DaytonaRomFinding $rows $raw
     }
+    # Repeated diagnostics must not crowd the other entries out of the report.
+    1..40 | ForEach-Object { Add-DaytonaRomFinding $rows 'daytona : cart.rom (45 bytes) - INCORRECT CHECKSUM:' }
+    foreach ($name in @('epr-14869.25','epr-14869b.25','epr-14869c.25')) {
+        Add-DaytonaRomFinding $rows "daytona     : $name (65536 bytes) - NOT FOUND (model1io)"
+    }
     Write-DaytonaAuditFailure $auditPath $known 2 $rows
     $first=[IO.File]::ReadAllText($auditPath)
-    if ($rows.Count -ne 2 -or !$first.Contains('epr-14869.25') -or !$first.Contains('model1io') -or
-        !$first.Contains('INCORRECT CHECKSUM') -or $first.Contains('PRIVATE') -or !$first.Contains('native_exit=2')) { throw 'Audit findings lost or over-collected' }
+    $expectedFindings="finding=epr-14869.25`tNOT FOUND`tmodel1io`nfinding=cart.rom`tINCORRECT CHECKSUM`n"+
+        "finding=epr-14869b.25`tINCORRECT CHECKSUM`nfinding=epr-14869c.25`tINCORRECT LENGTH`n"+
+        "finding=epr-14869b.25`tNOT FOUND`tmodel1io`nfinding=epr-14869c.25`tNOT FOUND`tmodel1io`n"
+    if ($rows.Count -ne 6 -or !$first.EndsWith("truncated=0`n"+$expectedFindings) -or
+        $first.Contains('PRIVATE') -or !$first.Contains('native_exit=2')) { throw 'Audit findings lost or over-collected' }
     $rejected=$false
     try { Write-DaytonaAuditFailure $auditPath $known 7 $rows } catch { $rejected=$true }
     if (!$rejected -or [IO.File]::ReadAllText($auditPath) -cne $first) { throw 'Existing ROM failure report modified' }

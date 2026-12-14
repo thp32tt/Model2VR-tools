@@ -42,11 +42,15 @@ function Get-DaytonaNativeExit([string]$Operation) {
 # output, absolute paths, checksums, command lines or environment values.
 function Add-DaytonaRomFinding($Rows,[string]$Line) {
     if ($Rows.Count -ge 33 -or $Line.Length -gt 512) { return }
+    # MAME 0.289 includes these suffixes. Keep only the normalized status;
+    # the anchored allow-list below still rejects extra text and detail lines.
+    $Line=$Line -creplace 'INCORRECT CHECKSUM:\z','INCORRECT CHECKSUM'
+    $Line=$Line -creplace 'INCORRECT LENGTH: [1-9][0-9]{0,19} bytes\z','INCORRECT LENGTH'
     $m=[regex]::Match($Line,'\Adaytona[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9._+-]{0,95})[ \t]+\([0-9]{1,10} bytes\)[ \t]+-[ \t]+(NOT FOUND|INCORRECT CHECKSUM|INCORRECT LENGTH|WRONG LENGTH)(?: \(([A-Za-z0-9_]{1,32})\))?\z')
     if (!$m.Success) { return }
     $finding=$m.Groups[1].Value+"`t"+$m.Groups[2].Value
     if ($m.Groups[3].Success) { $finding+="`t"+$m.Groups[3].Value }
-    $Rows.Add($finding)
+    if (!$Rows.Contains($finding)) { $Rows.Add($finding) }
 }
 function Write-DaytonaAuditFailure([string]$Path,[string]$Revision,[int]$Code,$Rows) {
     if (!$Code -or $Revision -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Invalid audit failure metadata.' }
