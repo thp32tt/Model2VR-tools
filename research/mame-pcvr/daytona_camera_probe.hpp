@@ -58,6 +58,16 @@ class DaytonaCameraProbe {
         }
     };
     std::array<Group,64> groups_{};
+    // Native polygon slots survive z sorting; do not infer identity from
+    // traversal order or approximate focus. A slot contains the one-based
+    // M2CAMERA3 group index, cleared once on native projection.
+    std::array<unsigned char,32768> raster_slots_{};
+    struct RasterCounts {unsigned retained=0,projected=0,corners=0,positive_z=0;};
+    std::array<RasterCounts,64> raster_counts_{};
+    enum class RasterState { Idle, Pending, Active, Bypassed, Invalid };
+    RasterState raster_state_=RasterState::Idle;
+    unsigned raster_size_=0,raster_group_=0;
+    int raster_x_=0,raster_y_=0;
     unsigned size_=0,polys_=0,records_=0;
     std::uint64_t parse_=0,eligible_=0,sealed_parse_=0;
     std::int64_t epoch_=1,last_sec_=-1,last_atto_=0,begin_sec_=0,begin_atto_=0;
@@ -74,7 +84,10 @@ class DaytonaCameraProbe {
 public:
     explicit DaytonaCameraProbe(std::FILE* file=nullptr,int start_seconds=0,int sample_parses=60) noexcept:
         start_seconds_(start_seconds),sample_parses_(sample_parses),file_(file){}
-    void Invalidate() noexcept {active_=false;size_=0;polys_=0;}
+    void Invalidate() noexcept {
+        active_=false;size_=0;polys_=0;
+        raster_state_=RasterState::Idle;raster_size_=0;raster_group_=0;
+    }
     // Lifecycle discontinuities discard partial geometry and restart sampling
     // at the first eligible parse. Keep globally increasing IDs and limits.
     // Actual machine exit is terminal, unlike reset or pause.
@@ -159,6 +172,7 @@ public:
         while(i<size_&&!groups_[i].Matches(g))++i;
         if(i==size_){
             if(size_==groups_.size()){Invalidate();return;}
+            raster_counts_[size_]={};
             groups_[size_++]=g;
         }
         auto& found=groups_[i];
@@ -166,6 +180,75 @@ public:
         found.xmin=std::min(found.xmin,g.xmin);found.xmax=std::max(found.xmax,g.xmax);
         found.ymin=std::min(found.ymin,g.ymin);found.ymax=std::max(found.ymax,g.ymax);
         ++found.polys;found.corners+=corners;++polys_;
+        raster_group_=i+1;
+    }
+    // Native clip_polygon creates zero or one list slot per source polygon.
+    // Broken raster accounting must not invalidate the independent camera TSV.
+    void RetainRasterSlot(unsigned slot) noexcept {
+        if(!active_||raster_state_==RasterState::Invalid)return;
+        if(!raster_group_||slot!=raster_size_||slot>=raster_slots_.size()){
+            raster_state_=RasterState::Invalid;return;
+        }
+        raster_slots_[raster_size_++]=static_cast<unsigned char>(raster_group_);
+        ++raster_counts_[raster_group_-1].retained;
+        raster_group_=0;
+    }
+    bool BeginRaster(std::uint64_t id,bool draw,int xoffset,int yoffset,unsigned native_count) noexcept {
+        if(!id||id!=sealed_parse_||raster_state_!=RasterState::Pending)return false;
+        if(draw&&native_count!=raster_size_){raster_state_=RasterState::Invalid;return false;}
+        raster_state_=draw?RasterState::Active:RasterState::Bypassed;
+        raster_x_=xoffset;raster_y_=yoffset;return draw;
+    }
+    bool RasterActive()const noexcept{return raster_state_==RasterState::Active;}
+    // Called between actual model2_3d_project and model2_3d_render, while
+    // p[0] still holds native z, not the textured renderer's reciprocal.
+    template<class Poly> void ProjectedRaster(unsigned slot,const Poly& poly,int window) noexcept {
+        if(!RasterActive())return;
+        if(slot>=raster_size_||!raster_slots_[slot]||poly.num_vertices<3||poly.num_vertices>8){
+            raster_state_=RasterState::Invalid;return;
+        }
+        const unsigned i=raster_slots_[slot]-1;
+        raster_slots_[slot]=0;
+        const auto& key=groups_[i];
+        const auto& source=poly.model2vr_source;
+        if(window!=key.window||source.kind!=key.kind||source.focus_x!=key.fx||source.focus_y!=key.fy||
+           !std::equal(key.viewport.begin(),key.viewport.end(),&poly.viewport[0])||
+           !std::equal(key.center.begin(),key.center.end(),&poly.center[0])){
+            raster_state_=RasterState::Invalid;return;
+        }
+        bool positive=true;
+        for(unsigned j=0;j<poly.num_vertices;++j){
+            const auto& v=poly.v[j];
+            if(!std::isfinite(v.x)||!std::isfinite(v.y)||!std::isfinite(v.p[0])){
+                raster_state_=RasterState::Invalid;return;
+            }
+            positive=positive&&v.p[0]>0;
+        }
+        auto& counts=raster_counts_[i];
+        ++counts.projected;counts.corners+=poly.num_vertices;
+        if(positive)++counts.positive_z;
+    }
+    // Emit only aggregate metadata, never individual vertices or assets.
+    // COMPLETE means all retained slots reached projection exactly once;
+    // it does not prove coverage, cockpit identity, stereo or HMD delivery.
+    bool FinishRaster(std::FILE* out,std::uint64_t id,std::uint64_t frame) noexcept {
+        if(!id||id!=sealed_parse_||active_||raster_state_==RasterState::Idle)return false;
+        bool complete=RasterActive();
+        for(unsigned i=0;i<size_;++i)
+            if(raster_counts_[i].retained!=raster_counts_[i].projected)complete=false;
+        const auto status=complete?"COMPLETE":raster_state_==RasterState::Bypassed?"BYPASSED":"INVALID";
+        raster_state_=RasterState::Idle;
+        if(!out)return false;
+        const auto parse_id=static_cast<unsigned long long>(id),screen_frame=static_cast<unsigned long long>(frame);
+        if(complete)for(unsigned i=0;i<size_;++i){
+            const auto& key=groups_[i];const auto& count=raster_counts_[i];
+            // Native raster origin with CRTC offsets, not a physical pose.
+            if(std::fprintf(out,"DaytonaVR camera raster: parse=%llu frame=%llu group=%u preclip=%u retained=%u projected=%u corners=%u positive_z=%u origin=%lld,%lld\n",
+                parse_id,screen_frame,i+1,key.polys,count.retained,count.projected,count.corners,count.positive_z,
+                static_cast<long long>(raster_x_)+key.center[0],384LL-key.center[1]+raster_y_)<0)return false;
+        }
+        return std::fprintf(out,"DaytonaVR camera raster end: parse=%llu frame=%llu status=%s groups=%u\n",
+            parse_id,screen_frame,status,complete?size_:0)>=0;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
         if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL||
@@ -188,8 +271,9 @@ public:
                  <<'\t'<<g.xmin<<'\t'<<g.xmax<<'\t'<<g.ymin<<'\t'<<g.ymax<<'\n';
             }
             s<<"END\t"<<parse_<<'\n';
-            Invalidate();
-            if(!s||!Write(s.str())){stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;}
+            if(!s||!Write(s.str())){Invalidate();stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;}
+            active_=false;
+            if(raster_state_!=RasterState::Invalid)raster_state_=RasterState::Pending;
             ++records_;sealed_parse_=parse_;last_sec_=sec;last_atto_=atto;return true;
         }catch(...){Invalidate();stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;}
     }

@@ -162,6 +162,23 @@ def patch_video(original):
         "\t\tif (raster->model2vr_preclip.Active())\n"
         "\t\t\traster->model2vr_preclip.Capture(object, NumVerts, float_to_zval(zvalue, raster->z_adjust),\n"
         "\t\t\t\traster->cur_window, raster->viewport, raster->center[raster->center_sel], raster->model2vr_active_source);")
+    # Bind surviving native list slots to their exact sampled preclip groups.
+    # No writes to MAME polygon memory, no scene/VR subscription required.
+    s=replace_once(s,"\t\t\tpoly->model2vr_source = raster->model2vr_active_source;",
+        "\t\t\tpoly->model2vr_source = raster->model2vr_active_source;\n"
+        "\t\t\tif (model2vr_mame::DaytonaCameraObservations().Active())\n"
+        "\t\t\t\tmodel2vr_mame::DaytonaCameraObservations().RetainRasterSlot(raster->poly_list_index - 1);")
+    s=replace_once(s,"\tfor (int window = raster->cur_window; window >= 0; window--)",
+        "\tauto* daytona_camera = model2vr_mame::DaytonaCameraObservations().RasterActive() ? &model2vr_mame::DaytonaCameraObservations() : nullptr;\n"
+        "\tfor (int window = raster->cur_window; window >= 0; window--)")
+    s=replace_once(s,"\t\t\t\t\t\tmodel2_3d_project(poly);",
+        "\t\t\t\t\t\tmodel2_3d_project(poly);\n"
+        "\t\t\t\t\t\tif (daytona_camera)\n"
+        "\t\t\t\t\t\t\tdaytona_camera->ProjectedRaster(unsigned(poly - raster->poly_list), *poly, window);")
+    s=replace_once(s,"\tmodel2vr_trace.Plane(bitmap, false);",
+        "\tmodel2vr_trace.Plane(bitmap, false);\n"
+        "\tif (daytona_admission.camera_parse)\n"
+        "\t\tmodel2vr_mame::DaytonaCameraObservations().BeginRaster(daytona_admission.camera_parse, !m_render_test_mode && !m_render_done, m_crtc_xoffset, m_crtc_yoffset, m_raster->poly_list_index);")
     s=replace_once(s,"void model2_state::render_frame_start()\n{",
         # Use the ordinary MAME end-of-VBLANK redraw, not an out-of-band desktop
         # render. Its skip/non-live predicate would otherwise eat the only chance
@@ -268,6 +285,7 @@ def patch_video(original):
         '\t\tif (daytona_admission.camera_parse) {\n'
         '\t\t\tconst auto t = machine().scheduler().daytona_capture_time();\n'
         '\t\t\tmodel2vr_mame::WriteDaytonaCameraScreenLink(stderr, daytona_admission, screen.frame_number(), t.seconds(), t.attoseconds(), model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_scene_published, daytona_forwarded);\n'
+        '\t\t\tmodel2vr_mame::DaytonaCameraObservations().FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number());\n'
         '\t\t}\n\t}').encode()
 def patch_header(original):
     s=instrument_header(original).decode()

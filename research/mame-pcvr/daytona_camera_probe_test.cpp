@@ -3,7 +3,7 @@
 #include <cstring>
 #include <chrono>
 using namespace model2vr_mame;
-#define CHECK(x) do{if(!(x))return __LINE__;}while(false)
+#define CHECK(x) do{if(!(x))return 1+__LINE__%255;}while(false)
 int main(){
     auto* f=std::tmpfile();CHECK(f);
     DaytonaCameraProbe probe(f);
@@ -12,6 +12,84 @@ int main(){
     const std::array<int,4> view{0,0,495,383};
     const std::array<int,2> center{248,192};
     GeometrySource src;src.kind=GeometryKind::Object;src.focus_x=240;src.focus_y=250;
+    // Observe actual list slots, not capture order or a similar focus.
+    // Two source groups have identical center/window and close but distinct
+    // focus. The first source polygon is entirely clipped, and the accepted
+    // slots reach the native projector in reverse z-bucket order.
+    {
+        auto* trace=std::tmpfile();auto* screen=std::tmpfile();CHECK(trace&&screen);
+        DaytonaCameraProbe camera(trace,0,1);
+        struct Poly {
+            Vertex v[8]{};
+            unsigned num_vertices=3;
+            std::array<int,4> viewport{};
+            std::array<int,2> center{};
+            GeometrySource model2vr_source;
+        } poly;
+        poly.viewport=view;poly.center=center;poly.model2vr_source=src;
+        poly.v[0]={0,0,{1}};poly.v[1]={1,0,{1}};poly.v[2]={0,1,{1}};
+        auto other=src;other.focus_x=std::nextafter(src.focus_x,1000.0f);
+        camera.Begin();
+        camera.Capture(obj,3,0,view,center,src);
+        camera.Capture(obj,4,0,view,center,other);camera.RetainRasterSlot(0);
+        camera.Capture(obj,3,0,view,center,src);camera.RetainRasterSlot(1);
+        CHECK(camera.Seal(true,0,1)&&!camera.RasterActive());
+        CHECK(camera.BeginRaster(1,true,-4,120,2)&&camera.RasterActive());
+        camera.ProjectedRaster(1,poly,0);
+        poly.model2vr_source=other;poly.v[2].p[0]=-1;
+        camera.ProjectedRaster(0,poly,0);
+        CHECK(camera.FinishRaster(screen,1,20)&&!camera.RasterActive());
+        CHECK(!camera.BeginRaster(1,true,0,0,1)&&!camera.FinishRaster(screen,1,20));
+        std::rewind(screen);char row[320]{};
+        for(const char* expected:{
+            "DaytonaVR camera raster: parse=1 frame=20 group=1 preclip=2 retained=1 projected=1 corners=3 positive_z=1 origin=244,312\n",
+            "DaytonaVR camera raster: parse=1 frame=20 group=2 preclip=1 retained=1 projected=1 corners=3 positive_z=0 origin=244,312\n",
+            "DaytonaVR camera raster end: parse=1 frame=20 status=COMPLETE groups=2\n"})
+            CHECK(std::fgets(row,sizeof(row),screen)&&!std::strcmp(row,expected));
+        CHECK(!std::fgets(row,sizeof(row),screen));
+        // No false partial group counts on skipped, mismatched, missing, out
+        // of range, duplicate, nonfinite or cross-lifecycle observations.
+        auto begin=[&](unsigned slot=0){
+            camera.Begin(1);camera.Capture(obj,3,0,view,center,src);camera.RetainRasterSlot(slot);
+            return camera.Seal(true,1,0);
+        };
+        auto bad=[&](unsigned id,bool skip=false){
+            auto* sink=std::tmpfile();if(!sink)return false;
+            const bool ok=camera.FinishRaster(sink,id,21);
+            std::rewind(sink);
+            const auto expected="DaytonaVR camera raster end: parse="+std::to_string(id)+
+                " frame=21 status="+(skip?"BYPASSED":"INVALID")+" groups=0\n";
+            const bool matched=std::fgets(row,sizeof(row),sink)&&row==expected&&!std::fgets(row,sizeof(row),sink);
+            std::fclose(sink);return ok&&matched;
+        };
+        CHECK(begin()&&camera.BeginRaster(2,true,0,0,1));
+        camera.ProjectedRaster(0,poly,0);CHECK(bad(2)); // wrong focus
+        poly.model2vr_source=src;
+        CHECK(begin()&&camera.BeginRaster(3,true,0,0,1)&&bad(3)); // no projection
+        CHECK(begin()&&camera.BeginRaster(4,true,0,0,1));
+        camera.ProjectedRaster(0,poly,0);camera.ProjectedRaster(0,poly,0);CHECK(bad(4));
+        CHECK(begin()&&camera.BeginRaster(5,true,0,0,1));
+        camera.ProjectedRaster(32768,poly,0);CHECK(bad(5));
+        CHECK(begin()&&!camera.BeginRaster(6,false,0,0,1)&&bad(6,true));
+        CHECK(begin()&&camera.BeginRaster(7,true,0,0,1));
+        poly.v[0].x=std::numeric_limits<float>::infinity();camera.ProjectedRaster(0,poly,0);
+        CHECK(bad(7));poly.v[0].x=0;
+        CHECK(begin(32768)&&!camera.BeginRaster(8,true,0,0,1)&&bad(8));
+        CHECK(begin()&&!camera.BeginRaster(8,true,0,0,1));
+        camera.ResetSampling();CHECK(!camera.BeginRaster(9,true,0,0,1)&&!camera.FinishRaster(screen,9,21));
+        CHECK(begin()&&camera.BeginRaster(10,true,0,0,1));camera.Begin(1);
+        CHECK(!camera.RasterActive()&&!camera.FinishRaster(screen,10,21));
+        CHECK(begin()&&!camera.BeginRaster(12,true,0,0,2)&&bad(12)); // unaccounted slot
+        // An entirely clipped group is real evidence of zero projections.
+        camera.Begin(1);camera.Capture(obj,3,0,view,center,src);
+        CHECK(camera.Seal(true,1,0)&&camera.BeginRaster(13,true,0,0,0));
+        auto* empty=std::tmpfile();CHECK(empty&&camera.FinishRaster(empty,13,22));
+        std::rewind(empty);CHECK(std::fgets(row,sizeof(row),empty)&&
+            std::strstr(row,"group=1 preclip=1 retained=0 projected=0 corners=0 positive_z=0 origin=248,192"));
+        CHECK(std::fgets(row,sizeof(row),empty)&&std::strstr(row,"status=COMPLETE groups=1"));
+        std::fclose(empty);
+        std::fclose(trace);std::fclose(screen);
+    }
     probe.Begin();CHECK(probe.Active());
     probe.Capture(obj,3,0,view,center,src);
     probe.Capture(obj,4,0,view,center,src);
