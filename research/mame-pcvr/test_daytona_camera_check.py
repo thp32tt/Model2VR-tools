@@ -210,3 +210,37 @@ with tempfile.TemporaryDirectory() as tmp:
     trace.write_bytes(raw.replace("\n", "\r\n").encode())
     cli(*args)
     cli(output)
+    # A visually rounded focus does not represent the exact native key.
+    # Count runs of adjacent sampled majorities, never assume a frame rate.
+    def obs(pid, sec, epoch=1, focus="249.999939", weight=7, flip=False, mixed=False):
+        dense = f"G\t1\t-1\t128\t496\t512\t248\t290\t1\t{focus}\t{focus}\t{weight}\t{3*weight}\t-1\t8\t-2\t2\t-3\t3\n"
+        sparse = f"G\t1\t-1\t128\t496\t512\t248\t{290 if mixed else 316}\t1\t280\t280\t3\t9\t1\t1\t-1\t1\t-1\t1\n"
+        return (f"BEGIN\t{pid}\t{sec}\t0\t2\t{weight+3}\t{epoch}\n" +
+                (sparse + dense if flip else dense + sparse) + f"END\t{pid}\n")
+    spans = ("M2CAMERA3\tdaytona\n" + obs(1, 1, flip=True) + obs(61, 2) +
+             obs(121, 3, focus="250") + obs(181, 4, weight=3) +
+             obs(241, 5) + obs(301, 6, mixed=True) + obs(361, 7) +
+             obs(421, 0, epoch=3) + obs(541, 2, epoch=3) + obs(601, 3, epoch=3))
+    trace.write_bytes(spans.encode())
+    runs = cli("--majority-runs", trace, 60).splitlines()
+    exact_key = b"1 -1 128 496 512 248 290 249.999939 249.999939"
+    assert len(runs) == 8 and b"UNTESTED" in runs[-1], runs
+    assert runs[1] == b"1\t1\t2\t61\t2\t1\t0\t2\t0\t14\t20\t" + exact_key
+    assert runs[2] == b"1\t121\t1\t121\t1\t3\t0\t3\t0\t7\t10\t1 -1 128 496 512 248 290 250 250"
+    assert [r.split(b"\t")[1] for r in runs[1:-1]] == [b"1", b"121", b"241", b"361", b"421", b"541"]
+    assert runs[-2] == b"3\t541\t1\t601\t2\t2\t0\t3\t0\t14\t20\t" + exact_key
+    # User-entered 250 should never silently select the measured 249.999939.
+    measured = root / "measured.txt"
+    cli("--build", trace, 1, 2, 1, 2, -3, 1, .01, 100, measured)
+    assert b"matched\t8\nmixed\t2\nabsent\t0" in cli("--match", measured, trace)
+    rounded = root / "rounded.txt"
+    rounded.write_text("1 -1 128 496 512 248 290 250 250 1 2 -3 1 .01 100")
+    assert b"matched\t1\nmixed\t9\nabsent\t0" in cli("--match", rounded, trace)
+    for invalid_step in (0, -1, 61, "1x", "1.5"):
+        assert not cli("--majority-runs", trace, invalid_step, expected=1)
+    trace.write_bytes(spans[:-1].encode())
+    assert not cli("--majority-runs", trace, 60, expected=1)
+    trace.write_bytes(v2.encode())
+    assert not cli("--majority-runs", trace, 60, expected=1)
+    trace.write_bytes(("M2CAMERA3\tdaytona\n" + obs(1, 0, weight=3) + obs(2, 1, mixed=True)).encode())
+    assert len(cli("--majority-runs", trace, 1).splitlines()) == 2

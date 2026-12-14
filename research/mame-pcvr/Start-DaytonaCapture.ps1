@@ -9,7 +9,8 @@ try {
     Write-Host "Capture folder: $cap"
     & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds 120
     $terminal=Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 1
-    $links=Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 1
+    $linkReport=@(Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 4)
+    $links=$linkReport[0]
     $agreement=Get-Content -LiteralPath (Join-Path $cap 'drive-agreement.txt') -TotalCount 1
     $tail=(Get-Content -LiteralPath (Join-Path $cap 'drive-timeline.tsv') -Tail 1) -split '\s+'
     Write-Host "Drive: $terminal / $agreement. Camera links: $links"
@@ -27,7 +28,21 @@ try {
         [int]$Matches[1] -lt 2 -or [int]$Matches[1] -ge 600) {
         throw 'Camera capture incomplete or inconsistent. Keep the capture folder for diagnosis.'
     }
-    Write-Host "Linked capture saved (last drive second $($tail[1])). Keep: $cap"
+    # For this 30..120 s preset require one observation in the final
+    # third, not a frame rate or a claim of uninterrupted visibility.
+    if ($linkReport.Count -ne 3) { throw 'Camera exit segment report unavailable. Keep the capture folder.' }
+    if ($linkReport[2] -ceq 'exit_segment_camera=NONE') {
+        throw 'No camera observation after the last reset or load. Keep this capture and retry without resetting or loading.'
+    }
+    $last=[regex]::Match($linkReport[2],'\Aexit_segment_camera=([1-9][0-9]{0,9})\t(0|[1-9][0-9]{0,18})\t(0|[1-9][0-9]{0,17})\z')
+    if (!$last.Success -or [long]$last.Groups[2].Value -gt [long]$tail[1]) {
+        throw 'Camera exit segment could not be verified. Keep the capture folder for diagnosis.'
+    }
+    $lastSec=[long]$last.Groups[2].Value
+    if ($lastSec -lt 90) {
+        throw "No late camera observation (last camera second $lastSec; need 90 or later). Keep this capture and stay in cockpit to 120 s."
+    }
+    Write-Host "Linked capture saved (last drive second $($tail[1]), last camera second $lastSec). Keep: $cap"
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red

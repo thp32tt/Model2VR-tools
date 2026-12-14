@@ -214,6 +214,48 @@ void Candidates(const std::vector<Record>& records){
     }
     std::cout<<"Metadata coverage only; camera axes and metric calibration UNTESTED\n";
 }
+// A large total can combine unrelated views before and after interruptions.
+// Return only adjacent native samples with the same renderer-admissible key
+// owning a strict majority. A tie, mixed key, skipped parse or lifecycle
+// change is a boundary. Sampling cadence is supplied, never inferred.
+void MajorityRuns(const std::vector<Record>& records,const std::string& interval){
+    int step=0;
+    Require(ReadFields(interval,step)&&step>=1&&step<=60,"invalid camera sample interval");
+    Require(records.front().epoch>0,"majority runs require observed native camera epochs");
+    std::cout.imbue(std::locale::classic());
+    std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
+    std::cout<<"epoch\tfirst_parse\tfirst_group\tlast_parse\tobservations\tfirst_sec\tfirst_atto\tlast_sec\tlast_atto"
+               "\tselected_polygons\tscene_polygons\tobserved window viewport center focus\n";
+    std::size_t first=0,group=0;
+    std::uint64_t selected=0,scene=0;
+    auto flush=[&](std::size_t end){
+        if(!selected)return;
+        const auto& a=records[first];const auto& b=records[end-1];
+        std::cout<<a.epoch<<'\t'<<a.id<<'\t'<<group+1<<'\t'<<b.id<<'\t'<<end-first
+                 <<'\t'<<a.sec<<'\t'<<a.atto<<'\t'<<b.sec<<'\t'<<b.atto<<'\t'<<selected<<'\t'<<scene<<'\t';
+        Prefix(std::cout,a.groups[group].p);std::cout<<'\n';
+        selected=scene=0;
+    };
+    for(std::size_t i=0;i<records.size();++i){
+        const auto& r=records[i];
+        const auto hit=std::find_if(r.groups.begin(),r.groups.end(),[&](const Group& g){
+            return g.polys>r.polygons/2&&Candidate(r,g);
+        });
+        if(hit==r.groups.end()){flush(i);continue;}
+        if(selected){
+            const auto& prev=records[i-1];
+            const auto key=ConvertDaytonaBridgeProfile(records[first].groups[group].p);
+            const auto next=ConvertDaytonaBridgeProfile(hit->p);
+            if(prev.epoch!=r.epoch||r.id-prev.id!=step||
+               !SameDaytonaView(key,next.window,next.viewport,next.center)||key.focus!=next.focus)
+                flush(i);
+        }
+        if(!selected){first=i;group=static_cast<std::size_t>(hit-r.groups.begin());}
+        selected+=hit->polys;scene+=r.polygons;
+    }
+    flush(records.size());
+    std::cout<<"Adjacent sampled majorities only; continuity between samples, cockpit identity and calibration UNTESTED\n";
+}
 // Explicit native callback epochs, not inferred resets from emulated time.
 // A skipped epoch need not have any captured geometry.
 void Epochs(const std::vector<Record>& records){
@@ -302,6 +344,8 @@ template<class Char> int Run(int argc,Char** argv){
     try{
         if(argc==3&&std::filesystem::path(argv[1])=="--inspect"){
             Inspect(ReadTrace(std::filesystem::path(argv[2])));return 0;}
+        if(argc==4&&std::filesystem::path(argv[1])=="--majority-runs"){
+            MajorityRuns(ReadTrace(std::filesystem::path(argv[2])),std::filesystem::path(argv[3]).string());return 0;}
         if(argc==3&&std::filesystem::path(argv[1])=="--epochs"){
             Epochs(ReadTrace(std::filesystem::path(argv[2])));return 0;}
         if((argc==3||argc==5)&&(std::filesystem::path(argv[1])=="--bounds"||
@@ -348,7 +392,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --majority-runs camera.tsv sample_parses | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

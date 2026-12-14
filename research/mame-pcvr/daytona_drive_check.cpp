@@ -625,6 +625,18 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         for(const auto& o:camera)std::cout<<o.channel<<'\t'<<o.id<<'\t'<<o.epoch<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
         std::cout<<"capture_camera_markers\t"<<camera.size()<<'\n';
         for(const auto& o:camera)std::cout<<"capture_camera_marker\t"<<o.channel<<'\t'<<o.sec<<'\t'<<o.atto<<'\n';
+        // A fully linked camera prefix may belong to a previous clock
+        // segment. Only reset/postload create drive-clock segments; pause
+        // callback fences and camera epochs are not the same measurement.
+        if(version>=6){
+            std::cout<<"capture_exit_camera\t";
+            if(!exit)std::cout<<"UNKNOWN\n";
+            else if(camera.empty()||camera.back().epoch!=segments.size())std::cout<<"NONE\n";
+            else{
+                const auto& last_marker=camera.back();
+                std::cout<<last_marker.channel<<'\t'<<last_marker.sec<<'\t'<<last_marker.atto<<'\n';
+            }
+        }
         // Deterministic bounded index (at most 27 callback keys per marker).
         // A missing key remains unobserved, not a zero or a hardware state.
         for(const auto& state:camera_states){

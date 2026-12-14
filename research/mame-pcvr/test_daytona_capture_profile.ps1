@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location -LiteralPath $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -482,6 +482,15 @@ try {
     if ((Compare-DaytonaDriveEvidence $native @("rows`t524287","termination`tLIMIT_REACHED")) -cne 'UNKNOWN') { throw 'Inconsistent structural limit admitted' }
     [IO.File]::WriteAllBytes($log,[byte[]]@(255,10))
     if ($null -ne (Get-DaytonaDriveTerminal $log 'complete')) { throw 'Malformed UTF-8 drive log admitted' }
+    $markers=@("capture_camera_marker`t3`t110`t6","capture_camera_marker`t4`t119`t3")
+    $observed="capture_exit_camera`t4`t119`t3"
+    if ((Get-DaytonaExitCamera 'MATCHED_MARKERS' ($markers+$observed)) -cne "4`t119`t3") { throw 'Late linked camera lost' }
+    if ((Get-DaytonaExitCamera 'MATCHED_MARKERS' ($markers+"capture_exit_camera`tNONE")) -cne 'NONE') { throw 'Stale camera reused' }
+    if ((Get-DaytonaExitCamera 'PARTIAL_MARKERS' ($markers+$observed)) -cne 'UNKNOWN') { throw 'Partial link promoted' }
+    foreach ($bad in @('',"capture_exit_camera`t3`t110`t6","capture_exit_camera`t4`t119`t4","capture_exit_camera`tUNKNOWN")) {
+        if ((Get-DaytonaExitCamera 'MATCHED_MARKERS' ($markers+$bad)) -cne 'UNKNOWN') { throw 'Unconfirmed camera timestamp promoted' }
+    }
+    if ((Get-DaytonaExitCamera 'MATCHED_MARKERS' ($markers+$observed+$observed)) -cne 'UNKNOWN') { throw 'Duplicate exit segment marker promoted' }
     # Exercise the actual BAT target against synthetic postflight evidence.
     # Stub only the game launch: use the launcher's own identity/time comparison.
     $wrapper=Join-Path $root 'Start-DaytonaCapture.ps1'
@@ -491,24 +500,35 @@ param($RomPath,$Mode,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$C
 if (!$RequirePackage) { throw 'Desktop wrapper omitted the packaged-launch guard.' }
 $null=New-Item -ItemType Directory -Path $CaptureDirectory
 $status,$n,$last,$end=$wrapperCase[0..3]
+$final=if ($wrapperCase.Count -gt 5) { $wrapperCase[5] } else { 29+$n }
 $camera=@("capture_records`t$n","capture_native_epochs`t1","capture_last_parse`t$n")
 $drive=@("version`t6","capture_camera_markers`t$n")
 for ($i=1;$i -le $n;$i++) {
-    $camera+="capture_parse`t$i`t$(29+$i)`t0"
-    $drive+="capture_camera_marker`t$i`t$(29+$i)`t0"
+    $sec=if ($i -eq $n -and $final -ge 0) { $final } else { 29+$i }
+    $camera+="capture_parse`t$i`t$sec`t0"
+    $drive+="capture_camera_marker`t$i`t$sec`t0"
 }
+if ($final -eq -1) { $drive+="capture_exit_camera`tNONE" }
+elseif ($final -ge 0) { $drive+="capture_exit_camera`t$n`t$final`t0" }
 $native=[pscustomobject]@{Status=$status;Records=$n;LastParse=$last}
 $agreement=Compare-DaytonaCameraEvidence $native $camera
 $links=Compare-DaytonaCameraDriveLinks $camera $drive
 'status=EXIT_RECORDED' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
 'status=AGREES_TERMINAL_METADATA' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-agreement.txt')
-"status=$links" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt')
+$exitCamera=Get-DaytonaExitCamera $links $drive
+"status=$links",'scope=test',"exit_segment_camera=$exitCamera" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt')
 "status=$status","native_flushed_records=$n","native_last_parse=$last" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-terminal.txt')
 "status=$agreement" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt')
 "4`t$end`t0`tL`t4`t0`t0" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-timeline.tsv')
 '@ | Set-Content -LiteralPath (Join-Path $root 'Launch-DaytonaVR.ps1') -Encoding ASCII
     foreach ($wrapperCase in @(
-        @('SEALED_PREFIX',2,2,120,0),
+        @('SEALED_PREFIX',2,2,120,1),
+        @('SEALED_PREFIX',2,2,120,1,89),
+        @('SEALED_PREFIX',2,2,120,0,90),
+        @('SEALED_PREFIX',2,2,120,0,119),
+        @('SEALED_PREFIX',2,2,120,1,121),
+        @('SEALED_PREFIX',2,2,120,1,-1),
+        @('SEALED_PREFIX',2,2,120,1,-2),
         @('WRITE_FAILED',2,2,120,1),
         @('SEALED_PREFIX',2,3,120,1),
         @('UNKNOWN',2,2,120,1),

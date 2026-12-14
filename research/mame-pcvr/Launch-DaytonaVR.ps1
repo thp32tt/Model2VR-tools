@@ -222,6 +222,26 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
     if ($m -eq $n) { return 'MATCHED_MARKERS' }
     return 'PARTIAL_MARKERS'
 }
+# Only export a final-segment observation when it is also the last exact
+# joined V marker. A reset or load after the last marker leaves NONE.
+function Get-DaytonaExitCamera([string]$LinkStatus,[object[]]$Drive) {
+    if ($LinkStatus -cne 'MATCHED_MARKERS') { return 'UNKNOWN' }
+    $prefix="capture_exit_camera`t"
+    $marker="capture_camera_marker`t"
+    $final=$null; $latest=$null
+    foreach ($row in $Drive) {
+        $line=$row.ToString()
+        if ($line.StartsWith($prefix,[StringComparison]::Ordinal)) {
+            if ($null -ne $final) { return 'UNKNOWN' }
+            $final=$line.Substring($prefix.Length)
+        } elseif ($line.StartsWith($marker,[StringComparison]::Ordinal)) {
+            $latest=$line.Substring($marker.Length)
+        }
+    }
+    if ($final -ceq 'NONE') { return 'NONE' }
+    if (!$latest -or ![string]::Equals($final,$latest,[StringComparison]::Ordinal)) { return 'UNKNOWN' }
+    return $final
+}
 # Derived evidence is exported only when both structural checker reports
 # linked every included V marker by exact parse ID and emulated timestamp.
 # Never label last callbacks as motor state or physical wheel evidence.
@@ -893,7 +913,9 @@ try {
         } catch { Write-Warning "Camera agreement report unavailable: $_" }
         try {
             $linkStatus=Compare-DaytonaCameraDriveLinks $cameraReport $validatedDriveReport
-            @("status=$linkStatus",'scope=same_launch_structural_parse_and_timestamp_only_not_hardware_pass') |
+            $exitCamera=Get-DaytonaExitCamera $linkStatus $validatedDriveReport
+            @("status=$linkStatus",'scope=same_launch_structural_parse_and_timestamp_only_not_hardware_pass',
+                "exit_segment_camera=$exitCamera") |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt') -Encoding UTF8 -ErrorAction Stop
             $stateLines=@(Get-DaytonaLinkedDriveState $linkStatus $validatedDriveReport)
             @("status=$linkStatus",'scope=last_observed_callbacks_before_linked_markers_same_lifecycle_not_motor_state_or_hardware_pass',
@@ -903,6 +925,9 @@ try {
             if ($linkStatus -ceq 'MISMATCH') { Write-Warning 'Camera and drive marker timestamps or parse IDs disagree; preserve both.' }
         } catch { Write-Warning "Camera-drive link report unavailable: $_" }
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
+        if ($cameraReport -ccontains "capture_native_epochs`t1") {
+            Write-CaptureReport $cameraCheck @('--majority-runs',$cameraTrace,[string]$CameraSampleParses) $cameraTrace (Join-Path $CaptureDirectory 'camera-majority-runs.txt')
+        }
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
             Write-CaptureReport $cameraCheck @('--depth-envelope',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-depth-envelope.txt')

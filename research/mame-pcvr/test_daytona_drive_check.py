@@ -447,3 +447,23 @@ with tempfile.TemporaryDirectory() as tmp:
     assert subprocess.run([str(exe)], capture_output=True).returncode == 2
     assert subprocess.run([str(exe), str(path.parent)], capture_output=True).returncode == 1
     assert subprocess.run([str(exe), str(path.parent / "missing")], capture_output=True).returncode == 1
+    # Linkage can be exact for an old prefix even if nothing was observed
+    # since reset/postload. Keep drive-clock segments distinct from pause.
+    def exit_camera(*events):
+        contents = "M2DRIVETIMELINE6\tdaytona\n" + "".join(
+            f"{i}\t{sec}\t{atto}\t{kind}\t{channel}\t0\t0\n"
+            for i,(sec,atto,kind,channel) in enumerate(events,1))
+        rows = [row for row in run(contents).splitlines() if row.startswith(b"capture_exit_camera\t")]
+        assert len(rows) == 1, rows
+        return rows[0].split(b"\t")[1:]
+    late=(119,6,'V',173)
+    done=(120,0,'L',4)
+    assert exit_camera(done)==[b"NONE"]
+    assert exit_camera(late)==[b"UNKNOWN"]
+    assert exit_camera(late,done)==[b"173",b"119",b"6"]
+    assert exit_camera(late,(119,6,'L',0),(119,6,'L',1),done)==[b"173",b"119",b"6"]
+    for boundary in (2,3):
+        for sec in (0,119):
+            reset=(sec,6,'L',boundary)
+            assert exit_camera(late,reset,done)==[b"NONE"]
+            assert exit_camera(late,reset,(sec,7,'V',234),done)==[b"234",str(sec).encode(),b"7"]

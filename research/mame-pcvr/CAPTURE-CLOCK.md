@@ -17,9 +17,16 @@ ROMs, snapshots or other game data.
 The BAT reports a linked capture only after the drive records a normal exit
 at or after second 119 with matching metadata, the camera reports SEALED_PREFIX
 and AGREES_SEALED_METADATA, and at least two camera observations match the
-drive by exact parse ID and time. A single matching marker or a failed
-camera write is not success. These checks do not certify uninterrupted
-camera coverage, calibrated geometry, or any particular parse rate.
+drive by exact parse ID and time. The BAT also requires one linked camera
+sample at game second 90 or later (the last third of this preset) in the
+drive-clock segment ending at normal exit. A reset or postload starts a
+new segment even at an unchanged timestamp. A pause does not reset this
+clock. camera-drive-links.txt stores exit_segment_camera as parse, seconds
+and attoseconds separated by tabs; NONE means no marker in the exit
+segment, UNKNOWN means unusable or unsupported evidence. This is separate
+from structural linkage. Keep partial runs. These checks do not certify
+uninterrupted camera coverage, cockpit identity, calibrated geometry, or
+any particular parse rate.
 
 If using a physical shifter or paddles, check each shift with the game in
 view. If shifting also changes the camera, check MAME's VR1-VR4 view
@@ -32,6 +39,15 @@ audit. Brackets in the package path are literal. Keep the generated
 camera-candidates.txt with your other reports. Its first five columns still
 describe exact view and focus matches, mixed records and absences. Rows
 are now ordered by selected polygon count, not by match count alone.
+
+camera-majority-runs.txt lists adjacent native samples in which the exact
+same view and focus own a strict majority of scene polygons. Failed
+majorities, changes of key or camera epoch and unexpected parse spacing
+split runs. First parse and group identify the unrounded observed key;
+do not type a rounded focus into a profile. A run neither chooses a camera
+nor certifies any unsampled frames. Offline syntax:
+DaytonaCameraCheck --majority-runs camera.tsv 60 (use the actual sampling
+interval for a non-default capture).
 
 - selected_polygons counts the object's polygons only in fully matched
   records. A mixed key contributes zero for that record.
