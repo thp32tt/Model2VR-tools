@@ -24,7 +24,8 @@ try {
     $revision='0123456789abcdef0123456789abcdef01234567'
     $names=@('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
         'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
-        'Launch-DaytonaVR.ps1','integration-revision.txt','mame-revision.txt',
+        'Launch-DaytonaVR.ps1','Start-DaytonaCapture.ps1','00-CAPTURE-DAYTONA.bat',
+        'integration-revision.txt','mame-revision.txt',
         'daytonavr.flt','driver-list.xml','libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll')
     foreach ($name in $names) {
         $data=if ($name -eq 'integration-revision.txt') {$revision} else {"fixture $name"}
@@ -44,6 +45,15 @@ try {
         throw 'Valid manifest did not return exact preflight identity'
     }
     Expect-Rejection ('f'*40)
+    # The wrapper may be the last line of a truncated manifest. Order is not
+    # part of the contract: keep both files present and remove one row by name.
+    foreach ($entry in @('Start-DaytonaCapture.ps1','00-CAPTURE-DAYTONA.bat')) {
+        $remaining=@($lines | Where-Object { !$_.EndsWith(' *'+$entry,[StringComparison]::Ordinal) })
+        if ($remaining.Count -ne ($lines.Count-1)) { throw "Missing fixture entry: $entry" }
+        $remaining | Set-Content -LiteralPath $manifest -Encoding ASCII
+        Expect-Rejection $revision
+    }
+    $lines | Set-Content -LiteralPath $manifest -Encoding ASCII
     $dll=Join-Path $root 'DaytonaVRRenderer.dll'
     [IO.File]::WriteAllText($dll,'different build')
     Expect-Rejection $revision

@@ -1,5 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
+set "ERRORLEVEL="
 pushd "%~dp0" || goto :badfolder
 echo Daytona - desktop capture only. No headset, camera profile or force output needed.
 echo Enter cockpit early. Recording starts at 30s and ends at 120s game time.

@@ -25,6 +25,7 @@ with TemporaryDirectory() as tmp:
     for name in ('00-CAPTURE-DAYTONA.bat','Start-DaytonaCapture.ps1','Launch-DaytonaVR.ps1'):
         shutil.copyfile(package/name,partial/name)
     p=subprocess.run([os.environ['COMSPEC'],'/d','/c','00-CAPTURE-DAYTONA.bat'],
+                     env=dict(os.environ,ERRORLEVEL='0'),  # must not mask the script's failure
                      cwd=partial,input=b'\r\n\r\n',timeout=45,
                      stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     assert p.returncode!=0 and b'Package SHA256.txt missing' in p.stdout, (p.returncode,p.stdout)

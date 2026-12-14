@@ -329,7 +329,8 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
     }
     foreach ($name in @('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
         'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
-        'Launch-DaytonaVR.ps1','integration-revision.txt','mame-revision.txt',
+        'Launch-DaytonaVR.ps1','Start-DaytonaCapture.ps1','00-CAPTURE-DAYTONA.bat',
+        'integration-revision.txt','mame-revision.txt',
         'daytonavr.flt','driver-list.xml')) {
         if (!$seen.ContainsKey($name)) { throw "Required package hash missing: $name" }
     }
