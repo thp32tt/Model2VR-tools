@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture, daytona-pcvr-dec14-camera-evidence]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'

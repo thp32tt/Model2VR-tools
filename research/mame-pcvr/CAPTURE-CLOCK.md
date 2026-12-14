@@ -25,7 +25,32 @@ If using a physical shifter or paddles, check each shift with the game in
 view. If shifting also changes the camera, check MAME's VR1-VR4 view
 bindings for a shared button. No device mapping is assumed or changed.
 
-## What changed
+## Camera evidence (no automatic camera selection)
+
+The BAT requires the complete package manifest and revision before the ROM
+audit. Brackets in the package path are literal. Keep the generated
+camera-candidates.txt with your other reports. Its first five columns still
+describe exact view and focus matches, mixed records and absences. Rows
+are now ordered by selected polygon count, not by match count alone.
+
+- selected_polygons counts the object's polygons only in fully matched
+  records. A mixed key contributes zero for that record.
+- scene_polygons_on_matches counts all scene polygons on those same
+  observations. all_scene_polygons includes every record in the selected
+  capture or epoch. majority_records counts strict majorities.
+- A frequent overlay can outnumber the main view; a dense view can also
+  be wrong. These counts measure neither pixel coverage nor cockpit identity.
+
+For a VR capture with an explicit, unchanged camera profile, compare
+camera-match.txt (metadata) with camera-depth-envelope.txt (nominal
+depth). A MATCH can still put everything behind the viewer. The live
+stereo path checks the actual submitted triangles against each eye's
+depth planes. If an eye has no possible depth contribution, no game pair
+is submitted and the scene status is SCENE: DEPTH CLIPPED. Crossing
+triangles are preserved. The exclusive menu checks metadata only.
+Passing this test is not proof of visible pixels or a calibrated camera.
+
+## Clock and capture changes
 
 The previous producer combined CPU-local and timer readings returned by
 MAME's running_machine::time(). A CPU handoff within a slice can thus look

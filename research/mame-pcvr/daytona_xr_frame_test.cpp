@@ -270,6 +270,18 @@ int main(){
     }
     cancel_frame.store(false);
     CHECK(fresh(1));
+    // A mirrored profile matches the source key but leaves neither
+    // eye with depth. End this frame without acquiring a swapchain;
+    // the next valid profile must recover on the same live scene.
+    {
+        auto mirrored=profile;mirrored.axes[2]=3;
+        DaytonaSceneStatus observed{};
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,mirrored,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observed)==DaytonaXrResult::Empty);
+        CHECK(observed==DaytonaSceneStatus::DepthClipped&&submitted==0&&count==4);
+        CHECK(calls[0]==1&&calls[1]==2&&calls[2]==3&&calls[3]==10);
+        count=0;
+    }
     CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,profile)==DaytonaXrResult::Submitted);
     CHECK(count==10&&submitted==1);
     for(unsigned i=0;i<10;++i)CHECK(calls[i]==i+1);

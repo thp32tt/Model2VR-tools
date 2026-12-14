@@ -7,7 +7,7 @@ try {
     $cap=Join-Path $PSScriptRoot ('capture-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
     Write-Host "ROM folder: $rom"
     Write-Host "Capture folder: $cap"
-    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds 120
+    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds 120
     $terminal=Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 1
     $links=Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 1
     $agreement=Get-Content -LiteralPath (Join-Path $cap 'drive-agreement.txt') -TotalCount 1

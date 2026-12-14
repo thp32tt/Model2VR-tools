@@ -234,6 +234,8 @@ int main(){
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ViewAbsent)=="SCENE: CAMERA VIEW ABSENT");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ViewMixed)=="SCENE: VIEW OR FOCUS MIXED");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ProjectionRejected)=="SCENE: PROJECTION REJECTED");
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::DepthClipped)=="SCENE: DEPTH CLIPPED");
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::DepthClipped)!=ready);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewAbsent)!=rejected);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewMixed)!=rejected);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ProjectionRejected)!=rejected);

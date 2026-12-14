@@ -177,6 +177,46 @@ int main(){
     // Actual preflight distinguishes an absent exact key from mixed
     // source geometry; neither can replace the previous complete packet.
     DaytonaStereoBuildFailure failure{};
+    // A correct key and finite clip values do not guarantee a depth
+    // interval in both eyes. One failed eye revokes the entire packet.
+    auto mirrored=profile;mirrored.axes[2]=3;
+    {
+        StereoPacket depth;
+        CHECK(BuildLiveStereo(*source,profile,eyes,depth));
+        const auto original=depth.triangles[0].vertices[0];
+        CHECK(!BuildLiveStereo(*source,mirrored,eyes,depth,nullptr,{},&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::DepthClipped);
+        for(unsigned e=0;e<2;++e)CHECK(depth.triangles[0].vertices[0].clip[e]==original.clip[e]);
+        auto lease=box.AcquireLease(epoch,std::chrono::seconds(5));
+        DaytonaLeasedStereoPacket live_depth;
+        CHECK(live_depth.Build(box,lease,profile,eyes));
+        CHECK(!live_depth.Build(box,lease,mirrored,eyes,nullptr,&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::DepthClipped);
+        CHECK(live_depth.Material().data()==source->material.data());
+        for(unsigned e=0;e<2;++e)CHECK(live_depth.triangles[0].vertices[0].clip[e]==original.clip[e]);
+        auto boundary=profile;boundary.near_m=1;
+        CHECK(BuildLiveStereo(*source,boundary,eyes,depth));
+        auto skew=eyes;skew[0].position_m[2]=-.032;skew[1].position_m[2]=.032;
+        CHECK(!BuildLiveStereo(*source,boundary,skew,depth,nullptr,{},&failure));
+        std::swap(skew[0],skew[1]);
+        CHECK(!BuildLiveStereo(*source,boundary,skew,depth,nullptr,{},&failure));
+        boundary=profile;boundary.far_m=1;
+        CHECK(BuildLiveStereo(*source,boundary,eyes,depth));
+        boundary.near_m=.1;boundary.far_m=.5;
+        CHECK(!BuildLiveStereo(*source,boundary,eyes,depth,nullptr,{},&failure));
+        auto split=*source;
+        for(auto& vertex:split.polygons[1].vertices)vertex.z=.25f;
+        auto near_poly=split.polygons[0];
+        for(auto& vertex:near_poly.vertices)vertex.z=.05f;
+        split.polygons.insert(split.polygons.begin(),near_poly);
+        // One triangle before near and a separate one beyond far do
+        // not rescue each other. Nor does an unrelated window.
+        CHECK(!BuildLiveStereo(split,boundary,eyes,depth,nullptr,{},&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::DepthClipped);
+        split.polygons[0].vertices[0].z=2;
+        // This triangle crosses both planes despite no vertex inside.
+        CHECK(BuildLiveStereo(split,boundary,eyes,depth)&&depth.triangles.size()==4);
+    }
     auto missing=profile;missing.window=2;
     CHECK(!BuildLiveStereo(*source,missing,eyes,packet,nullptr,{},&failure)&&
           failure==DaytonaStereoBuildFailure::ViewAbsent&&packet.frame==20);
@@ -579,6 +619,9 @@ int main(){
     stop.store(false);
     CHECK(live.RenderDetailed(epoch,wrong_focus,eyes,128,128,pair)==DaytonaSceneStatus::ViewMixed&&pair.colors[1].Get()==prior_right.Get());
     CHECK(live.RenderDetailed(epoch,extreme,eyes,128,128,pair)==DaytonaSceneStatus::ProjectionRejected&&pair.colors[0].Get()==prior.Get());
+    CHECK(live.RenderDetailed(epoch,mirrored,eyes,128,128,pair)==DaytonaSceneStatus::DepthClipped);
+    CHECK(pair.frame==21&&pair.colors[0].Get()==prior.Get()&&pair.colors[1].Get()==prior_right.Get());
+    CHECK(live.InspectMenuView(epoch,mirrored)==DaytonaSceneStatus::MenuExclusive);
     CHECK(live.RenderDetailed(0,profile,eyes,128,128,pair)==DaytonaSceneStatus::NoSnapshot&&pair.colors[0].Get()==prior.Get());
     auto cancelled_lease=box.AcquireLease(epoch,std::chrono::seconds(5));CHECK(cancelled_lease.scene);
     stop.store(true);

@@ -22,7 +22,7 @@ struct Group {
     float zmin=0,zmax=0,xmin=0,xmax=0,ymin=0,ymax=0;
     bool xy_observed=false;
 };
-struct Record {std::int64_t id=0,sec=0,atto=0,epoch=0;std::vector<Group> groups;};
+struct Record {std::int64_t id=0,sec=0,atto=0,epoch=0;unsigned polygons=0;std::vector<Group> groups;};
 std::vector<Record> ReadTrace(const std::filesystem::path& path){
     Require(std::filesystem::is_regular_file(path),"not a regular camera trace");
     std::ifstream in(path,std::ios::binary|std::ios::ate);
@@ -92,7 +92,7 @@ std::vector<Record> ReadTrace(const std::filesystem::path& path){
         }
         std::int64_t end=0;
         Require(sum==total&&next()&&ReadFields(line,tag,end)&&tag=="END"&&end==record.id,"incomplete camera record");
-        records.push_back(std::move(record));
+        record.polygons=sum;records.push_back(std::move(record));
     }
     Require(in.eof()&&!in.bad()&&!records.empty(),"no complete camera records");return records;
 }
@@ -107,15 +107,17 @@ std::vector<Record> SelectEpoch(std::vector<Record> records,const std::string& o
     return records;
 }
 enum class Match { Absent, Mixed, Match };
-Match MatchRecord(const Record& r,const DaytonaViewProfile& p){
-    bool found=false;
+Match MatchRecord(const Record& r,const DaytonaViewProfile& p,unsigned* selected=nullptr){
+    unsigned polygons=0;
+    if(selected)*selected=0;
     for(const auto& g:r.groups){
         const auto q=ConvertDaytonaBridgeProfile(g.p);
         const auto match=DaytonaClassifyView(p,q.window,q.viewport,q.center,g.kind==1,q.focus[0],q.focus[1]);
         if(match==DaytonaViewMatch::Mixed)return Match::Mixed;
-        if(match==DaytonaViewMatch::Match)found=true;
+        if(match==DaytonaViewMatch::Match)polygons+=g.polys;
     }
-    return found?Match::Match:Match::Absent;
+    if(selected)*selected=polygons;
+    return polygons?Match::Match:Match::Absent;
 }
 bool Candidate(const Record& r,const Group& g){
     const auto& p=g.p;
@@ -163,7 +165,11 @@ void Bounds(const std::vector<Record>& records){
 // MatchRecord shares the live renderer's admission predicates; no inference
 // of cockpit, physical axes, metric scale or chronology across resets.
 void Candidates(const std::vector<Record>& records){
-    struct CandidateCount { DaytonaBridgeProfile p{}; unsigned matched=0,mixed=0,absent=0; };
+    struct CandidateCount {
+        DaytonaBridgeProfile p{};
+        unsigned matched=0,mixed=0,absent=0,majority=0;
+        std::uint64_t selected=0,on_matches=0;
+    };
     std::vector<CandidateCount> keys;
     for(const auto& r:records)for(const auto& g:r.groups){
         if(!Candidate(r,g))continue;
@@ -174,25 +180,37 @@ void Candidates(const std::vector<Record>& records){
         });
         if(it==keys.end()){
             Require(keys.size()<256,"too many distinct camera candidates; capture a shorter stable scene");
-            keys.push_back({g.p,0,0,0});
+            keys.push_back({g.p});
         }
     }
+    // Use a common denominator across keys. A frequent, sparse overlay
+    // can outnumber observations of the dense scene. Never credit partial
+    // geometry from a mixed record, or infer area from a polygon count.
+    std::uint64_t scene_polygons=0;
+    for(const auto& r:records)scene_polygons+=r.polygons;
     for(auto& k:keys)for(const auto& r:records){
-        switch(MatchRecord(r,ConvertDaytonaBridgeProfile(k.p))){
-            case Match::Match: ++k.matched;break;
+        unsigned selected=0;
+        switch(MatchRecord(r,ConvertDaytonaBridgeProfile(k.p),&selected)){
+            case Match::Match:
+                ++k.matched;k.selected+=selected;k.on_matches+=r.polygons;
+                if(selected>r.polygons/2)++k.majority;
+                break;
             case Match::Mixed: ++k.mixed;break;
             case Match::Absent: ++k.absent;break;
         }
     }
     std::stable_sort(keys.begin(),keys.end(),[](const CandidateCount& a,const CandidateCount& b){
+        if(a.selected!=b.selected)return a.selected>b.selected;
         return a.matched!=b.matched?a.matched>b.matched:a.mixed<b.mixed;
     });
     std::cout.imbue(std::locale::classic());
     std::cout<<std::setprecision(std::numeric_limits<float>::max_digits10);
-    std::cout<<"observed window viewport center focus\tmatched\tmixed\tabsent\trecords\n";
+    std::cout<<"observed window viewport center focus\tmatched\tmixed\tabsent\trecords"
+             <<"\tselected_polygons\tscene_polygons_on_matches\tall_scene_polygons\tmajority_records\n";
     for(const auto& k:keys){
         Prefix(std::cout,k.p);
-        std::cout<<'\t'<<k.matched<<'\t'<<k.mixed<<'\t'<<k.absent<<'\t'<<records.size()<<'\n';
+        std::cout<<'\t'<<k.matched<<'\t'<<k.mixed<<'\t'<<k.absent<<'\t'<<records.size()
+                 <<'\t'<<k.selected<<'\t'<<k.on_matches<<'\t'<<scene_polygons<<'\t'<<k.majority<<'\n';
     }
     std::cout<<"Metadata coverage only; camera axes and metric calibration UNTESTED\n";
 }

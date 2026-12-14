@@ -4,6 +4,7 @@
 param(
     [Parameter(Mandatory=$true,ParameterSetName='Game')][string]$RomPath,
     [Parameter(Mandatory=$true,ParameterSetName='Package')][switch]$VerifyPackageOnly,
+    [Parameter(ParameterSetName='Game')][switch]$RequirePackage,
     [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$ExpectedIntegrationSha,
     [ValidateSet('Desktop','Capture','VR','VRMenu')][string]$Mode='Desktop',
     [string]$CameraProfile,
@@ -345,7 +346,7 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
     }
     return [pscustomobject]@{Revision=$revision.ToLowerInvariant();ManifestSha256=$manifestHash;Files=$seen.Count}
 }
-$package=Test-DaytonaPackage $PSScriptRoot $ExpectedIntegrationSha ([bool]$VerifyPackageOnly)
+$package=Test-DaytonaPackage $PSScriptRoot $ExpectedIntegrationSha ([bool]($VerifyPackageOnly -or $RequirePackage))
 if ($package) {
     Write-Host "Package integrity checked: $($package.Revision), $($package.Files) files (local hashes, not a signature)."
 }
@@ -679,7 +680,7 @@ function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
     if ([string]::IsNullOrEmpty($Value)) { [Environment]::SetEnvironmentVariable($Name,$null,'Process') }
     else { [Environment]::SetEnvironmentVariable($Name,$Value,'Process') }
 }
-Push-Location $PSScriptRoot
+Push-Location -LiteralPath $PSScriptRoot
 try {
     foreach ($name in $managed) { Set-TestEnv $name $null }
     $global:LASTEXITCODE=$null
@@ -903,6 +904,7 @@ try {
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
             Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
+            Write-CaptureReport $cameraCheck @('--depth-envelope',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-depth-envelope.txt')
         }
         function Write-FfbCaptureReport([string]$Id,[string]$Name,[int]$ExpectedSteeringAxis=-1) {
             if ($verboseLog.Status -cne 'complete') { return }

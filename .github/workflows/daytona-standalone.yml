@@ -1,7 +1,7 @@
 name: Daytona standalone scene integration
 on:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture, daytona-pcvr-dec14-camera-evidence]
 jobs:
   native-producer:
     runs-on: ubuntu-latest

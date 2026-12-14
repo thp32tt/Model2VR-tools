@@ -93,9 +93,9 @@ with tempfile.TemporaryDirectory() as tmp:
     scoped = cli("--bounds", trace, "--epoch", 3)
     assert b"3\t1\tOBSERVED" in scoped and b"1\t1\tOBSERVED" not in scoped
     coverage = cli("--candidates", trace, "--epoch", 1)
-    assert b"240 250\t2\t0\t0\t2" in coverage
+    assert b"240 250\t2\t0\t0\t2\t4\t6\t6\t2\n" in coverage
     coverage = cli("--candidates", trace, "--epoch", 3)
-    assert b"240 250\t1\t0\t0\t1" in coverage
+    assert b"240 250\t1\t0\t0\t1\t2\t3\t3\t1\n" in coverage
     path.write_text("0 0 0 495 383 248 192 240 250 1 2 -3 1 .01 100")
     # Depth envelope shares the production signed-axis/origin/scale math.
     envelope = cli("--depth-envelope", path, trace, "--epoch", 3)
@@ -165,6 +165,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b"0 0 0 495 383 248 192 240 250\t1\t1\t1\t3" in coverage
     assert b"2 0 0 495 383 248 192 240 250\t1\t0\t2\t3" in coverage
     assert coverage.index(b"2 0 0 495") < coverage.index(b"0 0 0 495")
+    # Mixed keys contribute no selected polygons, even if an object
+    # matched earlier in the same record; no geometry from other windows.
+    assert b"240 250\t1\t1\t1\t3\t2\t3\t9\t1\n" in coverage
+    dense = ("M2CAMERA1\tdaytona\nBEGIN\t1\t1\t2\t2\t100\n"
+             "G\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t3\t12\t1\t1\n"
+             "G\t1\t0\t0\t495\t383\t248\t192\t1\t240\t250\t97\t300\t1\t80\nEND\t1\n"
+             "BEGIN\t2\t2\t2\t1\t3\nG\t0\t0\t0\t495\t383\t248\t192\t1\t240\t250\t3\t12\t1\t1\nEND\t2\n")
+    trace.write_bytes(dense.encode())
+    coverage = cli("--candidates", trace).splitlines()
+    assert coverage[0].endswith(b"\tselected_polygons\tscene_polygons_on_matches\tall_scene_polygons\tmajority_records")
+    assert coverage[1] == b"1 0 0 495 383 248 192 240 250\t1\t0\t1\t2\t97\t100\t103\t1"
+    assert coverage[2] == b"0 0 0 495 383 248 192 240 250\t2\t0\t0\t2\t6\t103\t103\t1"
     trace.write_bytes((raw + second[:-1]).encode())
     assert not cli("--candidates", trace, expected=1)
     assert not cli("--match", output, trace, expected=1)
