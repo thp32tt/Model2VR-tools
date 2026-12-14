@@ -33,6 +33,25 @@ with TemporaryDirectory() as tmp:
     assert reports[0].name.encode('ascii') in p.stdout
     print('Staged BAT passed: empty ROM rejected with bounded audit report, no game session.')
 
+    # Start from another folder. Put Hangul in the Unicode working path,
+    # not piped input (the active cmd.exe code page is machine-specific).
+    prior={f.name:f.read_bytes() for f in reports}
+    for name,rom,reason in [
+        ('\ud55c\uae00 [VR] & !','ROM; folder & !',b'ROM folder contains a semicolon'),
+        ('\ud55c\uae00; [VR] & !','../ROM folder & !',b'Timed capture folder contains a semicolon'),
+    ]:
+        package=package.rename(Path(tmp)/name)
+        (package/rom).mkdir()
+        caller=package/'other'
+        caller.mkdir(exist_ok=True)
+        p=subprocess.run([os.environ['COMSPEC'],'/d','/c',r'..\00-CAPTURE-DAYTONA.bat'],
+                         cwd=caller,input=f'"{rom}"\r\n\r\n'.encode('ascii'),timeout=45,
+                         stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        assert p.returncode==1 and reason in p.stdout and b'Capture not confirmed.' in p.stdout,p.stdout
+        assert b'Daytona ROM audit:' not in p.stdout and not list(package.glob('capture-*'))
+        assert {f.name:f.read_bytes() for f in package.glob('daytona-rom-audit-*.txt')}==prior
+    print('Staged BAT: ambiguous ROM and timed snapshot paths rejected before audit.')
+
     # Missing both metadata files must not silently select developer mode.
     # Only the three shipped launch scripts are copied, never a game or ROM.
     partial=Path(tmp)/'partial [VR] & !'

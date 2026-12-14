@@ -449,6 +449,10 @@ if ($PSBoundParameters.ContainsKey('WheelProbeIdHex')) {
 if ($PSBoundParameters.ContainsKey('WheelProbeId') -and [string]::IsNullOrEmpty($WheelProbeId)) { throw 'Explicit wheel probe identity cannot be empty.' }
 $exe=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaVR.exe') $false
 $roms=Get-LocalPath $RomPath $true
+# MAME's path_iterator splits even a quoted folder at each ASCII ';'.
+if ($roms.Contains(';')) {
+    throw "ROM folder contains a semicolon (;). Choose a path without ';' in any folder name. No audit or game started."
+}
 if ($WheelProfile -and $NativeInputProfile) { throw 'Choose one input profile, not both.' }
 if ($Mode -eq 'VR' -or $Mode -eq 'VRMenu') {
     if ($Mode -eq 'VR') {
@@ -504,6 +508,10 @@ if ($CaptureDirectory) {
     $cameraCheck=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaCameraCheck.exe') $false
     if ($WheelProbeId) { $calibrator=Get-LocalPath (Join-Path $PSScriptRoot 'DaytonaWheelCalibrate.exe') $false }
     $CaptureDirectory=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($CaptureDirectory)
+    # Timed snapshots use the same iterator and could go outside the capture.
+    if ($CaptureSeconds -and !$VerifyOnly -and $CaptureDirectory.Contains(';')) {
+        throw "Timed capture folder contains a semicolon (;). Use a path without ';' (for the BAT, extract the package there). No audit or game started."
+    }
     if (Test-Path -LiteralPath $CaptureDirectory) { throw 'Capture directory already exists; choose a new path.' }
 }
 

@@ -6,6 +6,10 @@ matching ROM ZIPs, or press Enter for the package's roms directory. There
 is no ROM download and no change to the machine's execution policy. The
 batch starts the PowerShell launcher in a separate process.
 
+Keep the ROM and timed capture paths (including the BAT's package folder)
+free of semicolons (`;`). MAME splits even quoted paths there. The launcher
+stops before the audit in this case, without writing a new audit or capture.
+
 If the packaged desktop BAT reaches the ROM audit and MAME returns a
 failure code, look beside the BAT for the new **daytona-rom-audit-*.txt**
 named on screen. The report includes the package revision, audit exit
