@@ -551,6 +551,19 @@ param($RomPath,$Mode,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$C
 if (!$RequirePackage) { throw 'Desktop wrapper omitted the packaged-launch guard.' }
 $null=New-Item -ItemType Directory -Path $CaptureDirectory
 $status,$n,$last,$end=$wrapperCase[0..3]
+if ($CaptureSeconds -ne 120 -or $DriveStartSeconds -ne 30 -or $CameraStartSeconds -ne 30) { throw 'Wrong desktop recording window.' }
+if ($end -lt 30) {
+    if ($end -ge 0) {
+        [IO.File]::WriteAllBytes((Join-Path $CaptureDirectory 'drive-timeline.tsv'),[byte[]]@())
+        'status=EXIT_BEFORE_START','native_flushed_rows=0' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
+    } else {
+        'status=UNKNOWN' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
+    }
+    foreach ($file in @('drive-agreement.txt','camera-drive-links.txt')) {
+        'status=UNKNOWN' | Set-Content -LiteralPath (Join-Path $CaptureDirectory $file)
+    }
+    return
+}
 $final=if ($wrapperCase.Count -gt 5) { $wrapperCase[5] } else { 29+$n }
 $camera=@("capture_records`t$n","capture_native_epochs`t1","capture_last_parse`t$n")
 $bus=if ($wrapperCase.Count -gt 6) { $wrapperCase[6] } else { "6`t3" }
@@ -568,14 +581,17 @@ elseif ($final -ge 0) { $drive+="capture_exit_camera`t$n`t$final`t0" }
 $native=[pscustomobject]@{Status=$status;Records=$n;LastParse=$last}
 $agreement=Compare-DaytonaCameraEvidence $native $camera
 $links=Compare-DaytonaCameraDriveLinks $camera $drive
-'status=EXIT_RECORDED' | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
+$rows=$n+10
+'status=EXIT_RECORDED',"native_flushed_rows=$rows" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-terminal.txt')
 $io=Get-DaytonaExitBoardIo 'AGREES_TERMINAL_METADATA' $drive
 'status=AGREES_TERMINAL_METADATA','scope=test',"exit_segment_io=$io" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-agreement.txt')
 $exitCamera=Get-DaytonaExitCamera $links $drive
 "status=$links",'scope=test',"exit_segment_camera=$exitCamera" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt')
 "status=$status","native_flushed_records=$n","native_last_parse=$last" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-terminal.txt')
 "status=$agreement" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt')
-"4`t$end`t0`tL`t4`t0`t0" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-timeline.tsv')
+$event=if ($wrapperCase.Count -gt 8) { $wrapperCase[8] } else { "L`t4`t0`t0" }
+if ($wrapperCase.Count -gt 9) { $rows=$wrapperCase[9] }
+"$rows`t$end`t0`t$event" | Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-timeline.tsv')
 '@ | Set-Content -LiteralPath (Join-Path $root 'Launch-DaytonaVR.ps1') -Encoding ASCII
     foreach ($wrapperCase in @(
         @('SEALED_PREFIX',2,2,120,1),
@@ -589,6 +605,16 @@ $exitCamera=Get-DaytonaExitCamera $links $drive
         @('SEALED_PREFIX',2,3,120,1),
         @('UNKNOWN',2,2,120,1),
         @('SEALED_PREFIX',1,1,120,1),
+        # Matching reports and a late sample do not prove the requested
+        # 120 s drive exit. Conversely the last camera may be at 119 s.
+        @('SEALED_PREFIX',90,90,119,1),
+        @('SEALED_PREFIX',90,90,121,0,119),
+        @('SEALED_PREFIX',90,90,120,1,119,"1`t1",0,"V`t4`t0`t0"),
+        @('SEALED_PREFIX',90,90,120,1,119,"1`t1",0,"L`t3`t0`t0"),
+        @('SEALED_PREFIX',90,90,120,1,119,"1`t1",0,"L`t4`t0`t0",99),
+        @('NO_RECORDS',0,0,29,1),
+        @('NO_RECORDS',0,0,30,1),
+        @('UNKNOWN',0,0,-1,1),
         @('SEALED_PREFIX',2,2,118,1),
         @('SEALED_PREFIX',90,90,120,1,119,"0`t0"),
         @('SEALED_PREFIX',90,90,120,1,119,"0`t6"),
@@ -599,8 +625,18 @@ $exitCamera=Get-DaytonaExitCamera $links $drive
         @('SEALED_PREFIX',90,90,120,0)
     )) {
         $global:LASTEXITCODE=$null
-        & $wrapper
-        if ($LASTEXITCODE -ne $wrapperCase[4]) { throw "Unexpected wrapper exit $LASTEXITCODE for $wrapperCase" }
+        $output=(& $wrapper 6>&1 | Out-String -Width 4096)
+        if ($LASTEXITCODE -ne $wrapperCase[4] -or $output.Contains('Linked capture saved') -ne ($wrapperCase[4] -eq 0)) {
+            throw "Unexpected wrapper exit $LASTEXITCODE for $wrapperCase : $output"
+        }
+        $end=$wrapperCase[3]
+        if ($end -eq -1 -and (!$output.Contains('drive-terminal.txt') -or ($output.TrimEnd() -split "`n")[-1].Contains($root))) {
+            throw "Missing drive evidence exposed a file error: $output"
+        }
+        if ($end -eq 29 -and $output -notmatch 'before.*30 s') { throw "Missing pre-start diagnosis: $output" }
+        if ($end -ge 30 -and $end -lt 120 -and $output -notmatch "second $end.*120 s") {
+            throw "Missing observed versus requested time: $output"
+        }
     }
     Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'
 } finally {

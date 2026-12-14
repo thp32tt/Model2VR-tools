@@ -23,9 +23,17 @@ camera-drive-links.txt, camera-terminal.txt, camera-agreement.txt and, on failur
 containing "Daytona capture clock fault" from game-verbose.log. Do not share
 ROMs, snapshots or other game data.
 
-The BAT reports a linked capture only after the drive records a normal exit
-at or after second 119 with matching metadata, the camera reports SEALED_PREFIX
-and AGREES_SEALED_METADATA, and at least two camera observations match the
+Only this desktop BAT preset requires a final drive EXIT row at or after
+game second 120, with its row number matching the checked native count.
+An exit at 119.x s is partial even if the camera and process look normal.
+A **camera sample at 119 s is fine** when the drive ends at 120 s or later.
+Use the final clock segment after any reset or load, not the maximum
+timestamp or the requested duration in capture-exit.txt. Keep partial
+captures and retry without closing the game early. This check does not
+identify the reason for exit or change manual or custom capture durations.
+
+For a linked capture, the camera must also report SEALED_PREFIX
+and AGREES_SEALED_METADATA, and at least two camera observations must match the
 drive by exact parse ID and time. The BAT also requires one linked camera
 sample at game second 90 or later (the last third of this preset) in the
 drive-clock segment ending at normal exit. A reset or postload starts a

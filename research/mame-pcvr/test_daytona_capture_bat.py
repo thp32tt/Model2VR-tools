@@ -47,3 +47,35 @@ with TemporaryDirectory() as tmp:
     assert b'Unpackaged developer files' not in p.stdout and not list(partial.glob('capture-*'))
     assert not list(partial.glob('daytona-rom-audit-*.txt'))
     print('Staged BAT passed: missing both metadata files rejected without developer fallback.')
+
+    # Real cmd/powershell entry, synthetic postflight only. No native launch:
+    # a final camera at 119 s is valid, but a drive exit at 119 s is short.
+    (partial/'Launch-DaytonaVR.ps1').write_text(r"""
+param($RomPath,$Mode,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$CameraSampleParses,$CaptureSeconds,[switch]$RequirePackage)
+if (!$RequirePackage -or $Mode -ne 'Capture' -or $CaptureSeconds -ne 120) { throw 'Wrong preset' }
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'reports') -Destination $CaptureDirectory -Recurse
+""",encoding='ascii')
+    reports=partial/'reports'
+    reports.mkdir()
+    for name,data in {
+        'drive-terminal':'status=EXIT_RECORDED\nnative_flushed_rows=5',
+        'drive-agreement':'status=AGREES_TERMINAL_METADATA\nscope=test\nexit_segment_io=1\t1',
+        'camera-drive-links':'status=MATCHED_MARKERS\nscope=test\nexit_segment_camera=61\t119\t1',
+        'camera-terminal':'status=SEALED_PREFIX\nnative_flushed_records=2\nnative_last_parse=61',
+        'camera-agreement':'status=AGREES_SEALED_METADATA',
+    }.items():
+        (reports/(name+'.txt')).write_text(data+'\n',encoding='ascii')
+    for sec,code in [(119,1),(120,0)]:
+        (reports/'drive-timeline.tsv').write_text(
+            'M2DRIVETIMELINE6\tdaytona\n1\t30\t0\tV\t1\t0\t0\n2\t31\t0\tR\t128\t0\t0\n'
+            '3\t31\t0\tW\t128\t0\t0\n4\t119\t1\tV\t61\t0\t0\n'
+            f'5\t{sec}\t2\tL\t4\t0\t0\n',encoding='ascii')
+        p=subprocess.run([os.environ['COMSPEC'],'/d','/c','00-CAPTURE-DAYTONA.bat'],
+                         env=dict(os.environ,ERRORLEVEL=str(1-code)),cwd=partial,input=b'\r\n\r\n',
+                         timeout=45,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        assert p.returncode==code and (b'Linked capture saved' in p.stdout)==(code==0),p.stdout
+        assert (b'Capture not confirmed.' in p.stdout)==(code!=0),p.stdout
+        if code: assert b'game second 119' in p.stdout and b'120 s' in p.stdout,p.stdout
+    kept=list(partial.glob('capture-*/drive-timeline.tsv'))
+    assert len(kept)==2 and {f.read_text().splitlines()[-1].split()[1] for f in kept}=={'119','120'}
+    print('Staged BAT: synthetic 119 s drive exit rejected and 120 s exit with preceding sample accepted.')

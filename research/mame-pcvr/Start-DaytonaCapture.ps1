@@ -7,16 +7,36 @@ try {
     $cap=Join-Path $PSScriptRoot ('capture-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
     Write-Host "ROM folder: $rom"
     Write-Host "Capture folder: $cap"
-    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds 120
-    $terminal=Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 1
+    $target=120
+    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds $target
+    $terminal,$flushed=@(Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 2)
     $linkReport=@(Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 4)
     $links=$linkReport[0]
     $driveEvidence=@(Get-Content -LiteralPath (Join-Path $cap 'drive-agreement.txt') -TotalCount 4)
     $agreement=$driveEvidence[0]
-    $tail=(Get-Content -LiteralPath (Join-Path $cap 'drive-timeline.tsv') -Tail 1) -split '\s+'
     Write-Host "Drive: $terminal / $agreement. Camera links: $links"
-    if ($tail.Count -ne 7 -or $terminal -cne 'status=EXIT_RECORDED' -or $links -cne 'status=MATCHED_MARKERS' -or $agreement -cne 'status=AGREES_TERMINAL_METADATA' -or [int64]$tail[1] -lt 119) {
-        throw 'Incomplete or shortened capture. Keep the new capture folder for diagnosis.'
+    if ($terminal -ceq 'status=EXIT_BEFORE_START' -and $flushed -ceq 'native_flushed_rows=0') {
+        throw "Game exited before recording began at 30 s. Keep this folder and retry; let the game exit at $target s."
+    }
+    $timeline=Join-Path $cap 'drive-timeline.tsv'
+    if ($terminal -cne 'status=EXIT_RECORDED' -or $agreement -cne 'status=AGREES_TERMINAL_METADATA' -or
+        !(Test-Path -LiteralPath $timeline -PathType Leaf)) {
+        throw 'Drive exit unconfirmed. Keep this folder and check drive-terminal.txt and drive-agreement.txt.'
+    }
+    # Only the native final EXIT row measures the end, not the requested
+    # duration in capture-exit.txt or the last (sampled) camera timestamp.
+    $tail=[string](Get-Content -LiteralPath $timeline -Tail 1)
+    $end=[regex]::Match($tail,'\A([1-9][0-9]{0,5})\t(0|[1-9][0-9]{0,18})\t(?:0|[1-9][0-9]{0,17})\tL\t4\t0\t0\z')
+    [long]$exitSecond=0
+    if (!$end.Success -or $flushed -cne "native_flushed_rows=$($end.Groups[1].Value)" -or
+        ![long]::TryParse($end.Groups[2].Value,[ref]$exitSecond)) {
+        throw 'Final drive exit row unconfirmed. Keep the capture folder for diagnosis.'
+    }
+    if ($exitSecond -lt $target) {
+        throw "Partial capture: drive exited at game second $exitSecond. Keep this folder and retry; let the game exit at $target s."
+    }
+    if ($links -cne 'status=MATCHED_MARKERS') {
+        throw 'Camera and drive links unconfirmed. Keep the capture folder for diagnosis.'
     }
     # A complete marker join can still describe a truncated camera prefix.
     # Require two linked observations, not a particular parse rate or count.
@@ -36,7 +56,7 @@ try {
         throw 'No camera observation after the last reset or load. Keep this capture and retry without resetting or loading.'
     }
     $last=[regex]::Match($linkReport[2],'\Aexit_segment_camera=([1-9][0-9]{0,9})\t(0|[1-9][0-9]{0,18})\t(0|[1-9][0-9]{0,17})\z')
-    if (!$last.Success -or [long]$last.Groups[2].Value -gt [long]$tail[1]) {
+    if (!$last.Success -or [long]$last.Groups[2].Value -gt $exitSecond) {
         throw 'Camera exit segment could not be verified. Keep the capture folder for diagnosis.'
     }
     $lastSec=[long]$last.Groups[2].Value
@@ -52,7 +72,7 @@ try {
         throw "Incomplete drive-board I/O (reads=$reads writes=$writes). Camera links are saved. Keep this capture for diagnosis."
     }
     Write-Host "Drive-board I/O in final clock segment: reads=$reads writes=$writes (not force or physical input)."
-    Write-Host "Linked capture saved (last drive second $($tail[1]), last camera second $lastSec). Keep: $cap"
+    Write-Host "Linked capture saved (last drive second $exitSecond, last camera second $lastSec). Keep: $cap"
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
