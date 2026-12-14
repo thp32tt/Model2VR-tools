@@ -269,6 +269,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // A missing channel remains unknown, not a guessed neutral value.
     std::array<Observation,4> latest_cabinet{},marker_cabinet{};
     std::array<bool,4> cabinet_seen{},marker_seen{};
+    std::uint64_t board_reads=0,board_writes=0;
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
         Require(!exit&&count<row_limit,"row after exit or row limit exceeded");
@@ -283,6 +284,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         const bool boundary=DaytonaDriveBoundary(kind,channel);
         Require(!count||boundary||s>sec||(s==sec&&t>=atto),"unmarked time rewind");
         if(!count||boundary)segments.push_back({id,id,s,t,s,t});
+        // Camera V markers and cabinet A callbacks are not Z80 bus access.
+        // Count only the observed drive reads/writes in this clock segment.
+        if(boundary)board_reads=board_writes=0;
+        if(kind=='R')++board_reads;
+        if(kind=='W')++board_writes;
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
         if(kind=='L'||kind=='G')++cabinet_epoch;
         const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source,cabinet_epoch};
@@ -629,6 +635,9 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // segment. Only reset/postload create drive-clock segments; pause
         // callback fences and camera epochs are not the same measurement.
         if(version>=6){
+            std::cout<<"capture_exit_board_io\t";
+            if(exit)std::cout<<board_reads<<'\t'<<board_writes<<'\n';
+            else std::cout<<"UNKNOWN\n";
             std::cout<<"capture_exit_camera\t";
             if(!exit)std::cout<<"UNKNOWN\n";
             else if(camera.empty()||camera.back().epoch!=segments.size())std::cout<<"NONE\n";

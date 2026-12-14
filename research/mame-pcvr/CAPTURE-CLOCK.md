@@ -28,6 +28,15 @@ from structural linkage. Keep partial runs. These checks do not certify
 uninterrupted camera coverage, cockpit identity, calibrated geometry, or
 any particular parse rate.
 
+The desktop BAT additionally checks that the drive board has at least one
+recorded read and one recorded write in that final clock segment. Camera
+markers, terminal exit, cabinet input and port callbacks are not bus I/O.
+drive-agreement.txt keeps the original structural status; exit_segment_io
+adds raw read and write counts separated by a tab. UNKNOWN is not zero.
+Keep the original folder if either count is missing: the camera evidence
+can still be useful, and plugging in a wheel is not a fix for this check.
+The counts say nothing about physical input, torque or callback causality.
+
 If using a physical shifter or paddles, check each shift with the game in
 view. If shifting also changes the camera, check MAME's VR1-VR4 view
 bindings for a shared button. No device mapping is assumed or changed.

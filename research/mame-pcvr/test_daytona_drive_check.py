@@ -467,3 +467,26 @@ with tempfile.TemporaryDirectory() as tmp:
             reset=(sec,6,'L',boundary)
             assert exit_camera(late,reset,done)==[b"NONE"]
             assert exit_camera(late,reset,(sec,7,'V',234),done)==[b"234",str(sec).encode(),b"7"]
+    # Same-launch camera markers and the exit record do not constitute
+    # actual Z80 bus access. Count real R/W rows only, in the exit clock.
+    def exit_io(events):
+        contents="M2DRIVETIMELINE6\tdaytona\n"+"".join(
+            f"{i}\t{sec}\t0\t{kind}\t{channel}\t0\t0\n"
+            for i,(sec,kind,channel) in enumerate(events,1))
+        rows=[line.split(b"\t")[1:] for line in run(contents).splitlines()
+              if line.startswith(b"capture_exit_board_io\t")]
+        assert len(rows)==1,rows
+        return rows[0]
+    rd=(90,'R',128)
+    wr=(90,'W',128)
+    end=(120,'L',4)
+    assert exit_io([rd,wr])==[b'UNKNOWN']
+    assert exit_io([(30,'V',1),(90,'V',2),end])==[b'0',b'0']
+    assert exit_io([(30,'A',0),(90,'C',0),(90,'P',0),(90,'O',64),(90,'T',64),end])==[b'0',b'0']
+    assert exit_io([rd,rd,end])==[b'2',b'0']
+    assert exit_io([wr,end])==[b'0',b'1']
+    assert exit_io([rd,(90,'L',0),(90,'L',1),wr,end])==[b'1',b'1']
+    for kind in (2,3):
+        assert exit_io([rd,wr,(90,'L',kind),end])==[b'0',b'0']
+        assert exit_io([rd,(1,'L',kind),wr,end])==[b'0',b'1']
+        assert exit_io([wr,(1,'L',kind),rd,rd,wr,end])==[b'2',b'1']

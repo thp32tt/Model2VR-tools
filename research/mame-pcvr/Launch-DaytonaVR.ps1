@@ -222,6 +222,31 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
     if ($m -eq $n) { return 'MATCHED_MARKERS' }
     return 'PARTIAL_MARKERS'
 }
+# An exact camera join alone cannot tell whether the drive board ran.
+# Keep this separate from camera status and never infer force or wheel input.
+function Get-DaytonaExitBoardIo([string]$Evidence,[object[]]$Drive) {
+    if ($Evidence -cne 'AGREES_TERMINAL_METADATA') { return 'UNKNOWN' }
+    $version=$null; $rows=$null; $io=$null
+    foreach ($row in $Drive) {
+        $line=$row.ToString()
+        if ($line.StartsWith("capture_exit_board_io`t",[StringComparison]::Ordinal)) {
+            if ($null -ne $io) { return 'UNKNOWN' }
+            $io=$line
+        } elseif ($line.StartsWith("version`t",[StringComparison]::Ordinal)) {
+            if ($null -ne $version) { return 'UNKNOWN' }
+            $version=$line
+        } elseif ($line.StartsWith("rows`t",[StringComparison]::Ordinal)) {
+            if ($null -ne $rows) { return 'UNKNOWN' }
+            $rows=$line
+        }
+    }
+    if ($version -cne "version`t6" -or !$rows -or !$io) { return 'UNKNOWN' }
+    $n=[regex]::Match($rows,'\Arows\t([1-9][0-9]{0,5})\z')
+    $m=[regex]::Match($io,'\Acapture_exit_board_io\t(0|[1-9][0-9]{0,5})\t(0|[1-9][0-9]{0,5})\z')
+    if (!$n.Success -or !$m.Success -or [int]$n.Groups[1].Value -gt 524288 -or
+        ([int]$m.Groups[1].Value+[int]$m.Groups[2].Value) -ge [int]$n.Groups[1].Value) { return 'UNKNOWN' }
+    return $m.Groups[1].Value+"`t"+$m.Groups[2].Value
+}
 # Only export a final-segment observation when it is also the last exact
 # joined V marker. A reset or load after the last marker leaves NONE.
 function Get-DaytonaExitCamera([string]$LinkStatus,[object[]]$Drive) {
@@ -870,7 +895,9 @@ try {
             Write-Warning 'No drive timeline file; check capture start time and game log.'
         }
         try {
-            @("status=$driveAgreement",'scope=native_vs_structural_metadata_only_not_hardware_pass') |
+            $boardIo=Get-DaytonaExitBoardIo $driveAgreement $validatedDriveReport
+            @("status=$driveAgreement",'scope=native_vs_structural_metadata_only_not_hardware_pass',
+                "exit_segment_io=$boardIo") |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-agreement.txt') -Encoding UTF8 -ErrorAction Stop
             if ($driveAgreement -ceq 'MISMATCH') { Write-Warning 'Native drive report disagrees with structural trace. Preserve both; do not interpret as complete capture.' }
         } catch { Write-Warning "Drive agreement report unavailable: $_" }

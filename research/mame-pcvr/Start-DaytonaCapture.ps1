@@ -11,7 +11,8 @@ try {
     $terminal=Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 1
     $linkReport=@(Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 4)
     $links=$linkReport[0]
-    $agreement=Get-Content -LiteralPath (Join-Path $cap 'drive-agreement.txt') -TotalCount 1
+    $driveEvidence=@(Get-Content -LiteralPath (Join-Path $cap 'drive-agreement.txt') -TotalCount 4)
+    $agreement=$driveEvidence[0]
     $tail=(Get-Content -LiteralPath (Join-Path $cap 'drive-timeline.tsv') -Tail 1) -split '\s+'
     Write-Host "Drive: $terminal / $agreement. Camera links: $links"
     if ($tail.Count -ne 7 -or $terminal -cne 'status=EXIT_RECORDED' -or $links -cne 'status=MATCHED_MARKERS' -or $agreement -cne 'status=AGREES_TERMINAL_METADATA' -or [int64]$tail[1] -lt 119) {
@@ -42,6 +43,15 @@ try {
     if ($lastSec -lt 90) {
         throw "No late camera observation (last camera second $lastSec; need 90 or later). Keep this capture and stay in cockpit to 120 s."
     }
+    if ($driveEvidence.Count -ne 3 -or
+        $driveEvidence[2] -cnotmatch '\Aexit_segment_io=(0|[1-9][0-9]{0,5})\t(0|[1-9][0-9]{0,5})\z') {
+        throw 'Drive-board I/O report unavailable. Keep this capture for diagnosis.'
+    }
+    $reads=[int]$Matches[1]; $writes=[int]$Matches[2]
+    if (!$reads -or !$writes) {
+        throw "Incomplete drive-board I/O (reads=$reads writes=$writes). Camera links are saved. Keep this capture for diagnosis."
+    }
+    Write-Host "Drive-board I/O in final clock segment: reads=$reads writes=$writes (not force or physical input)."
     Write-Host "Linked capture saved (last drive second $($tail[1]), last camera second $lastSec). Keep: $cap"
     exit 0
 } catch {
