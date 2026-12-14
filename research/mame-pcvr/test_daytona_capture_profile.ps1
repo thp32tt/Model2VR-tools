@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location -LiteralPath $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Test-DaytonaPostflightFile','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Test-DaytonaPostflightFile','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Select-DaytonaDriveEvidence','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -538,6 +538,22 @@ try {
     # Agreement requires a unique, strict checker summary and native report.
     $native=[pscustomobject]@{Status='EXIT_RECORDED';Rows=3}
     $summary=@("version`t4","rows`t3","segments`t1","termination`tEXIT_RECORDED")
+    # Skip command details in the summary only. Never repair malformed
+    # metadata, drop a duplicate, or change marker or callback ordering.
+    $detail="command_occurrence_callback`t1`t42"
+    $meta=@("rows`t3","segments`t1","termination`tEXIT_RECORDED")
+    $extra=@("capture_exit_board_io`t1`t0","capture_exit_camera`t61`t0`t5","COMMAND_other","other`tcommand_detail")
+    $keep=$meta+$stateReport+$extra
+    $full=(@($detail)*128)+$meta+@($detail)+$stateReport+@($detail)+$extra+@($detail)
+    $brief=@(Select-DaytonaDriveEvidence $full)
+    if (![string]::Equals(($brief -join "`n"),($keep -join "`n"),[StringComparison]::Ordinal) -or
+        (Compare-DaytonaCameraDriveLinks $linkCamera $brief) -cne 'MATCHED_MARKERS') { throw 'Drive summary changed retained evidence' }
+    foreach ($duplicate in @("rows`t3","rows`t03","termination`t","termination`tEXIT_RECORDED")) {
+        if ((Compare-DaytonaDriveEvidence $native @(Select-DaytonaDriveEvidence ($full+@($duplicate)))) -cne 'UNKNOWN') { throw 'Duplicate terminal field hidden' }
+    }
+    foreach ($duplicate in @("version`t6","capture_camera_marker`t61`t0`t5","capture_marker_step`t61`tX")) {
+        if ((Compare-DaytonaCameraDriveLinks $linkCamera @(Select-DaytonaDriveEvidence ($full+@($duplicate)))) -cne 'UNKNOWN') { throw 'Duplicate link field hidden' }
+    }
     if ((Compare-DaytonaDriveEvidence $native $summary) -cne 'AGREES_TERMINAL_METADATA') { throw 'Matching terminal metadata rejected' }
     if ((Compare-DaytonaDriveEvidence $native ($summary+@("rows`t3"))) -cne 'UNKNOWN') { throw 'Duplicate structural row count admitted' }
     if ((Compare-DaytonaDriveEvidence $null $summary) -cne 'UNKNOWN') { throw 'Missing native report admitted' }

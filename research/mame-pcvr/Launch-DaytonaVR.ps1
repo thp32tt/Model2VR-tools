@@ -363,6 +363,12 @@ function Get-DaytonaDriveTerminal([string]$Log,[string]$LogStatus) {
     } catch { return $null }
     finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
+# After saving the full report, skip the high-volume command tables in
+# repeated summary checks. Keep all other rows, even malformed duplicates,
+# in their original order for validation by the existing consumers.
+function Select-DaytonaDriveEvidence([object[]]$Report) {
+    $Report -cnotmatch '\Acommand_'
+}
 # Cross-check only the metadata emitted by a successful structural checker.
 # An error/partial prefix is not a completed capture even if row counts agree.
 function Compare-DaytonaDriveEvidence($Native,[object[]]$Report) {
@@ -965,6 +971,7 @@ try {
                 if ($driveExit -eq 0) {
                     $driveReport | ForEach-Object { $_.ToString() } |
                         Set-Content -LiteralPath (Join-Path $CaptureDirectory 'drive-check.txt') -Encoding UTF8 -ErrorAction Stop
+                    $driveReport=@(Select-DaytonaDriveEvidence $driveReport)
                     $driveAgreement=Compare-DaytonaDriveEvidence $driveTerminal $driveReport
                     $validatedDriveReport=$driveReport
                     Write-Host 'Drive trace structural report saved; inspect termination and raw observations. No torque inferred.'
