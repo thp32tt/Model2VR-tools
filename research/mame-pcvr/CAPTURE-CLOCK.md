@@ -37,6 +37,17 @@ from structural linkage. Keep partial runs. These checks do not certify
 uninterrupted camera coverage, cockpit identity, calibrated geometry, or
 any particular parse rate.
 
+For a complete v6 join, the launcher also compares the number of camera
+lifecycle changes between successive markers. Each reset or postload and
+each change of the paused state restarts camera sampling; repeated pause
+notifications do not. The first linked sample is the anchor, not an
+assumption that recording started in epoch one. The ordinary --inspect
+report is unchanged; --inspect-linked adds the per-parse steps. An
+EPOCH_MISMATCH means the two traces contradict each other despite matching
+IDs and times. Keep both files. No linked callback state or automatic
+majority-run report is promoted for that case. Partial and legacy links
+retain their original meaning; this is not a test of physical continuity.
+
 The desktop BAT additionally checks that the drive board has at least one
 recorded read and one recorded write in that final clock segment. Camera
 markers, terminal exit, cabinet input and port callbacks are not bus I/O.

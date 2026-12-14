@@ -242,8 +242,26 @@ function Compare-DaytonaCameraDriveLinks([object[]]$Camera,[object[]]$Drive) {
         if (!$index.ContainsKey($id) -or $index[$id] -cne $seen[$id]) { return 'MISMATCH' }
     }
     if ($m -eq 0) { return 'NO_MARKERS' }
-    if ($m -eq $n) { return 'MATCHED_MARKERS' }
-    return 'PARTIAL_MARKERS'
+    if ($m -ne $n) { return 'PARTIAL_MARKERS' }
+    if ($versions[0] -ceq "version`t6") {
+        # Only a complete one-to-one join has identical adjacent sample
+        # pairs. A matching timestamp can straddle a reset or a pause.
+        $steps=@($Camera | Where-Object { $_.ToString().StartsWith("capture_parse_step`t",[StringComparison]::Ordinal) })
+        $events=@($Drive | Where-Object { $_.ToString().StartsWith("capture_marker_step`t",[StringComparison]::Ordinal) })
+        if ($steps.Count -ne $n -or $events.Count -ne $n) { return 'UNKNOWN' }
+        $prior=[long]0
+        for ($i=0;$i -lt $n;$i++) {
+            $a=[regex]::Match($steps[$i],'\Acapture_parse_step\t([1-9][0-9]{0,9})\t(0|[1-9][0-9]{0,18})\z')
+            $b=[regex]::Match($events[$i],'\Acapture_marker_step\t([1-9][0-9]{0,9})\t(0|[1-9][0-9]{0,5}|PAUSED)\z')
+            if (!$a.Success -or !$b.Success -or $a.Groups[1].Value -cne $b.Groups[1].Value) { return 'UNKNOWN' }
+            $id=[long]$a.Groups[1].Value
+            if ($id -le $prior -or !$index.ContainsKey($id) -or
+                ($i -eq 0 -and $a.Groups[2].Value -cne '0')) { return 'UNKNOWN' }
+            $prior=$id
+            if ($a.Groups[2].Value -cne $b.Groups[2].Value) { return 'EPOCH_MISMATCH' }
+        }
+    }
+    return 'MATCHED_MARKERS'
 }
 # An exact camera join alone cannot tell whether the drive board ran.
 # Keep this separate from camera status and never infer force or wheel input.
@@ -975,17 +993,23 @@ try {
                 'scope=native_exit_report_only_not_trace_integrity_or_hmd_pass') |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-terminal.txt') -Encoding UTF8 -ErrorAction Stop
         } catch { Write-Warning "Camera terminal report unavailable: $_" }
-        $cameraReport=@(Write-CaptureReport $cameraCheck @('--inspect',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt') -ReturnLines)
+        $inspect=if ($validatedDriveReport -ccontains "version`t6") { '--inspect-linked' } else { '--inspect' }
+        $cameraReport=@(Write-CaptureReport $cameraCheck @($inspect,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-check.txt') -ReturnLines)
         try {
             $cameraAgreement=Compare-DaytonaCameraEvidence $cameraTerminal $cameraReport
             @("status=$cameraAgreement",'scope=native_vs_structural_metadata_only_not_hmd_pass') |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-agreement.txt') -Encoding UTF8 -ErrorAction Stop
             if ($cameraAgreement -ceq 'MISMATCH') { Write-Warning 'Native camera report disagrees with structural trace; preserve both.' }
         } catch { Write-Warning "Camera agreement report unavailable: $_" }
+        $linkStatus='UNKNOWN'
         try {
             $linkStatus=Compare-DaytonaCameraDriveLinks $cameraReport $validatedDriveReport
             $exitCamera=Get-DaytonaExitCamera $linkStatus $validatedDriveReport
-            @("status=$linkStatus",'scope=same_launch_structural_parse_and_timestamp_only_not_hardware_pass',
+            $scope='same_launch_structural_parse_and_timestamp_only_not_hardware_pass'
+            if ($inspect -ceq '--inspect-linked' -and $linkStatus -cin @('MATCHED_MARKERS','EPOCH_MISMATCH')) {
+                $scope='same_launch_parse_time_and_v6_lifecycle_only_not_hardware_pass'
+            }
+            @("status=$linkStatus","scope=$scope",
                 "exit_segment_camera=$exitCamera") |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-links.txt') -Encoding UTF8 -ErrorAction Stop
             $stateLines=@(Get-DaytonaLinkedDriveState $linkStatus $validatedDriveReport)
@@ -993,10 +1017,11 @@ try {
                 'state_fields=parse,marker_row,observed_key_count',
                 'value_fields=parse,kind,channel,row,drive_epoch,sec,atto,value,source') + $stateLines |
                 Set-Content -LiteralPath (Join-Path $CaptureDirectory 'camera-drive-state.txt') -Encoding UTF8 -ErrorAction Stop
+            if ($linkStatus -ceq 'EPOCH_MISMATCH') { Write-Warning 'Camera epochs disagree with drive lifecycle events. Keep both traces; majority runs withheld.' }
             if ($linkStatus -ceq 'MISMATCH') { Write-Warning 'Camera and drive marker timestamps or parse IDs disagree; preserve both.' }
         } catch { Write-Warning "Camera-drive link report unavailable: $_" }
         Write-CaptureReport $cameraCheck @('--candidates',$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-candidates.txt')
-        if ($cameraReport -ccontains "capture_native_epochs`t1") {
+        if ($linkStatus -cne 'EPOCH_MISMATCH' -and $cameraReport -ccontains "capture_native_epochs`t1") {
             Write-CaptureReport $cameraCheck @('--majority-runs',$cameraTrace,[string]$CameraSampleParses) $cameraTrace (Join-Path $CaptureDirectory 'camera-majority-runs.txt')
         }
         if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {

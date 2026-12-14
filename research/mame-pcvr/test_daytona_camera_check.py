@@ -143,6 +143,13 @@ with tempfile.TemporaryDirectory() as tmp:
     listing = cli("--inspect", trace)
     assert b"capture_records\t3\ncapture_last_parse\t3\ncapture_native_epochs\t1\n" in listing
     assert b"capture_parse\t1\t1\t2\ncapture_parse\t2\t1\t3\ncapture_parse\t3\t0\t0\n" in listing
+    # Optional additive transition evidence. Do not change ordinary reports.
+    assert b"capture_parse_step\t" not in listing
+    steps = [line for line in cli("--inspect-linked", trace).splitlines()
+             if line.startswith(b"capture_parse_step\t")]
+    assert steps == [b"capture_parse_step\t1\t0", b"capture_parse_step\t2\t0", b"capture_parse_step\t3\t2"]
+    trace.write_bytes(v2.encode())
+    assert b"capture_parse_step\t" not in cli("--inspect-linked", trace)
     trace.write_bytes((v3 + later + reset[:-1]).encode())
     assert not cli("--inspect", trace, expected=1)
     trace.write_bytes(raw.encode())

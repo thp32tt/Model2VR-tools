@@ -437,6 +437,21 @@ try {
     # wheel. Versions 4 through 6 carry the same parse/time marker fields.
     foreach ($version in @("version`t4","version`t5","version`t6")) {
         $linkDrive=@($version,"capture_camera_markers`t2","capture_camera_marker`t1`t3`t4","capture_camera_marker`t61`t0`t5")
+        if ($version -ceq "version`t6") {
+            $parseSteps=@("capture_parse_step`t1`t0","capture_parse_step`t61`t2")
+            $markSteps=@("capture_marker_step`t1`t0","capture_marker_step`t61`t2")
+            if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'UNKNOWN') { throw 'Missing v6 lifecycle evidence admitted' }
+            foreach ($change in @('0','1','3','PAUSED')) {
+                $bad=$linkDrive+@($markSteps[0],"capture_marker_step`t61`t$change")
+                if ((Compare-DaytonaCameraDriveLinks ($linkCamera+$parseSteps) $bad) -cne 'EPOCH_MISMATCH') { throw 'Impossible camera lifecycle admitted' }
+            }
+            $linkDrive+=$markSteps
+            foreach ($badStep in @("capture_parse_step`t1`t2","capture_parse_step`t60`t2","capture_parse_step`t61`t02")) {
+                if ((Compare-DaytonaCameraDriveLinks ($linkCamera+@($parseSteps[0],$badStep)) $linkDrive) -cne 'UNKNOWN') { throw 'Malformed camera step admitted' }
+            }
+            $linkCamera+=$parseSteps
+            if ((Compare-DaytonaCameraDriveLinks $linkCamera ($linkDrive+$markSteps[1])) -cne 'UNKNOWN') { throw 'Duplicate step admitted' }
+        }
         if ((Compare-DaytonaCameraDriveLinks $linkCamera $linkDrive) -cne 'MATCHED_MARKERS') { throw 'Exact camera links rejected' }
         if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t1","capture_camera_marker`t61`t0`t5")) -cne 'PARTIAL_MARKERS') { throw 'Partial camera links mislabeled' }
         if ((Compare-DaytonaCameraDriveLinks $linkCamera @($version,"capture_camera_markers`t0")) -cne 'NO_MARKERS') { throw 'Missing marker evidence mislabeled' }
@@ -454,7 +469,7 @@ try {
         $derived=@(Get-DaytonaLinkedDriveState $linked $stateReport)
         if ($derived.Count -ne 3 -or $derived[1] -cne $stateReport[$stateReport.Count-2]) { throw 'Linked callback evidence changed' }
     }
-    foreach ($unlinked in @('MISMATCH','NO_MARKERS','UNKNOWN')) {
+    foreach ($unlinked in @('MISMATCH','EPOCH_MISMATCH','NO_MARKERS','UNKNOWN')) {
         if (@(Get-DaytonaLinkedDriveState $unlinked $stateReport).Count -ne 0) { throw 'Unlinked callback evidence exported' }
     }
     # Drive terminal report distinguishes a real early exit from a trace
@@ -544,6 +559,9 @@ for ($i=1;$i -le $n;$i++) {
     $sec=if ($i -eq $n -and $final -ge 0) { $final } else { 29+$i }
     $camera+="capture_parse`t$i`t$sec`t0"
     $drive+="capture_camera_marker`t$i`t$sec`t0"
+    $camera+="capture_parse_step`t$i`t0"
+    $step=if ($wrapperCase.Count -gt 7 -and $i -eq $n) { $wrapperCase[7] } else { 0 }
+    $drive+="capture_marker_step`t$i`t$step"
 }
 if ($final -eq -1) { $drive+="capture_exit_camera`tNONE" }
 elseif ($final -ge 0) { $drive+="capture_exit_camera`t$n`t$final`t0" }
@@ -577,6 +595,7 @@ $exitCamera=Get-DaytonaExitCamera $links $drive
         @('SEALED_PREFIX',90,90,120,1,119,"6`t0"),
         @('SEALED_PREFIX',90,90,120,1,119,'UNKNOWN'),
         @('SEALED_PREFIX',90,90,120,0,119,"1`t1"),
+        @('SEALED_PREFIX',90,90,120,1,119,"1`t1",1),
         @('SEALED_PREFIX',90,90,120,0)
     )) {
         $global:LASTEXITCODE=$null

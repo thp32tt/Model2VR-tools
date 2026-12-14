@@ -90,6 +90,8 @@ struct CameraCallbackState {
     unsigned parse;
     std::uint64_t marker_row;
     std::map<CallbackKey,Observation> last;
+    unsigned camera_steps;
+    bool camera_paused;
 };
 bool CameraCallbackKind(char kind) noexcept {
     return kind=='C'||kind=='P'||kind=='O'||kind=='T'||kind=='A';
@@ -134,6 +136,8 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::vector<CameraCallbackState> camera_states;
     if(camera_parse)Require(version>=4,"timeline has no observed camera markers");
     unsigned last_camera_parse=0;
+    unsigned camera_steps=0;
+    bool camera_paused=false;
     // 256 command bytes x bounded original callback keys; no per-command
     // unbounded history. 256 is an explicit UNKNOWN sentinel, not a byte.
     constexpr unsigned unknown_command=256;
@@ -300,11 +304,22 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
             else if(kind=='G'){for(unsigned i=0;i<4;++i)latest_callbacks.erase({'A',i});}
             else if(CameraCallbackKind(kind))latest_callbacks.insert_or_assign({kind,channel},observation);
         }
+        // The native probe resets sampling on each reset/postload and on
+        // actual changes of the pause flag, not repeated notifications or
+        // selected-wheel G fences. Count only steps between recorded parses.
+        if(version>=6&&kind=='L'){
+            if(boundary)++camera_steps;
+            else if(channel<=1&&camera_paused!=(channel==0)){
+                camera_paused=channel==0;
+                ++camera_steps;
+            }
+        }
         if(kind=='V'){
             Require(channel>last_camera_parse&&camera.size()<600,"invalid camera marker order or count");
             last_camera_parse=channel;
             camera.push_back(observation);
-            camera_states.push_back({channel,id,latest_callbacks});
+            camera_states.push_back({channel,id,latest_callbacks,camera_states.empty()?0u:camera_steps,camera_paused});
+            camera_steps=0;
         }
         // All L events, not merely clock rewinds, close association.
         // Same-tick ordering is the recorded sequence; raw bus writes are
@@ -635,6 +650,11 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         // segment. Only reset/postload create drive-clock segments; pause
         // callback fences and camera epochs are not the same measurement.
         if(version>=6){
+            for(const auto& state:camera_states){
+                std::cout<<"capture_marker_step\t"<<state.parse<<'\t';
+                if(state.camera_paused)std::cout<<"PAUSED\n";
+                else std::cout<<state.camera_steps<<'\n';
+            }
             std::cout<<"capture_exit_board_io\t";
             if(exit)std::cout<<board_reads<<'\t'<<board_writes<<'\n';
             else std::cout<<"UNKNOWN\n";

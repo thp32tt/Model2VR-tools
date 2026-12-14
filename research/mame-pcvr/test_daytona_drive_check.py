@@ -467,6 +467,22 @@ with tempfile.TemporaryDirectory() as tmp:
             reset=(sec,6,'L',boundary)
             assert exit_camera(late,reset,done)==[b"NONE"]
             assert exit_camera(late,reset,(sec,7,'V',234),done)==[b"234",str(sec).encode(),b"7"]
+    # Compare only changes from one V marker to the next. The initial
+    # camera epoch is unknown, duplicate pause/resume calls are idempotent,
+    # and G fences the selected cabinet rather than camera observations.
+    def camera_steps(*events):
+        contents = "M2DRIVETIMELINE6\tdaytona\n" + "".join(
+            f"{i}\t119\t6\t{kind}\t{channel}\t0\t{2 if kind=='G' else 0}\n"
+            for i,(kind,channel) in enumerate(events,1))
+        return [r.split(b"\t")[1:] for r in run(contents).splitlines()
+                if r.startswith(b"capture_marker_step\t")]
+    pause,resume,reset,postload,terminal = [('L', i) for i in range(5)]
+    v_7,v_8,v_15,v_19 = [('V',i) for i in (7,8,15,19)]
+    assert camera_steps(reset,postload,v_7,reset,postload,v_8,('G',1),v_15,pause,pause,reset,resume,resume,v_19,terminal)==[
+        [b"7",b"0"],[b"8",b"2"],[b"15",b"0"],[b"19",b"3"]]
+    assert camera_steps(v_7,pause,v_8)==[[b"7",b"0"],[b"8",b"PAUSED"]]
+    assert camera_steps(v_7,reset,postload,terminal)==[[b"7",b"0"]]
+    assert b"capture_marker_step\t" not in run(v4)
     # Same-launch camera markers and the exit record do not constitute
     # actual Z80 bus access. Count real R/W rows only, in the exit clock.
     def exit_io(events):
