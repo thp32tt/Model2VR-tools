@@ -6,6 +6,15 @@ matching ROM ZIPs, or press Enter for the package's roms directory. There
 is no ROM download and no change to the machine's execution policy. The
 batch starts the PowerShell launcher in a separate process.
 
+If the packaged desktop BAT reaches the ROM audit and MAME returns a
+failure code, look beside the BAT for the new **daytona-rom-audit-*.txt**
+named on screen. The report includes the package revision, audit exit
+code and up to 32 recognized filename/status/device findings, not the
+ROM path, full console log or any ROM data. Zero recognized entries is
+not a pass. This is a preflight failure, not a game session: no capture
+folder is created. If saving fails, copy the on-screen audit before
+closing. Verification-only runs do not create this report.
+
 Enter cockpit early and let MAME exit normally at game time 120 s. Camera
 and drive recording start at 30 s, using every 60th eligible parse for the
 camera, not a fixed wall-clock sampling rate. Preserve the capture-* folder

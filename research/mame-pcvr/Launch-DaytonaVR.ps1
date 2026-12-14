@@ -37,6 +37,29 @@ function Get-DaytonaNativeExit([string]$Operation) {
     if ($null -eq $global:LASTEXITCODE) { throw "Native $Operation did not supply an exit code." }
     return [int]$global:LASTEXITCODE
 }
+# ROM verification happens before any session folder exists. Keep at most
+# 32 recognized diagnostics plus one overflow indicator, never full native
+# output, absolute paths, checksums, command lines or environment values.
+function Add-DaytonaRomFinding($Rows,[string]$Line) {
+    if ($Rows.Count -ge 33 -or $Line.Length -gt 512) { return }
+    $m=[regex]::Match($Line,'\Adaytona[ \t]*:[ \t]*([A-Za-z0-9][A-Za-z0-9._+-]{0,95})[ \t]+\([0-9]{1,10} bytes\)[ \t]+-[ \t]+(NOT FOUND|INCORRECT CHECKSUM|INCORRECT LENGTH|WRONG LENGTH)(?: \(([A-Za-z0-9_]{1,32})\))?\z')
+    if (!$m.Success) { return }
+    $finding=$m.Groups[1].Value+"`t"+$m.Groups[2].Value
+    if ($m.Groups[3].Success) { $finding+="`t"+$m.Groups[3].Value }
+    $Rows.Add($finding)
+}
+function Write-DaytonaAuditFailure([string]$Path,[string]$Revision,[int]$Code,$Rows) {
+    if (!$Code -or $Revision -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Invalid audit failure metadata.' }
+    $count=[Math]::Min(32,$Rows.Count)
+    $body="schema=DAYTONA_ROM_AUDIT1`nintegration_sha=$Revision`nnative_exit=$Code`n"
+    $body+="scope=rom_audit_only_no_game_started`ntruncated=$([int]($Rows.Count -gt 32))`n"
+    for ($i=0; $i -lt $count; ++$i) { $body+='finding='+$Rows[$i]+"`n" }
+    $bytes=[Text.Encoding]::ASCII.GetBytes($body)
+    if ($bytes.Length -ge 8192) { throw 'Audit summary too large.' }
+    $stream=[IO.File]::Open($Path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush() }
+    finally { $stream.Dispose() }
+}
 # ASCII candidate IDs avoid console code-page corruption at discovery.
 function Convert-DaytonaWheelIdHex([string]$Hex) {
     if ($Hex -cnotmatch '\A(?:[0-9a-fA-F]{2}){1,1024}\z') { throw 'Invalid wheel candidate hex; expected 1-1024 complete bytes.' }
@@ -729,9 +752,30 @@ function Set-TestEnv([string]$Name,[AllowNull()][string]$Value) {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     foreach ($name in $managed) { Set-TestEnv $name $null }
-    $global:LASTEXITCODE=$null
-    & $exe -verifyroms daytona -rompath $roms
-    $auditExit=Get-DaytonaNativeExit 'ROM audit'
+    $saveAudit=$RequirePackage -and !$VerifyOnly -and $Mode -eq 'Capture' -and $CaptureDirectory
+    $findings=[Collections.Generic.List[string]]::new()
+    $previousPreference=$ErrorActionPreference
+    try {
+        # Drain both streams. Windows PowerShell represents diagnostic
+        # stderr as error records; the actual native exit decides the audit.
+        $ErrorActionPreference='Continue'
+        $global:LASTEXITCODE=$null
+        & $exe -verifyroms daytona -rompath $roms 2>&1 | ForEach-Object {
+            $line=$_.ToString()
+            if ($saveAudit) { Add-DaytonaRomFinding $findings $line }
+            $line
+        }
+        $auditExit=Get-DaytonaNativeExit 'ROM audit'
+    } finally { $ErrorActionPreference=$previousPreference }
+    if ($saveAudit -and $auditExit -ne 0) {
+        try {
+            $auditPath=Join-Path $PSScriptRoot ('daytona-rom-audit-'+[guid]::NewGuid().ToString('N')+'.txt')
+            Write-DaytonaAuditFailure $auditPath $package.Revision $auditExit $findings
+            Write-Host "ROM audit report: $auditPath"
+        } catch {
+            Write-Warning 'Could not save the ROM audit report. Copy the audit message above before closing.'
+        }
+    }
     if ($auditExit -eq 2) {
         throw "Daytona ROM audit: the daytona set is missing, incomplete or incorrect (MAME exit 2). Check the MAME audit output above. Pass the folder containing your own original daytona ROM set to -RomPath: $roms. No game or VR session started."
     }

@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location -LiteralPath $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -32,6 +32,31 @@ try {
         if (!$rejected) { throw 'Invalid candidate hex admitted' }
     }
     if ((Convert-DaytonaWheelIdHex ('61'*1024)).Length -ne 1024) { throw 'Valid candidate identity limit rejected' }
+    # Only bounded, recognized audit facts survive an early launch failure.
+    $auditPath=Join-Path $root 'audit [test] & !.txt'
+    $known=([string]'d')*40
+    $rows=[Collections.Generic.List[string]]::new()
+    foreach ($raw in @('daytona : epr-14869.25 (65536 bytes) - NOT FOUND (model1io)',
+            'daytona : c:\PRIVATE\stuff (1 bytes) - NOT FOUND (user)',
+            'daytona : x.rom (1 bytes) - NOT FOUND (user) PRIVATE',
+            'daytona : cart.rom (45 bytes) - INCORRECT CHECKSUM',
+            'daytona : .. (111 bytes) - NOT FOUND',
+            ('daytona : '+('PRIVATE'*200)+' (9 bytes) - NOT FOUND'))) {
+        Add-DaytonaRomFinding $rows $raw
+    }
+    Write-DaytonaAuditFailure $auditPath $known 2 $rows
+    $first=[IO.File]::ReadAllText($auditPath)
+    if ($rows.Count -ne 2 -or !$first.Contains('epr-14869.25') -or !$first.Contains('model1io') -or
+        !$first.Contains('INCORRECT CHECKSUM') -or $first.Contains('PRIVATE') -or !$first.Contains('native_exit=2')) { throw 'Audit findings lost or over-collected' }
+    $rejected=$false
+    try { Write-DaytonaAuditFailure $auditPath $known 7 $rows } catch { $rejected=$true }
+    if (!$rejected -or [IO.File]::ReadAllText($auditPath) -cne $first) { throw 'Existing ROM failure report modified' }
+    1..100 | ForEach-Object { Add-DaytonaRomFinding $rows "daytona : epr-$_.25 (65536 bytes) - NOT FOUND (model1io)" }
+    $large=Join-Path $root 'bounded-audit.txt'
+    Write-DaytonaAuditFailure $large $known 2 $rows
+    $contents=[IO.File]::ReadAllText($large)
+    if ($rows.Count -ne 33 -or !$contents.Contains('truncated=1') -or $contents.Length -ge 8192 -or
+        [regex]::Matches($contents,'finding=').Count -ne 32) { throw 'ROM failure report limit failed' }
     # Actual Windows native exit propagation plus missing-result fail closed.
     $global:LASTEXITCODE=$null
     $rejected=$false
