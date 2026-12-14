@@ -433,6 +433,33 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_bytes(raw + b" " * (4096-len(raw)))
     run("--tune-response", source, tuned, "1", "1", "1", ok=False)
     assert not tuned.exists()
+    # Dropping a single newline after the exponents must never silently
+    # drop a rearm condition or neutral mapping when the profile is tuned.
+    probe, edited, again = root / "tune.tsv", root / "edited.txt", root / "again.txt"
+    gears = samples + [row(6,(0,60000,-60000),4), row(7,(0,60000,-60000),8)]
+    switches = esamples.copy()
+    switches[1] = row(2,(0,60000,-60000),16,5)  # Restore the explicit neutral press.
+    for flag, binding, observations in (
+        ("pedals_release_rearm", args, samples), ("steering_center_rearm", args, samples),
+        ("paddle_release_rearm", pargs, samples), ("shifter_neutral_rearm", eargs, switches),
+        ("hpattern_release_neutral", hargs, gears),
+    ):
+        probe.write_text(header + "".join(observations))
+        run(probe, edited, *binding, "--response-curve", 1, 1, 1, "--" + flag.replace("_", "-"))
+        valid = edited.read_bytes()
+        run("--tune-response", edited, tuned, 2, 2, 0.5)
+        run("--tune-response", tuned, again, 2, 2, 0.5)
+        assert again.read_bytes() == tuned.read_bytes() == valid.replace(b"response_curve 1 1 1", b"response_curve 2 2 0.5")
+        run("--compare-response", probe, edited, tuned)
+        assert run("--check-rearm", probe, edited) == run("--check-rearm", probe, tuned)
+        tuned.unlink()
+        again.unlink()
+        joined = valid.replace(b"1\n" + flag.encode(), b"1" + flag.encode())
+        assert len(joined) == len(valid) - 1
+        edited.write_bytes(joined)
+        run("--tune-response", edited, tuned, 1, 1, 1, ok=False)
+        assert edited.read_bytes() == joined and not tuned.exists()
+        edited.unlink()
     native_raw = b"40 120 200 1 220 40 32 224 deadzone 0 0 0 response_curve 2 2 0.5"
     source.write_bytes(native_raw)
     run("--tune-native-response", source, tuned, "1", "1", "1")

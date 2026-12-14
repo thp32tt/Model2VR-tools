@@ -388,7 +388,7 @@ double Deadzone(const std::string& text){
 double ResponseExponent(const std::string& text){
     std::istringstream in(text);in.imbue(std::locale::classic());double value{};
     Require(bool(in>>value)&&DaytonaValidResponse(value),"response exponent must be in 0.5..2");
-    in>>std::ws;Require(in.eof(),"invalid response exponent");return value;
+    in>>std::ws;Require(in.eof(),"invalid response exponent; separate values and options with whitespace");return value;
 }
 std::string Build(const Trace& t,const std::array<std::string,15>& args,
                   const std::optional<std::array<double,3>>& deadzones,bool release_neutral,
@@ -578,6 +578,9 @@ std::string TuneResponse(const std::filesystem::path& source,bool native,const s
                 const auto value=data.find_first_not_of(ws,finish);
                 Require(value!=std::string::npos,"missing response exponent");
                 finish=data.find_first_of(ws,value);
+                // Formatted extraction may accept e.g. "1pedals_release_rearm".
+                // Require a complete number before replacing this whole token.
+                (void)ResponseExponent(data.substr(value,finish==std::string::npos?finish:finish-value));
             }
             data.replace(pos,finish==std::string::npos?finish:finish-pos,option.str());
             replaced=true;break;
