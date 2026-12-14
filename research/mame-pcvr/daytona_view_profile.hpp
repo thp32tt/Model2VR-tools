@@ -122,6 +122,16 @@ inline bool ValidateBridgeCalibration(const DaytonaBridgeCalibration& c){
 inline bool DaytonaHasOrigin(const DaytonaBridgeCalibration& c) noexcept {
     return c.origin_source[0]!=0||c.origin_source[1]!=0||c.origin_source[2]!=0;
 }
+// Formatted numeric extraction may stop mid-token at a second decimal
+// point or a sign. Require actual whitespace between camera fields so
+// a lost separator cannot invent a different, still finite focus or axis.
+template<class T> bool DaytonaReadCameraField(std::istream& in,T& value){
+    if(!(in>>value))return false;
+    if(in.eof())return true;
+    const auto next=in.peek();
+    return next==std::char_traits<char>::eof()||
+        std::isspace(std::char_traits<char>::to_char_type(next),std::locale::classic());
+}
 // Same parser for the packaged validator and the real MAME Windows main.
 // Valid structure does NOT establish actual camera axes or metric scale.
 inline bool ReadDaytonaBridgeCalibration(const std::filesystem::path& path,DaytonaBridgeCalibration& out) noexcept {
@@ -132,17 +142,18 @@ inline bool ReadDaytonaBridgeCalibration(const std::filesystem::path& path,Dayto
         f.imbue(std::locale::classic());
         DaytonaBridgeCalibration c{};c.size=sizeof(c);c.version=DAYTONA_BRIDGE_CALIBRATION_VERSION;
         auto& p=c.base;p.size=sizeof(p);p.version=DAYTONA_BRIDGE_VERSION;
-        if(!(f>>p.window))return false;
-        for(auto& v:p.viewport)if(!(f>>v))return false;
-        for(auto& v:p.center)if(!(f>>v))return false;
-        for(auto& v:p.focus)if(!(f>>v))return false;
-        for(auto& v:p.axes)if(!(f>>v))return false;
-        if(!(f>>p.units_per_m>>p.near_m>>p.far_m))return false;
+        if(!DaytonaReadCameraField(f,p.window))return false;
+        for(auto& v:p.viewport)if(!DaytonaReadCameraField(f,v))return false;
+        for(auto& v:p.center)if(!DaytonaReadCameraField(f,v))return false;
+        for(auto& v:p.focus)if(!DaytonaReadCameraField(f,v))return false;
+        for(auto& v:p.axes)if(!DaytonaReadCameraField(f,v))return false;
+        if(!DaytonaReadCameraField(f,p.units_per_m)||!DaytonaReadCameraField(f,p.near_m)||
+           !DaytonaReadCameraField(f,p.far_m))return false;
         f>>std::ws;
         if(!f.eof()){
             std::string key;
             if(!(f>>key)||key!="origin_source")return false;
-            for(auto& v:c.origin_source)if(!(f>>v))return false;
+            for(auto& v:c.origin_source)if(!DaytonaReadCameraField(f,v))return false;
             f>>std::ws;
         }
         if(!f.eof()||!ValidateBridgeCalibration(c))return false;

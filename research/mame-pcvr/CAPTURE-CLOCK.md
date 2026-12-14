@@ -67,6 +67,12 @@ nor certifies any unsampled frames. Offline syntax:
 DaytonaCameraCheck --majority-runs camera.tsv 60 (use the actual sampling
 interval for a non-default capture).
 
+Keep the original camera.tsv and use the checker-generated profile rather
+than retyping focus values. Trace and profile fields require whitespace
+between numbers: a missing separator between two decimals can otherwise
+look like a different vertical focus. A rejected trace is not a camera
+measurement. Preserve the original instead of guessing the missing value.
+
 - selected_polygons counts the object's polygons only in fully matched
   records. A mixed key contributes zero for that record.
 - scene_polygons_on_matches counts all scene polygons on those same

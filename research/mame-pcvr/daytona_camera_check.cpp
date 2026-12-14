@@ -13,7 +13,7 @@ namespace {
 void Require(bool ok,const char* reason){if(!ok)throw std::runtime_error(reason);}
 template<class... T> bool ReadFields(const std::string& line,T&... values){
     std::istringstream in(line);in.imbue(std::locale::classic());
-    if(!(in>>...>>values))return false;
+    if(!(DaytonaReadCameraField(in,values)&&...))return false;
     in>>std::ws;return in.eof();
 }
 struct Group {

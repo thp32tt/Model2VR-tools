@@ -19,6 +19,16 @@ with tempfile.TemporaryDirectory() as tmp:
     run(valid.encode(), 0)
     run((valid + "\r\n").encode(), 0)
     run((valid + "\norigin_source .25 -2 3\n").encode(), 0)
+    # Formatted extraction alone can consume a prefix of a glued token
+    # (e.g. 249.999939249.999939 -> two positive but different focuses).
+    # The native bridge uses this same profile parser, including origin.
+    run(b"1  -1\t0 496 384 248 192 2.5e+2 2.5e+2 +1 2 -3 1 1e-2 100\r\norigin_source 0 -3 +4", 0)
+    for fused in (valid.replace("200 200", "249.999939249.999939"),
+                  valid.replace("2 -3", "2-3"),
+                  valid.replace("1 .01", "1+.01"),
+                  valid + "origin_source 1 2 3",
+                  valid + "\norigin_source 0-3 0"):
+        run(fused.encode(), 1)
     for suffix in ("origin_source 1 2", "origin_source 1 2 3 extra", "origin_source nan 0 0",
                    "origin_source 1e13 0 0", "origin_source 0 0 0 origin_source 0 0 0"):
         run((valid + "\n" + suffix).encode(), 1)
@@ -217,6 +227,22 @@ with tempfile.TemporaryDirectory() as tmp:
         sparse = f"G\t1\t-1\t128\t496\t512\t248\t{290 if mixed else 316}\t1\t280\t280\t3\t9\t1\t1\t-1\t1\t-1\t1\n"
         return (f"BEGIN\t{pid}\t{sec}\t0\t2\t{weight+3}\t{epoch}\n" +
                 (sparse + dense if flip else dense + sparse) + f"END\t{pid}\n")
+    # A single lost separator must not invent an asymmetric camera key.
+    # Also validate the unselected epoch before printing or building.
+    separated = "M2CAMERA3\tdaytona\n" + obs(1, 1) + obs(61, 0, epoch=3)
+    cross = root / "not-created.txt"
+    for lhs, rhs in (("249.999939\t249.999939", "249.999939249.999939"),
+                     ("1\t-1\t128", "1-1\t128"), ("-2\t2", "-2+2")):
+        bad_row = separated.rsplit(lhs, 1)
+        assert len(bad_row) == 2
+        trace.write_bytes(rhs.join(bad_row).encode())
+        assert not cli("--inspect", trace, expected=1)
+        assert not cli("--candidates", trace, "--epoch", 1, expected=1)
+        assert not cli("--majority-runs", trace, 60, expected=1)
+        assert not cli("--build", trace, 1, 1, 1, 2, -3, 1, .01, 100, cross, expected=1)
+        assert not cross.exists()
+    trace.write_bytes(separated.replace("\t-2\t2", "  -2e+0\t2e+0").replace("\n", "\r\n").encode())
+    assert b"capture_records\t2\n" in cli("--inspect", trace)
     spans = ("M2CAMERA3\tdaytona\n" + obs(1, 1, flip=True) + obs(61, 2) +
              obs(121, 3, focus="250") + obs(181, 4, weight=3) +
              obs(241, 5) + obs(301, 6, mixed=True) + obs(361, 7) +
