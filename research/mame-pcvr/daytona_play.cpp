@@ -233,6 +233,7 @@ public:
         Handle process(pi.hProcess),thread(pi.hThread);write.close();
         // Drain native stdout/stderr even when logging is off or capped. Never
         // wait for EOF from a grandchild process after the game has exited.
+        SessionReceipt receipt;
         std::array<char,16384> data{};bool observed=false;std::string last;
         ULONGLONG next=0;bool pipeOpen=true;DWORD state=WAIT_TIMEOUT;
         do{
@@ -245,6 +246,7 @@ public:
                 if(!ReadFile(read.get(),data.data(),std::min(ready,static_cast<DWORD>(data.size())),&received,nullptr)||!received){
                     pipeOpen=false;break;
                 }
+                if(!audit&&c.vr)receipt.feed({data.data(),received});
                 log.write({data.data(),received});
             }
             if(!audit&&state==WAIT_TIMEOUT&&GetTickCount64()>=next){
@@ -263,7 +265,7 @@ public:
         DWORD code=0;
         require(GetExitCodeProcess(process.get(),&code)!=0,"No native exit code.");
         if(!audit&&!observed)log.write("MAME window size unobserved.\n");
-        if(!audit&&c.vr)log.write("Desktop fallback is possible. Check actual headset projection; exit is not VR proof.\n");
+        if(!audit&&c.vr)log.write(receipt.summary(code));
         log.write(std::string(audit?"ROM audit":"Game")+" exit="+std::to_string(code)+"\n");
         return code>255?1:static_cast<int>(code);
     }

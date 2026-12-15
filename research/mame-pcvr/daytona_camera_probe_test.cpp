@@ -12,6 +12,14 @@ int main(){
     const std::array<int,4> view{0,0,495,383};
     const std::array<int,2> center{248,192};
     GeometrySource src;src.kind=GeometryKind::Object;src.focus_x=240;src.focus_y=250;
+    // Only a corroborating lamp mask at screen delivery; never calibration.
+    for(unsigned data=0;data<256;++data){
+        std::array<int,6> lamps{};
+        for(unsigned i=0;i<6;++i)lamps[i]=(data>>(2+i))&1;
+        CHECK(DaytonaCabinetViewLampMask(lamps)==int((data>>3)&15));
+        lamps[1+data%4]=data%2?2:-1;
+        CHECK(DaytonaCabinetViewLampMask(lamps)==-1);
+    }
     // Observe actual list slots, not capture order or a similar focus.
     // Two source groups have identical center/window and close but distinct
     // focus. The first source polygon is entirely clipped, and the accepted
@@ -38,13 +46,14 @@ int main(){
         camera.ProjectedRaster(1,poly,0);
         poly.model2vr_source=other;poly.v[2].p[0]=-1;
         camera.ProjectedRaster(0,poly,0);
-        CHECK(camera.FinishRaster(screen,1,20)&&!camera.RasterActive());
-        CHECK(!camera.BeginRaster(1,true,0,0,1)&&!camera.FinishRaster(screen,1,20));
+        CHECK(camera.FinishRaster(screen,1,20,4)&&!camera.RasterActive());
+        CHECK(!camera.BeginRaster(1,true,0,0,1)&&!camera.FinishRaster(screen,1,20,4));
         std::rewind(screen);char row[320]{};
         for(const char* expected:{
             "DaytonaVR camera raster: parse=1 frame=20 group=1 preclip=2 retained=1 projected=1 corners=3 positive_z=1 origin=244,312\n",
             "DaytonaVR camera raster: parse=1 frame=20 group=2 preclip=1 retained=1 projected=1 corners=3 positive_z=0 origin=244,312\n",
-            "DaytonaVR camera raster end: parse=1 frame=20 status=COMPLETE groups=2\n"})
+            "DaytonaVR camera raster end: parse=1 frame=20 status=COMPLETE groups=2\n",
+            "DaytonaVR cabinet lamps: epoch=1 parse=1 frame=20 vr_mask=4 cockpit=UNVERIFIED\n"})
             CHECK(std::fgets(row,sizeof(row),screen)&&!std::strcmp(row,expected));
         CHECK(!std::fgets(row,sizeof(row),screen));
         // No false partial group counts on skipped, mismatched, missing, out
@@ -55,7 +64,7 @@ int main(){
         };
         auto bad=[&](unsigned id,bool skip=false){
             auto* sink=std::tmpfile();if(!sink)return false;
-            const bool ok=camera.FinishRaster(sink,id,21);
+            const bool ok=camera.FinishRaster(sink,id,21,2);
             std::rewind(sink);
             const auto expected="DaytonaVR camera raster end: parse="+std::to_string(id)+
                 " frame=21 status="+(skip?"BYPASSED":"INVALID")+" groups=0\n";

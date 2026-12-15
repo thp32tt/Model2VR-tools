@@ -323,7 +323,7 @@ def patch_video(original):
         '\t\tif (daytona_admission.camera_parse) {\n'
         '\t\t\tconst auto t = machine().scheduler().daytona_capture_time();\n'
         '\t\t\tmodel2vr_mame::WriteDaytonaCameraScreenLink(stderr, daytona_admission, screen.frame_number(), t.seconds(), t.attoseconds(), model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_scene_published, daytona_forwarded);\n'
-        '\t\t\tmodel2vr_mame::DaytonaCameraObservations().FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number());\n'
+        '\t\t\tmodel2vr_mame::DaytonaCameraObservations().FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number(), model2vr_mame::DaytonaCabinetViewLampMask(m_lamps));\n'
         '\t\t}\n\t}').encode()
 def patch_header(original):
     s=instrument_header(original).decode()

@@ -60,7 +60,7 @@ ordered('TakeAdmission(daytona_screen_epoch);',
         'BeginRaster(daytona_admission.camera_parse, !m_render_test_mode && !m_render_done, m_crtc_xoffset, m_crtc_yoffset, m_raster->poly_list_index);',
         'render_polygons(bitmap, cliprect, model2vr_trace);',
         'WriteDaytonaCameraScreenLink(stderr, daytona_admission,',
-        'FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number());')
+        'FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number(), model2vr_mame::DaytonaCabinetViewLampMask(m_lamps));')
 for code in (video,driver):
     for i,line in enumerate(code.splitlines()):
         if any(call in line for call in ('RecordDaytonaDriveLifecycle(', 'RecordDaytonaCameraMarker(',

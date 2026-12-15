@@ -52,6 +52,112 @@ inline std::optional<Mode> supported(const Mode& need,const std::vector<Mode>& m
     }
     return best;
 }
+// Bounded in-memory summary consumed only from this game's native pipe.
+// Never infer HMD delivery from session creation, menu or process status.
+class SessionReceipt {
+    struct Extent {
+        std::uint64_t w=0,h=0;
+        std::string text()const{return std::to_string(w)+"x"+std::to_string(h);}
+        bool operator==(const Extent& other)const{return w==other.w&&h==other.h;}
+    };
+    using Counts=std::array<std::uint64_t,3>;
+    Counts first_{},last_{};
+    Extent eyes_[2]{};
+    unsigned count_=0;
+    bool invalid_=false,targets_=false,producer_=false,scene_=false,stopped_=false;
+    std::array<char,2048> line_{};
+    std::size_t used_=0;
+    static bool take(std::string_view& s,std::string_view prefix)noexcept {
+        if(s.substr(0,prefix.size())!=prefix)return false;
+        s.remove_prefix(prefix.size());return true;
+    }
+    static bool number(std::string_view& s,std::uint64_t& n)noexcept {
+        const auto length=s.find_first_not_of("0123456789");
+        const auto k=length==s.npos?s.size():length;
+        if(!k||k>18||(k>1&&s.front()=='0'))return false;
+        n=0;for(char c:s.substr(0,k))n=n*10+unsigned(c-'0');
+        s.remove_prefix(k);return true;
+    }
+    static bool extent(std::string_view& s,Extent& d)noexcept {
+        return number(s,d.w)&&d.w&&d.w<=UINT32_MAX&&take(s,"x")&&number(s,d.h)&&d.h&&d.h<=UINT32_MAX;
+    }
+    static bool counters(std::string_view s,Counts& c)noexcept {
+        return take(s,"; projection_frames=")&&number(s,c[0])&&take(s," menu_only_frames=")&&number(s,c[1])&&
+               take(s," empty_frames=")&&number(s,c[2])&&s=="; physical display UNTESTED by software counters";
+    }
+    static bool target(std::string_view s,unsigned index,Extent& actual)noexcept {
+        Extent requested;
+        std::uint64_t eye=0;
+        if(!number(s,eye)||eye!=index||!take(s," requested=")||!extent(s,requested)||
+           !take(s," effective=")||!extent(s,actual)||actual.w>4096||actual.h>4096||
+           actual.w>requested.w||actual.h>requested.h)return false;
+        const bool same=requested==actual;
+        if(!take(s,same?" policy=runtime-recommended":" policy=uniform-cap"))return false;
+        const auto a=requested.w*actual.h,b=requested.h*actual.w;
+        return (a>=b?a-b:b-a)<=std::max(requested.w,requested.h)/2&&
+               s==" samples=1; swapchain verified, not stream resolution";
+    }
+    bool accept(std::string_view s)noexcept {
+        if(!s.empty()&&s.back()=='\r')s.remove_suffix(1);
+        if(!take(s,"DaytonaVR: "))return true;
+        if(s.find("desktop only")!=s.npos||s.find("renderer stopped or failed")!=s.npos)return false;
+        for(auto prefix:{"XR frame error","XR exit request failed","XR exit deadline exceeded",
+                         "OpenXR instance loss","OpenXR session loss","OpenXR event loss",
+                         "menu-only XR startup","menu-only OpenXR session"})
+            if(take(s,prefix))return false;
+        if(take(s,"OpenXR render eye=")){
+            if(count_>=2||stopped_||!target(s,count_,eyes_[count_]))return false;
+            ++count_;return true;
+        }
+        if(take(s,"D3D11 eye targets=")){
+            std::uint64_t fmt=0;Extent left,right;
+            if(targets_||stopped_||count_!=2||!extent(s,left)||!take(s," / ")||!extent(s,right)||
+               !(eyes_[0]==left)||!(eyes_[1]==right)||!take(s,"; DXGI format=")||!number(s,fmt)||
+               (fmt!=28&&fmt!=29)||s!="; session created, projection not yet verified")return false;
+            targets_=true;return true;
+        }
+        if(s=="renderer ready; live scene producer subscribed (physical XR unverified)"){
+            producer_=targets_&&!stopped_;return producer_;
+        }
+        if(s=="XR session not ready; live capture suspended, desktop continues"){
+            producer_=scene_=false;return true;
+        }
+        if(s=="SCENE: BOTH EYES READY; software evidence only"){
+            scene_=producer_&&!stopped_;return scene_;
+        }
+        if(take(s,"XR first stereo projection submitted"))
+            return !stopped_&&producer_&&scene_&&!first_[0]&&counters(s,first_)&&first_[0]==1;
+        if(take(s,"XR stopped")){
+            if(stopped_||!targets_||!counters(s,last_)||bool(first_[0])!=bool(last_[0]))return false;
+            for(unsigned i=0;i<3;++i)if(last_[i]<first_[i])return false;
+            stopped_=true;
+        }
+        return true;
+    }
+public:
+    void feed(std::string_view input)noexcept {
+        if(invalid_)return;
+        for(char ch:input){
+            if(ch=='\n'){
+                if(!accept({line_.data(),used_})){invalid_=true;return;}
+                used_=0;
+            }else{
+                if(!ch||used_==line_.size()){invalid_=true;return;}
+                line_[used_++]=ch;
+            }
+        }
+    }
+    std::string summary(unsigned code)const {
+        if(code||invalid_||used_||!stopped_)
+            return "XR game projection unconfirmed. Check OpenXR runtime and calibration. Headset display unverified.\n";
+        if(!last_[0])return "No game projection reported. Menu and desktop output do not count as stereo gameplay.\n";
+        return "XR software submissions="+std::to_string(last_[0])+"; menu="+std::to_string(last_[1])+
+               "; empty="+std::to_string(last_[2])+"; eyes="+eyes_[0].text()+" / "+eyes_[1].text()+
+               ". Headset display unverified.\n";
+    }
+};
+
+
 struct Choice {
     bool vr=false,wheel=false,log=false;
     std::optional<Mode> exclusive;

@@ -10,6 +10,20 @@
 #include <locale>
 #include <sstream>
 namespace model2vr_mame {
+// mame0289 model2_state::lamp_output_w maps output bits 2..7 to
+// lamp[0..5]. Daytona VR1..4 lamps are bits 3..6. Read only resolved
+// output values (not input ports). One or more lamps may be lit during
+// service/attract; they do not identify a valid cockpit or metric scale.
+template<class Lamps>
+inline int DaytonaCabinetViewLampMask(const Lamps& lamps) noexcept {
+    int mask=0;
+    for(unsigned i=0;i<4;++i){
+        const int value=lamps[i+1];
+        if(value!=0&&value!=1)return -1;
+        mask|=value<<i;
+    }
+    return mask;
+}
 // Strict bounded decimal option parser; malformed settings disable the
 // optional diagnostic rather than silently changing its sampling window.
 inline int DaytonaCameraOption(const char* value,int fallback,int min,int max) noexcept {
@@ -231,7 +245,7 @@ public:
     // Emit only aggregate metadata, never individual vertices or assets.
     // COMPLETE means all retained slots reached projection exactly once;
     // it does not prove coverage, cockpit identity, stereo or HMD delivery.
-    bool FinishRaster(std::FILE* out,std::uint64_t id,std::uint64_t frame) noexcept {
+    bool FinishRaster(std::FILE* out,std::uint64_t id,std::uint64_t frame,int lamps=-1) noexcept {
         if(!id||id!=sealed_parse_||active_||raster_state_==RasterState::Idle)return false;
         bool complete=RasterActive();
         for(unsigned i=0;i<size_;++i)
@@ -247,8 +261,12 @@ public:
                 parse_id,screen_frame,i+1,key.polys,count.retained,count.projected,count.corners,count.positive_z,
                 static_cast<long long>(raster_x_)+key.center[0],384LL-key.center[1]+raster_y_)<0)return false;
         }
-        return std::fprintf(out,"DaytonaVR camera raster end: parse=%llu frame=%llu status=%s groups=%u\n",
-            parse_id,screen_frame,status,complete?size_:0)>=0;
+        if(std::fprintf(out,"DaytonaVR camera raster end: parse=%llu frame=%llu status=%s groups=%u\n",
+            parse_id,screen_frame,status,complete?size_:0)<0)return false;
+        if(complete&&lamps>=0&&lamps<=15)
+            return std::fprintf(out,"DaytonaVR cabinet lamps: epoch=%lld parse=%llu frame=%llu vr_mask=%d cockpit=UNVERIFIED\n",
+                static_cast<long long>(epoch_),parse_id,screen_frame,lamps)>=0;
+        return true;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
         if(!active_||!complete||!size_||sec<start_seconds_||atto<0||atto>=1000000000000000000LL||

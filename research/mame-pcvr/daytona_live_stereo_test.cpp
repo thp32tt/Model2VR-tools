@@ -208,6 +208,42 @@ int main(){
         split.polygons.insert(split.polygons.begin(),distant_polygon);
         CHECK(!BuildLiveStereo(split,profile,eyes,guarded,nullptr,{},&failure));
         CHECK(failure==DaytonaStereoBuildFailure::OutsideFov);
+        // A triangle off a diagonal corner can evade every independent
+        // plane test. No valid eye may be inferred from that triangle.
+        for(int sx:{-1,1})for(int sy:{-1,1})for(unsigned e=0;e<2;++e){
+            auto corner=packet.triangles[0];
+            corner.vertices[0].clip[e]={sx*.9f,sy*1.2f,.5f,1};
+            corner.vertices[1].clip[e]={sx*1.2f,sy*.9f,.5f,1};
+            corner.vertices[2].clip[e]={sx*1.3f,sy*1.4f,.5f,1};
+            CHECK(!detail::MayIntersectDaytonaFov(corner,e));
+            corner.vertices[0].clip[e]={sx*.75f,sy*1.25f,.5f,1};
+            corner.vertices[1].clip[e]={sx*1.25f,sy*.75f,.5f,1};
+            CHECK(detail::MayIntersectDaytonaFov(corner,e)); // tangent
+            corner.vertices[0].clip[e]={sx*.4f,sy*1.25f,.5f,1};
+            CHECK(detail::MayIntersectDaytonaFov(corner,e)); // actual crossing
+            // Projected XY in bounds only outside of the near depth plane.
+            corner.vertices[0].clip[e]={0,0,-.5f,1};
+            corner.vertices[1].clip[e]={sx*2.f,sy*.5f,.1f,1};
+            corner.vertices[2].clip[e]={sx*2.f,-sy*.5f,.1f,1};
+            CHECK(detail::MaySurviveDepthClip(corner,e));
+            CHECK(!detail::MayIntersectDaytonaFov(corner,e));
+            corner.vertices[0].clip[e][2]=-.05f;
+            CHECK(detail::MayIntersectDaytonaFov(corner,e));
+        }
+        {
+            auto unseen=*source;
+            auto& face=unseen.polygons[0];
+            face.corners=3;
+            face.vertices[0].x=180;face.vertices[0].y=240;
+            face.vertices[1].x=240;face.vertices[1].y=180;
+            face.vertices[2].x=260;face.vertices[2].y=280;
+            const auto saved=guarded.triangles[0].vertices[0];
+            CHECK(!BuildLiveStereo(unseen,profile,eyes,guarded,nullptr,{},&failure));
+            CHECK(failure==DaytonaStereoBuildFailure::OutsideFov);
+            for(unsigned e=0;e<2;++e)CHECK(saved.clip[e]==guarded.triangles[0].vertices[0].clip[e]);
+            face.vertices[0].y=100;
+            CHECK(BuildLiveStereo(unseen,profile,eyes,guarded));
+        }
         auto edge=packet.triangles[0];
         for(auto& v:edge.vertices)v.clip[0]={1,1,0.5f,1};
         CHECK(detail::MayIntersectDaytonaFov(edge,0));

@@ -5,6 +5,7 @@
 #include "stereo_packet.hpp"
 #include <algorithm>
 #include <functional>
+#include <limits>
 namespace model2vr_mame {
 struct DaytonaEye {
     std::array<double,3> position_m{};
@@ -96,19 +97,60 @@ inline bool MaySurviveDepthClip(const Triangle& t,unsigned eye) noexcept {
     }
     return front&&near_ok&&far_ok;
 }
-// Direct3D clip-space side planes, before the perspective divide.
-// Only reject trivial exclusions: strict all-three on ONE side, same
-// triangle and eye. Spanning triangles need no interior vertex. Passing
-// this test does not assert pixel visibility, coverage or calibration.
+// Admission only. A corner outside two planes may survive the six
+// individual plane tests yet have no intersection with the clip prism.
+// Do not edit the submitted vertices, assume coverage, or divide by w.
+// This slow path is reached only before each eye has found a candidate.
 inline bool MayIntersectDaytonaFov(const Triangle& t,unsigned eye) noexcept {
-    unsigned common=15;
-    for(const auto& v:t.vertices){
-        const auto& c=v.clip[eye];
+    unsigned common=63,any=0;
+    for(const auto& vertex:t.vertices){
+        const auto& c=vertex.clip[eye];
         const unsigned outside=(c[0]<-c[3]?1u:0u)|(c[0]>c[3]?2u:0u)|
-            (c[1]<-c[3]?4u:0u)|(c[1]>c[3]?8u:0u);
-        common&=outside;
+            (c[1]<-c[3]?4u:0u)|(c[1]>c[3]?8u:0u)|(c[2]<0?16u:0u)|(c[2]>c[3]?32u:0u);
+        if(!outside&&c[3]>0)return true;
+        common&=outside;any|=outside;
     }
-    return !common;
+    if(common)return false;
+    using Point=std::array<double,4>;
+    // A triangle clipped by six half spaces needs at most nine vertices.
+    // Keep slack for duplicates and conservatively retain uncertain edges.
+    Point a[12],b[12];Point* in=a;Point* out=b;
+    double scale=0;
+    for(unsigned i=0;i<3;++i)for(unsigned k=0;k<4;++k){
+        in[i][k]=t.vertices[i].clip[eye][k];
+        scale=std::max(scale,std::abs(in[i][k]));
+    }
+    const double margin=scale*64*std::numeric_limits<double>::epsilon();
+    unsigned n=3;
+    for(unsigned plane=0;plane<6;++plane){
+        // The untouched half spaces contain the whole convex hull.
+        if(!(any&(1u<<plane)))continue;
+        const auto distance=[&](const Point& p){
+            const double value=p[plane/2];
+            return (plane==4?value:p[3]+((plane&1)?-value:value))+margin;
+        };
+        unsigned used=0;
+        unsigned prev=n-1;
+        double start=distance(in[prev]);
+        for(unsigned i=0;i<n;++i){
+            const double end=distance(in[i]);
+            if((start<0)!=(end<0)){
+                if(used>=12)return true;
+                const double t0=start/(start-end);
+                for(unsigned k=0;k<4;++k)
+                    out[used][k]=in[prev][k]+t0*(in[i][k]-in[prev][k]);
+                ++used;
+            }
+            if(end>=0){
+                if(used>=12)return true;
+                out[used++]=in[i];
+            }
+            prev=i;start=end;
+        }
+        if(!used)return false;
+        n=used;std::swap(in,out);
+    }
+    return true;
 }
 template<class Packet,class BindPayload>
 bool BuildDaytonaStereoPacket(const LiveScene& s,const DaytonaViewProfile& p,

@@ -93,7 +93,7 @@ struct BoardAudit {
     std::array<Observation,19> buf{};
     unsigned size=0,pins=0,linked=0,transition=0,unknown=0,broken=0;
     unsigned family1=0,family2=0,unexpected=0;
-    Observation command{},prior{},generation{},steer{},matched{};
+    Observation command{},prior{},generation{},steer{},latched{},matched{};
     static bool Recent(const Observation& a,const Observation& b,std::int64_t limit){
         return a.id&&a.cabinet_epoch==b.cabinet_epoch&&Offset(a,b)<EmulatedOffset{0,limit};
     }
@@ -117,7 +117,7 @@ struct BoardAudit {
         all.Add(adc);
         // A0 is a separate callback. This checks observed agreement in
         // the final selected generation, never substitutes for GUID proof.
-        if(generation.id&&Recent(steer,pin,40000000000000000LL)&&steer.value==adc){
+        if(generation.id&&latched.id<buf[0].id&&Recent(latched,pin,40000000000000000LL)&&latched.value==adc){
             selected.Add(adc);matched=pin;
         }
         const auto& current=buf[14];
@@ -138,7 +138,7 @@ struct BoardAudit {
     void Add(const Observation& o){
         if(o.kind=='V')return;
         if(o.kind=='G'||o.kind=='L'){
-            size=0;prior={};command={};
+            size=0;prior={};command={};latched={};
             if(o.kind=='L'&&o.channel==4){
                 if(!matched.id||matched.epoch!=o.epoch||Offset(matched,o)>=EmulatedOffset{0,40000000000000000LL})selected={};
                 return;
@@ -152,7 +152,12 @@ struct BoardAudit {
             return;
         }
         if(o.kind=='C'){command=o;size=0;return;}
-        if(o.kind=='W'&&o.channel==128)size=0;
+        if(o.kind=='W'&&o.channel==128){
+            // The MSM6253 latches at the address write, before the eight
+            // shifts. A later A0 callback is evidence for a future scan,
+            // not for this one (even at the same emulated timestamp).
+            size=0;latched=steer;
+        }
         if(size<buf.size()&&(size||(o.kind=='W'&&o.channel==128)))buf[size++]=o;
         else size=0;
         if(o.kind=='O'&&o.channel==70){

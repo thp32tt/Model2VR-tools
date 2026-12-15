@@ -33,7 +33,70 @@ bool refuses(std::string s){try{parseManifest(s);return false;}catch(const std::
 }
 // Windows CI only: run this *test binary* as a mock child in a throwaway
 // package, not the staged game. Export no bypass in DaytonaPlay itself.
+void testSessionReceipt(){
+    // All counters are local software-only fixtures, never HMD evidence.
+    std::vector<std::string> rows{
+        "DaytonaVR: OpenXR render eye=0 requested=5120x3200 effective=4096x2560 policy=uniform-cap samples=1; swapchain verified, not stream resolution",
+        "DaytonaVR: OpenXR render eye=1 requested=2496x2688 effective=2496x2688 policy=runtime-recommended samples=1; swapchain verified, not stream resolution",
+        "DaytonaVR: D3D11 eye targets=4096x2560 / 2496x2688; DXGI format=28; session created, projection not yet verified",
+        "DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)",
+        "DaytonaVR: SCENE: BOTH EYES READY; software evidence only",
+        "DaytonaVR: XR first stereo projection submitted; projection_frames=1 menu_only_frames=2 empty_frames=4; physical display UNTESTED by software counters",
+        "DaytonaVR: XR stopped; projection_frames=82 menu_only_frames=7 empty_frames=11; physical display UNTESTED by software counters"
+    };
+    auto serialize=[](const auto& r){
+        std::string out;
+        for(auto& line:r)out+=line+"\r\n";
+        return out;
+    };
+    auto test=[](const std::string& input,std::size_t split=0,int rc=0){
+        SessionReceipt receipt;
+        receipt.feed(std::string_view(input).substr(0,split));
+        receipt.feed(std::string_view(input).substr(split));
+        return receipt.summary(rc);
+    };
+    const auto good=serialize(rows);
+    constexpr const char* ok="XR software submissions=82; menu=7; empty=11; eyes=4096x2560 / 2496x2688. Headset display unverified.\n";
+    for(std::size_t i=0;i<=good.size();++i)CHECK(test(good,i)==ok);
+    SessionReceipt singles;
+    for(auto c:good)singles.feed(std::string_view(&c,1));
+    CHECK(singles.summary(0)==ok);
+    CHECK(test("Unrelated\n"+good)==ok);
+    CHECK(test(good,7,3)!=ok);
+    for(std::size_t i=0;i<rows.size();++i){
+        auto bad=rows;bad.erase(bad.begin()+i);
+        CHECK(test(serialize(bad))!=ok);
+        bad=rows;bad.insert(bad.begin()+i,rows[i]);
+        if(i!=3&&i!=4)CHECK(test(serialize(bad))!=ok);
+    }
+    auto replace=[&](std::string a,std::string b){
+        auto broken=good;const auto at=broken.find(a);CHECK(at!=std::string::npos);
+        broken.replace(at,a.size(),b);CHECK(test(broken)!=ok);
+    };
+    replace("stopped; projection_frames=82","stopped; projection_frames=0");
+    replace("stopped; projection_frames=82","stopped; projection_frames=88888888888888888888888");
+    replace("submitted; projection_frames=1","submitted; projection_frames=3");
+    replace("menu_only_frames=7","menu_only_frames=1");
+    replace("empty_frames=11","empty_frames=3");
+    replace("eye=1","eye=2");replace("eye=0","eye=1");
+    replace("targets=4096","targets=3840");replace("effective=4096","effective=4095");
+    replace("uniform-cap","runtime-recommended");
+    replace("eye=0 requested=5120","eye=0 requested=4120");
+    replace("BOTH EYES READY","OUTSIDE FOV");
+    replace("DaytonaVR: SCENE:", "DaytonaVR: XR session not ready; live capture suspended, desktop continues\nDaytonaVR: SCENE:");
+    CHECK(test(good.substr(0,good.size()-1))!=ok);
+    CHECK(test(good+"DaytonaVR: XR frame error\n")!=ok);
+    CHECK(test(good+"DaytonaVR: XR stopped; corrupt\n")!=ok);
+    CHECK(test(good+std::string(5000,'x')+"\n")!=ok);
+    CHECK(test("").find("unconfirmed")!=std::string::npos);
+    auto menu=rows;menu.resize(3);
+    menu.push_back("DaytonaVR: XR stopped; projection_frames=0 menu_only_frames=99 empty_frames=8; physical display UNTESTED by software counters");
+    CHECK(test(serialize(menu)).find("No game projection")!=std::string::npos);
+    std::cout<<"PASS native session receipt: "<<(good.size()+1)<<" pipe splits, partial, asymmetric, menu-only and refusal checks\n";
+}
+
 int main(int argc,char** argv){
+    if(argc==1)testSessionReceipt();
     if(argc>1){
         auto exists=[](const char* key){return std::getenv(key)!=nullptr;};
         std::vector<std::string> tokens(argv+1,argv+argc);

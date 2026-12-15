@@ -528,6 +528,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 if variant=='changed':scan[14]=('R',39,83,0)
                 if variant=='D1':scan[3]=('R',128,2,0)
                 if variant=='cross':body[-1]=('A',0,32,2)
+                if variant.startswith("post-latch-") and variant!="post-latch-newer":
+                    # An A0 after W80 cannot identify the ADC value already
+                    # latched. It can precede the first read, land mid-byte,
+                    # or arrive between the last read and W46.
+                    offset=int(variant[11:])
+                    assert 1<=offset<=17
+                    scan.insert(offset,body.pop())
+                if variant=='post-latch-newer':
+                    scan.insert(2,('A',0,64,2))
             body.extend(scan)
         body.append(('L',4,0,0))
         return f'M2DRIVETIMELINE{version}\tdaytona\n'+''.join(
@@ -546,4 +555,16 @@ with tempfile.TemporaryDirectory() as tmp:
     for fault in ('no-p','changed'):
         out=run(board(variant=fault))
         assert b'board_path_totals\t3\t2\t0\t1\t0' not in out
+    # v5/v6 permit additional cabinet callbacks within a serialized scan.
+    # The ADC audit must bind the A0 observation at W80, not at O46.
+    for v in (5,6):
+        bad=[]
+        for offset in range(1,18):
+            if offset in (11,13,16): continue  # synchronous output echoes are atomic
+            out=run(board(variant='post-latch-'+str(offset),version=v))
+            if b'board_selected_adc\t5\t3\t32\t224\t1\tBOTH_SIDES' in out: bad.append(offset)
+            assert b'board_adc_serial\t3\t3\t32\t224\tBOTH_SIDES' in out
+        newer=run(board(variant='post-latch-newer',version=v))
+        assert not bad,(v,bad)
+        assert b'board_selected_adc\t5\t3\t32\t224\t1\tBOTH_SIDES' in newer
     run(board()[:-1],1)
