@@ -42,7 +42,43 @@ def patch_dinput(original):
         raise ValueError("Expected exact MAME 0.289 input_dinput.cpp")
     s=original.decode("utf-8")
     s=replace_once(s,'#include "input_dinput.h"',
-        '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"')
+        '#include "input_dinput.h"\n#include "../../../mame/sega/daytona_selected_wheel.hpp"\n#include "../../../mame/sega/daytona_dinput_effect.hpp"')
+    # The stock joystick callback sets axis mode, then add_device configures
+    # deadzone/range. Bind after both and before the first poll. Never grant
+    # a physical takeover from an environment variable or an unknown command.
+    marker="class joystick_input_dinput : public dinput_module"
+    s=replace_once(s,marker,r"""struct daytona_window
+{
+    HWND operator()() const
+    {
+#if defined(OSD_WINDOWS)
+        auto const &windows = osd_common_t::window_list();
+        if (windows.empty()) return nullptr;
+        auto const &window = dynamic_cast<win_window_info &>(*windows.front());
+        return window.attached_mode() ? nullptr : window.platform_window();
+#else
+        return nullptr;
+#endif
+    }
+};
+using daytona_joystick = model2vr_mame::DaytonaSelectedJoystick<dinput_joystick_device, daytona_window>;
+static bool daytona_before_retry(dinput_device const &device)
+{
+    auto const *joystick = dynamic_cast<daytona_joystick const *>(&device);
+    return !joystick || joystick->BeforeDaytonaRetry();
+}
+
+"""+marker)
+    s=replace_once(s,"create_device<dinput_joystick_device>(", "create_device<daytona_joystick>(")
+    s=replace_once(s,"\t\t\tadd_device(DEVICE_CLASS_JOYSTICK, std::move(devinfo));",
+        "\t\t{\n"
+        "\t\t\tauto &added = add_device(DEVICE_CLASS_JOYSTICK, std::move(devinfo));\n"
+        "\t\t\tif (model2vr_mame::DaytonaPathEnv(\"DAYTONAVR_WHEEL_PROBE\"))\n"
+        "\t\t\t\tadded.AuditDaytonaInput(model2vr_mame::SelectedDaytonaWheel(), instance->guidInstance, instance->guidProduct);\n"
+        "\t\t\tauto const reason = added.BindDaytona(model2vr_mame::SelectedDaytonaWheel(), instance->guidInstance, false);\n"
+        "\t\t\tif (reason == model2vr_mame::DaytonaLeaseReason::Unqualified)\n"
+        '\t\t\t\tosd_printf_verbose("DaytonaVR FFB lease: BLOCKED_UNVERIFIED_BOARD_AND_POLARITY; no cooperative-level change; output=OFF\\n");\n'
+        "\t\t}")
     # Only the joystick module owns selected wheel input.
     s=replace_once(s,"class joystick_input_dinput : public dinput_module\n{\npublic:",
         "class joystick_input_dinput : public dinput_module\n{\npublic:\n"
@@ -62,6 +98,7 @@ def patch_dinput(original):
     s=replace_once(s,"\t\tresult = m_device->Acquire();",
         "\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
         "\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t\tif (!daytona_before_retry(*this)) return result;\n"
         "\t\tresult = m_device->Acquire();")
     # Poll and immediate-state retrieval can lose foreground acquisition
     # independently. Preserve the original shared helper for native/probe-only
@@ -76,6 +113,7 @@ def patch_dinput(original):
         "\t\t{\n"
         "\t\t\tmodel2vr_mame::SelectedDaytonaWheel().Lost(id());\n"
         "\t\t\tmodel2vr_mame::DaytonaWheelProbeState().Lost(id());\n"
+        "\t\t\tif (!daytona_before_retry(*this)) return result;\n"
         "\t\t\t(void)m_device->Acquire(); // Keep the original GetDeviceState failure; a later poll must prove recovery.\n"
         "\t\t}\n\t}")
     s=replace_once(s,"void dinput_joystick_device::reset()\n{",
@@ -97,7 +135,7 @@ def patch_dinput(original):
         "\t// poll the device first")
     segment=replace_once(segment,"\t\t}\n\t}\n}\n\n",
         "\t\t}\n"
-        "\t\tauto &selected = model2vr_mame::SelectedDaytonaWheel();\n"
+        "\t\tconst model2vr_mame::DaytonaSelectedPollSource selected{model2vr_mame::SelectedDaytonaWheel(),this};\n"
         "\t\tauto &probe = model2vr_mame::DaytonaWheelProbeState();\n"
         "\t\tif (selected.Matches(id()) || probe.Matches(id())) {\n"
         "\t\t\tconst auto &js=m_joystick.state;\n"
@@ -302,7 +340,7 @@ def patch_header(original):
     s=replace_once(s,"\tu8 m_gearsel = 0;",
         "\tu8 m_gearsel = 0;\n\tu8 m_daytona_paddle_previous = 0x60;\n\tu64 m_daytona_wheel_generation = 0;")
     s=replace_once(s,"\tvoid daytona_output_w(u8 data);",
-        "\tu8 daytona_steer_r();\n\tu8 daytona_accel_r();\n\tu8 daytona_brake_r();\n\tvoid daytona_output_w(u8 data);")
+        "\tioport_value daytona_drive_steering_r();\n\tu8 daytona_steer_r();\n\tu8 daytona_accel_r();\n\tu8 daytona_brake_r();\n\tvoid daytona_output_w(u8 data);")
     return replace_once(s,"\tvoid driveio_port_w(u8 data);",
         "\tvoid driveio_port_w(u8 data);\n"
         "\ttemplate <unsigned Channel> void daytona_drive_output(u8 data);\n"
@@ -335,6 +373,7 @@ def patch_driver(original):
     s=replace_once(s,"void model2_state::machine_reset()\n{",
         "void model2_state::daytona_wheel_pause()\n{\n"
         "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
+        "\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Pause,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(true);\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(true);\n"
@@ -343,6 +382,7 @@ def patch_driver(original):
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::daytona_wheel_resume()\n{\n"
         "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
+        "\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Resume,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().SetSuspended(false);\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().SetSuspended(false);\n"
@@ -351,8 +391,10 @@ def patch_driver(original):
         "\tm_daytona_paddle_previous = 0x60;\n}\n\n"
         "void model2_state::daytona_wheel_exit()\n{\n"
         "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
+        "\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Exit,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().Finish();\n"
+        "\tmodel2vr_mame::SelectedDaytonaWheel().ReportBoardAudit();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().Finish();\n"
         "\tmodel2vr_mame::DaytonaWheelProbeState().SetSuspended(true);\n"
         "\tdaytona_scene_exit();\n"
@@ -360,6 +402,7 @@ def patch_driver(original):
         "\tmodel2vr_mame::FinishDaytonaWheelProbe();\n}\n\n"
         "void model2_state::daytona_wheel_postload()\n{\n"
         "\tconst auto t=machine().scheduler().daytona_capture_time();\n"
+        "\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
         "\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Postload,t.seconds(),t.attoseconds());\n"
         "\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\tmodel2vr_mame::SelectedDaytonaWheel().ResetGear();\n"
@@ -368,6 +411,7 @@ def patch_driver(original):
         "void model2_state::machine_reset()\n{\n"
         "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
+        "\t\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
         "\t\tmodel2vr_mame::RecordDaytonaDriveLifecycle(model2vr_mame::DaytonaDriveLifecycle::Reset,t.seconds(),t.attoseconds());\n"
         "\t\tmodel2vr_mame::DaytonaCommittedGear().Clear();\n"
         "\t\tm_gearsel = 0;\n\t\tm_daytona_paddle_previous = 0x60;\n"
@@ -428,7 +472,24 @@ def patch_driver(original):
             "\t}\n"
             f"\treturn input.{field};\n"
             "}\n\n")
+    # MAME 0.289 leaves this board ADC unassigned (all ones). Latch
+    # wheel position once per address_w, never once per serial bit. The
+    # independent drive CPU poll must not publish fake game ADC events,
+    # consume gear edges or renew an expired selected sample.
+    analog+=(
+        "ioport_value model2o_state::daytona_drive_steering_r()\n{\n"
+        "\tif (std::string_view(machine().system().name) != \"daytona\") return 0xff;\n"
+        "\tconst auto sample=model2vr_mame::SelectedDaytonaWheel().ReadCabinet(false);\n"
+        "\tif (!machine().side_effects_disabled()) model2vr_mame::CurrentDaytonaDriveCycle().Latch(sample);\n"
+        "\treturn model2vr_mame::DaytonaDriveSteering(sample,[this](){\n"
+        "\t\t// Pedals are independent; do not sample their ports here.\n"
+        "\t\tconst auto steer=u8(ioport(\"STEER\")->read());\n"
+        "\t\treturn model2vr_mame::NativeDaytonaCalibration().Apply(steer,0x20,0x20).steering;\n"
+        "\t});\n}\n\n")
     s=replace_once(s,"void model2o_state::daytona(machine_config &config)",analog+"void model2o_state::daytona(machine_config &config)")
+    config="void model2o_state::daytona(machine_config &config)\n{\n\tmodel2o(config);\n\tsj25_0207_01(config);"
+    s=replace_once(s,config,config+
+        '\n\tsubdevice<msm6253_device>("driveadc")->set_input_cb<0>(*this, FUNC(model2o_state::daytona_drive_steering_r));')
     s=replace_once(s,
         '\tioboard.drive_write_callback().set(FUNC(model2o_state::drive_board_w));\n'
         '\tioboard.an_callback<0>().set_ioport("STEER");\n'
@@ -445,14 +506,30 @@ def patch_driver(original):
         ("daytona_driveio1_w",0x20,"sega_315_5296_device","driveio1","write"),
         ("daytona_driveio2_w",0x40,"sega_315_5296_device","driveio2","write"),
         ("daytona_driveadc_w",0x80,"msm6253_device","driveadc","address_w")):
+        # Only a synchronous $46 device write surrounding its nested echo.
+        # Never reconstruct a pin from register writes or DDR transitions.
+        start_cycle=end_cycle=""
+        if base==0x80:
+            # address_w always replaces the shift register. Only the
+            # synchronous ADC0 callback may open the following cycle.
+            start_cycle="\t\t\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
+        if base==0x40:
+            start_cycle=("\t\t\tif (offset==6)\n"
+                         "\t\t\t\tmodel2vr_mame::CurrentDaytonaDriveCycle().Write(data,t.seconds(),t.attoseconds());\n")
+            end_cycle=("\tif (offset==6 && !machine().side_effects_disabled() && std::string_view(machine().system().name)==\"daytona\")\n"
+                       "\t\tmodel2vr_mame::SelectedDaytonaWheel().OfferDriveCycle(model2vr_mame::CurrentDaytonaDriveCycle());\n")
         wrappers+=(
             f"void model2_state::{name}(offs_t offset, u8 data)\n{{\n"
             "\tif (std::string_view(machine().system().name) == \"daytona\") {\n"
-            "\t\tconst auto t = machine().scheduler().daytona_capture_time();\n"
-            f"\t\tmodel2vr_mame::RecordDaytonaBusWrite(0x{base:02x} + offset, data, t.seconds(), t.attoseconds());\n"
-            "\t}\n"
+            "\t\tif (machine().side_effects_disabled())\n"
+            "\t\t\tmodel2vr_mame::CurrentDaytonaDriveCycle().Abort();\n"
+            "\t\telse {\n"
+            "\t\t\tconst auto t = machine().scheduler().daytona_capture_time();\n"
+            f"\t\t\tmodel2vr_mame::RecordDaytonaBusWrite(0x{base:02x} + offset, data, t.seconds(), t.attoseconds());\n"
+            +start_cycle+
+            "\t\t}\n\t}\n"
             f"\tsubdevice<{device}>(\"{tag}\")->{handler}(offset, data);\n"
-            "}\n\n")
+            +end_cycle+"}\n\n")
     # Preserve exactly one original read, including MSM6253 serial shifting.
     # Debugger/non-side-effect reads must not become game chronology.
     for name,base,device,tag,args,call in (
@@ -465,6 +542,8 @@ def patch_driver(original):
             "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
             "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
             f"\t\tmodel2vr_mame::RecordDaytonaDriveTransaction(false,0x{base:02x} + offset,data,t.seconds(),t.attoseconds());\n"
+            +("\t\tif (offset==0) model2vr_mame::CurrentDaytonaDriveCycle().Serial(data);\n"
+              "\t\telse model2vr_mame::CurrentDaytonaDriveCycle().Abort();\n" if base==0x80 else "")+
             "\t}\n\treturn data;\n}\n\n")
     # Use the original 315-5296 device's emitted callbacks, not guessed
     # latch/DDR math. Existing board 1 port D remains the P event.
@@ -473,6 +552,7 @@ def patch_driver(original):
         "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
         "\t\tconst auto t=machine().scheduler().daytona_capture_time();\n"
         "\t\tmodel2vr_mame::RecordDaytonaTimeline('O',Channel,data,0,t.seconds(),t.attoseconds());\n"
+        "\t\tif constexpr (Channel==0x46) model2vr_mame::CurrentDaytonaDriveCycle().Output(data,t.seconds(),t.attoseconds());\n"
         "\t}\n}\n\n"
         "template <unsigned Channel>\nvoid model2_state::daytona_drive_control(int state)\n{\n"
         "\tif (!machine().side_effects_disabled() && std::string_view(machine().system().name) == \"daytona\") {\n"
@@ -514,7 +594,7 @@ def main():
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
            "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_bridge_producer.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
            "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp",
-           "daytona_selected_wheel.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_view_profile.hpp","daytona_native_path.hpp","daytona_wheel_telemetry.hpp")
+           "daytona_selected_wheel.hpp","daytona_dinput_effect.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_view_profile.hpp","daytona_native_path.hpp","daytona_wheel_telemetry.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

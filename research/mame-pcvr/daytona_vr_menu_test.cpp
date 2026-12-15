@@ -236,6 +236,8 @@ int main(){
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::ProjectionRejected)=="SCENE: PROJECTION REJECTED");
     CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::DepthClipped)=="SCENE: DEPTH CLIPPED");
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::DepthClipped)!=ready);
+    CHECK(DaytonaSceneStatusLabel(DaytonaSceneStatus::OutsideFov)=="SCENE: OUTSIDE FOV");
+    CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::OutsideFov)!=ready);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewAbsent)!=rejected);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ViewMixed)!=rejected);
     CHECK(BuildDaytonaMenuPixels(false,DaytonaSceneStatus::ProjectionRejected)!=rejected);

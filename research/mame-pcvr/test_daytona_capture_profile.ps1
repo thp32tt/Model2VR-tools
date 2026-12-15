@@ -11,7 +11,7 @@ $launchText=$ast.Extent.Text
 foreach ($anchor in @('Push-Location -LiteralPath $PSScriptRoot','& $exe -verifyroms daytona','function Get-DaytonaFfbObservation(')) {
     if ([regex]::Matches($launchText,[regex]::Escape($anchor)).Count -ne 1) { throw "Duplicate or missing production launch boundary: $anchor" }
 }
-foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Test-DaytonaPostflightFile','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Select-DaytonaDriveEvidence','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
+foreach ($name in @('Copy-CaptureProfile','Test-CaptureProfile','Get-SelectedCaptureId','Convert-DaytonaSelectedBinding','Get-DaytonaFfbObservation','Get-DaytonaObservedGeometry','Get-DaytonaGameProjection','Get-DaytonaBoardAudit','Get-DaytonaWheelAdmission','Convert-DaytonaResponseDescriptor','Compare-DaytonaInputResponse','Write-CaptureRunMarker','Convert-DaytonaWheelIdHex','New-BoundedCaptureLog','Write-BoundedCaptureLine','Close-BoundedCaptureLog','Get-DaytonaCaptureArguments','Get-DaytonaNativeExit','Test-DaytonaPostflightFile','Get-DaytonaWheelTerminal','Get-DaytonaDriveTerminal','Select-DaytonaDriveEvidence','Compare-DaytonaDriveEvidence','Compare-DaytonaWheelEvidence','Get-DaytonaCameraTerminal','Compare-DaytonaCameraEvidence','Compare-DaytonaCameraDriveLinks','Get-DaytonaLinkedDriveState','Get-DaytonaExitCamera','Get-DaytonaExitBoardIo','Add-DaytonaRomFinding','Write-DaytonaAuditFailure')) {
     $func=$ast.Find({param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     },$true)
@@ -23,6 +23,88 @@ try {
     $null=New-Item -ItemType Directory -Path $root
     $CaptureDirectory=Join-Path $root 'capture'
     $null=New-Item -ItemType Directory -Path $CaptureDirectory
+    # Use the DLL's actual telemetry, with software-only values. The HMD
+    # need not be connected; no synthetic row may count as physical QA.
+    $view="900`tMATCH`t119`t12`t3"
+    $depth="900`tMATCH`t-0.02`t1.2e+02`tINTERSECTS_CLIP`t3"
+    $key="900`t119`t12"
+    $validGeometry='LAST_VIEW_AND_CLIP_ONLY'
+    if ((Get-DaytonaObservedGeometry $key @($view) @($depth)) -cne $validGeometry) { throw 'Exact nominal geometry not recognized' }
+    foreach ($badDepth in @($depth.Replace('INTERSECTS_CLIP','BEFORE_NEAR'),$depth.Replace('INTERSECTS_CLIP','BEYOND_FAR'),
+            $depth.Replace('MATCH','ABSENT'),$depth.Replace('-0.02','NaN'),$depth.Replace('-0.02','122'),
+            $depth.Replace('1.2e+02','1.2e+999'),$depth.Replace('1.2e+02','-0.01'),$depth.Replace("900`t","901`t"),$depth.Replace("`t3","`t2"))) {
+        if ((Get-DaytonaObservedGeometry $key @($view) @($badDepth)) -ceq $validGeometry) { throw "Unproven geometry promoted: $badDepth" }
+    }
+    foreach ($badView in @($view.Replace('119','118'),$view.Replace('MATCH','MIXED_OR_FOCUS_MISMATCH'),$view.Replace("`t12`t","`t13`t"))) {
+        if ((Get-DaytonaObservedGeometry $key @($badView) @($depth)) -ceq $validGeometry) { throw "Wrong camera view promoted: $badView" }
+    }
+    if ((Get-DaytonaObservedGeometry $key @($view,$view) @($depth)) -ceq $validGeometry -or
+        (Get-DaytonaObservedGeometry $key @($view) @($depth,$depth)) -ceq $validGeometry -or
+        (Get-DaytonaObservedGeometry 'NONE' @($view) @($depth)) -ceq $validGeometry) { throw 'Ambiguous view evidence promoted' }
+    Write-Host 'Final linked camera profile, epoch and clip envelope: 1 synthetic + 14 refusals PASS'
+    $xrLog=Join-Path $CaptureDirectory 'xr-test.log'
+    $xrLines=@('DaytonaVR: XR startup requested; waiting for renderer',
+        'DaytonaVR: OpenXR system=fixture; max layers=16; max swapchain=4096x4096',
+        'DaytonaVR: D3D11 eye targets=128x128 / 128x128; DXGI format=28; session created, projection not yet verified',
+        'DaytonaVR: XR session state IDLE -> READY; software evidence only',
+        'DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)',
+        'DaytonaVR: SCENE: BOTH EYES READY; software evidence only',
+        'DaytonaVR: XR first stereo projection submitted; projection_frames=1 menu_only_frames=0 empty_frames=8; physical display UNTESTED by software counters',
+        'DaytonaVR: XR stopped; projection_frames=72 menu_only_frames=2 empty_frames=9; physical display UNTESTED by software counters')
+    function Check-Projection([string[]]$lines,[string]$state='complete') {
+        [IO.File]::WriteAllLines($xrLog,$lines,[Text.UTF8Encoding]::new($false))
+        Get-DaytonaGameProjection $xrLog $state
+    }
+    $observed='STEREO_SUBMISSION_ONLY'
+    if ((Check-Projection $xrLines) -cne $observed) { throw 'Valid XR stage sequence lost' }
+    for ($i=0;$i -lt $xrLines.Count;++$i) {
+        $badXr=$xrLines.Clone();$badXr[$i]='DaytonaVR: menu-only XR startup requested; F11, no game projection'
+        if ((Check-Projection $badXr) -ceq $observed) { throw "Menu-only path admitted at $i" }
+        $badXr[$i]='arbitrary other log'
+        if ((Check-Projection $badXr) -ceq $observed) { throw "Missing XR stage admitted at $i" }
+    }
+    foreach ($last in @($xrLines[7].Replace('=72','=0'),$xrLines[7].Replace('=9;','=7;'),$xrLines[7].Replace('stopped','frame error'))) {
+        if ((Check-Projection ($xrLines[0..6]+$last)) -ceq $observed) { throw 'Bad XR summary promoted' }
+    }
+    if ((Check-Projection ($xrLines+$xrLines[6])) -ceq $observed -or
+        (Check-Projection $xrLines 'truncated') -ceq $observed -or
+        (Check-Projection $xrLines[0,1,2,3,4,6,5,7]) -ceq $observed) { throw 'Duplicate, partial or out-of-order XR evidence' }
+    Write-Host 'Game projection stage chain: 1 valid synthetic transcript + 22 refusals PASS'
+    $adcLog=Join-Path $CaptureDirectory 'adc-test.log'
+    $good='DaytonaVR board ADC: status=BOTH_SIDES axis=2 generation=5 confirmed=193 min=32 max=224 center=5 min_norm=60000 max_norm=-60000; serial input only; output=OFF'
+    $adcRow="board_selected_adc`t5`t3`t32`t224`t1`tBOTH_SIDES"
+    $confirmed='SERIAL_OBSERVED_ONLY'
+    function Check-Board([string]$line,[object[]]$drive=@($adcRow),[string]$logState='complete') {
+        [IO.File]::WriteAllText($adcLog,$line+"`n",[Text.UTF8Encoding]::new($false))
+        $drive=@("version`t6","rows`t100","capture_exit_board_io`t30`t15")+$drive
+        Get-DaytonaBoardAudit $adcLog $logState 2 $drive 'AGREES_TERMINAL_METADATA' 'EXIT_RECORDED' 'AGREES_SEALED_METADATA' 'AGREES_LOADED_EXPONENTS' 0
+    }
+    if ((Check-Board $good) -cne $confirmed) { throw 'Complete selected board evidence lost' }
+    foreach ($line in @($good.Replace('axis=2','axis=0'),$good.Replace('generation=5','generation=4'),
+            $good.Replace('center=5','center=192'),$good.Replace('min=32','min=31'),
+            $good.Replace('max_norm=-60000','max_norm=60000'),$good.Replace('60000','66000'),
+            $good.Replace('BOTH_SIDES','STALE'),$good.Replace('BOTH_SIDES','STALE_SWEEP'),
+            $good.Replace('BOTH_SIDES','FIXED'),$good.Replace('BOTH_SIDES','BINDING_REJECTED'),
+            ($good+"`n"+$good),($good+'x'),('two '+$good),'')) {
+        if ((Check-Board $line) -ceq $confirmed) { throw "Bad native ADC report: $line" }
+    }
+    foreach ($bad in @($adcRow.Replace("`t5`t","`t6`t"),$adcRow.Replace('BOTH_SIDES','ALL_FF'),
+            $adcRow.Replace("`t3`t","`t4`t"),$adcRow.Replace("`t32`t","`t128`t"),'bad')) {
+        if ((Check-Board $good @($bad)) -ceq $confirmed) { throw "Bad structural ADC report: $bad" }
+    }
+    if ((Check-Board $good @($adcRow,$adcRow)) -ceq $confirmed -or
+        (Check-Board $good @($adcRow) 'truncated') -ceq $confirmed) { throw 'Partial ADC evidence promoted' }
+    $filter=@($adcLog,'complete',2,@("version`t6","rows`t100","capture_exit_board_io`t30`t15",$adcRow),
+        'AGREES_TERMINAL_METADATA','EXIT_RECORDED','AGREES_SEALED_METADATA','AGREES_LOADED_EXPONENTS',0)
+    foreach ($index in 4..8) {
+        $argsCopy=$filter.Clone();$argsCopy[$index]=1
+        if ((Get-DaytonaBoardAudit @argsCopy) -ceq $confirmed) { throw 'Mismatched terminal evidence promoted' }
+    }
+    [IO.File]::WriteAllText($adcLog,$good,[Text.UTF8Encoding]::new($false))
+    if ((Get-DaytonaBoardAudit @filter) -ceq $confirmed) { throw 'Partial final log line admitted' }
+    [IO.File]::WriteAllBytes($adcLog,[byte[]]@(255,10))
+    if ((Get-DaytonaBoardAudit @filter) -ceq $confirmed) { throw 'Invalid UTF8 admitted' }
+    Write-Host 'Selected ADC contract: exact profile slot, generation, serial and 28 refusals PASS'
     if ((Convert-DaytonaWheelIdHex '4578616374204944') -cne 'Exact ID' -or
         (Convert-DaytonaWheelIdHex '2020EAB0802020') -cne ('  '+[char]0xAC00+'  ') -or
         (Convert-DaytonaWheelIdHex '65cc81') -cne ('e'+[char]0x0301)) { throw 'Candidate hex identity changed' }
@@ -612,9 +694,14 @@ try {
     $wrapper=Join-Path $root 'Start-DaytonaCapture.ps1'
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Start-DaytonaCapture.ps1') -Destination $wrapper
     @'
-param($RomPath,$Mode,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$CameraSampleParses,$CaptureSeconds,[switch]$RequirePackage)
+param($RomPath,$Mode,$WheelProfile,$CaptureDirectory,$DriveStartSeconds,$CameraStartSeconds,$CameraSampleParses,$CaptureSeconds,[switch]$RequirePackage)
 if (!$RequirePackage) { throw 'Desktop wrapper omitted the packaged-launch guard.' }
 $null=New-Item -ItemType Directory -Path $CaptureDirectory
+if ($WheelProfile) {
+    if ($WheelProfile -cne (Join-Path $PSScriptRoot 'selected-wheel.txt')) { throw 'Unexpected wheel path' }
+    "status=$($case[1])",'scope=selected_serial_input_only_not_physical_direction_force_or_HMD','output=OFF' |
+        Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-board-adc.txt')
+}
 $status,$n,$last,$end=$wrapperCase[0..3]
 if ($CaptureSeconds -ne 120 -or $DriveStartSeconds -ne 30 -or $CameraStartSeconds -ne 30) { throw 'Wrong desktop recording window.' }
 if ($end -eq -2) { return } # process returned without readable postflight reports
@@ -709,6 +796,23 @@ if ($wrapperCase.Count -gt 9) { $rows=$wrapperCase[9] }
             throw "Missing observed versus requested time: $output"
         }
     }
+    # No ambient selection and no fallback to a different device.
+    $oldChoice=$env:DAYTONA_CAPTURE_USE_WHEEL
+    try {
+        [IO.File]::WriteAllText((Join-Path $root 'selected-wheel.txt'),'dummy-profile')
+        foreach ($case in @(@('Y','SERIAL_OBSERVED_ONLY',0),@('Y','HOLD_SERIAL',1),
+                @('Y','HOLD_GENERATION',1),@('','HOLD_SERIAL',0))) {
+            $env:DAYTONA_CAPTURE_USE_WHEEL=$case[0]
+            $wrapperCase=@('SEALED_PREFIX',90,90,120,$case[2])
+            $global:LASTEXITCODE=$null
+            $output=(& $wrapper 6>&1 | Out-String -Width 4096)
+            if ($LASTEXITCODE -ne $case[2] -or
+                $output.Contains('Observed selected serial steering only.') -ne ($case[0] -eq 'Y' -and !$case[2])) {
+                throw "Wrong wheel input opt-in outcome: $output"
+            }
+        }
+        Write-Host 'BAT-target wrapper: selected profile accepted, two unconfirmed paths held, opt-out preserved'
+    } finally { $env:DAYTONA_CAPTURE_USE_WHEEL=$oldChoice }
     Write-Host 'Capture profile snapshot/hash, drive/wheel terminal and FFB capability extraction regression PASS (software only)'
 } finally {
     if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }

@@ -50,7 +50,7 @@ inline bool DaytonaStereoBaselineValid(const std::array<DaytonaEye,2>& eyes) noe
     for(unsigned i=0;i<3;++i){const double d=eyes[0].position_m[i]-eyes[1].position_m[i];baseline2+=d*d;}
     return std::isfinite(baseline2)&&baseline2>=.01*.01&&baseline2<=.12*.12;
 }
-enum class DaytonaStereoBuildFailure { None, Cancelled, InvalidData, ViewAbsent, ViewMixed, Projection, DepthClipped };
+enum class DaytonaStereoBuildFailure { None, Cancelled, InvalidData, ViewAbsent, ViewMixed, Projection, DepthClipped, OutsideFov };
 // Metadata-only preflight also serves the one-layer F11 path. It never
 // projects geometry, copies tile/material data or asserts that pixels exist.
 // The count is committed only after complete source-key/order admission.
@@ -96,6 +96,20 @@ inline bool MaySurviveDepthClip(const Triangle& t,unsigned eye) noexcept {
     }
     return front&&near_ok&&far_ok;
 }
+// Direct3D clip-space side planes, before the perspective divide.
+// Only reject trivial exclusions: strict all-three on ONE side, same
+// triangle and eye. Spanning triangles need no interior vertex. Passing
+// this test does not assert pixel visibility, coverage or calibration.
+inline bool MayIntersectDaytonaFov(const Triangle& t,unsigned eye) noexcept {
+    unsigned common=15;
+    for(const auto& v:t.vertices){
+        const auto& c=v.clip[eye];
+        const unsigned outside=(c[0]<-c[3]?1u:0u)|(c[0]>c[3]?2u:0u)|
+            (c[1]<-c[3]?4u:0u)|(c[1]>c[3]?8u:0u);
+        common&=outside;
+    }
+    return !common;
+}
 template<class Packet,class BindPayload>
 bool BuildDaytonaStereoPacket(const LiveScene& s,const DaytonaViewProfile& p,
     std::array<DaytonaEye,2> eyes,Packet& out,BindPayload&& bind_payload,
@@ -122,7 +136,7 @@ bool BuildDaytonaStereoPacket(const LiveScene& s,const DaytonaViewProfile& p,
     const auto selection=PreflightDaytonaView(s,p,cancelled,selected);
     if(selection!=DaytonaStereoBuildFailure::None){report(selection);return false;}
     Packet next;
-    unsigned depth_eyes=0;
+    unsigned depth_eyes=0,fov_eyes=0;
     next.frame=s.frame;next.total=static_cast<std::uint32_t>(s.polygons.size());next.source_depth=true;
     next.layer_left=static_cast<unsigned>(c[0]);next.layer_top=static_cast<unsigned>(c[1]);
     next.layer_width=static_cast<unsigned>(c[2]-c[0]+1);next.layer_height=static_cast<unsigned>(c[3]-c[1]+1);
@@ -168,14 +182,19 @@ bool BuildDaytonaStereoPacket(const LiveScene& s,const DaytonaViewProfile& p,
             }
             for(unsigned j=1;j+1<poly.corners;++j){
                 t.vertices={projected[0],projected[j],projected[j+1]};
-                if(depth_eyes!=3)for(unsigned e=0;e<2;++e)
-                    if(!(depth_eyes&(1u<<e))&&MaySurviveDepthClip(t,e))depth_eyes|=1u<<e;
+                if(fov_eyes!=3)for(unsigned e=0;e<2;++e){
+                    const unsigned bit=1u<<e;
+                    if((fov_eyes&bit)||!MaySurviveDepthClip(t,e))continue;
+                    depth_eyes|=bit;
+                    if(MayIntersectDaytonaFov(t,e))fov_eyes|=bit;
+                }
                 next.triangles.push_back(t);
             }
             ++next.selected;
         }
         if(next.selected!=selected||cancelled())return false;
         if(depth_eyes!=3){report(DaytonaStereoBuildFailure::DepthClipped);return false;}
+        if(fov_eyes!=3){report(DaytonaStereoBuildFailure::OutsideFov);return false;}
         if(!bind_payload(next,[&](){return !cancelled();}))return false;
     }catch(...){return false;}
     if(cancelled())return false;

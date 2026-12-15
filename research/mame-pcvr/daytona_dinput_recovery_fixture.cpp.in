@@ -34,6 +34,8 @@ struct dinput_device {
     ScriptedDevice api;
     ScriptedDevice *m_device=&api;
     struct {unsigned dwButtons=4;} m_caps;
+    mutable unsigned acquisition_boundaries=0;
+    bool restoration_ok=true;
     std::string name="fixture-wheel";
     const std::string& id()const{return name;}
     HRESULT poll_dinput(LPVOID pState)const;
@@ -44,6 +46,11 @@ struct dinput_joystick_device : dinput_device {
     void poll(bool relative_reset);
 };
 
+[[maybe_unused]] static bool daytona_before_retry(const dinput_device& d){
+    ++d.acquisition_boundaries;
+    assert(!model2vr_mame::SelectedDaytonaWheel().Read().fresh);
+    return d.restoration_ok;
+}
 // INSERT_GENERATED_PROVIDER
 
 int main(int argc,char**argv){
@@ -74,9 +81,21 @@ int main(int argc,char**argv){
         return gear=StepSelectedDaytonaGear(wheels.ReadGear(),0,gear,previous,gen);
     };
     device.poll(false); // neutral/released, interlocks armed
+    if(mode=="selected"){
+        auto& cycle=model2vr_mame::CurrentDaytonaDriveCycle();
+        const auto sample=wheels.ReadCabinet(false);
+        cycle.Latch(sample);
+        for(int i=7;i>=0;--i)cycle.Serial((sample.cabinet.steering>>i)&1);
+        cycle.Write(0x47,12,1);cycle.Output(0x47,12,1);
+        assert(wheels.OfferDriveCycle(cycle)&&!wheels.DrivePreview(device.id()).sequence);
+    }
     api.raw.lY=65536;api.raw.rgbButtons[2]=0x80;api.raw.rgdwPOV[0]=9000;
     device.poll(false);assert(cache.rgbButtons[2]&&cache.rgdwPOV[0]==9000);
     if(mode=="selected")assert(wheels.Read().cabinet.gas==224&&cabinet_gear()==3);
+    if(mode=="selected"){
+        const auto row=wheels.DrivePreview(device.id());
+        assert(row.sequence&&row.axis==0&&row.raw==0x47&&row.sensor==128);
+    }
     const auto live_gen=gen;
     api.read_result=DIERR_INPUTLOST;
     auto n=api.reads;
@@ -93,6 +112,7 @@ int main(int argc,char**argv){
         return 0;
     }
     assert(api.acquires==1&&!api.live_at_acquire);
+    assert(!wheels.DrivePreview(device.id()).sequence);
     assert(cache.lY==0&&!cache.rgbButtons[2]&&cache.rgdwPOV[0]==0xffff);
     assert(!wheels.Read().fresh&&wheels.Read().cabinet.gas==32&&cabinet_gear()==0);
     const auto lost_gen=gen;assert(lost_gen!=live_gen);
@@ -118,4 +138,14 @@ int main(int argc,char**argv){
     // before revocation; neither fresh gear nor held pedals can leak through.
     api.polls={DIERR_INPUTLOST,DI_OK};api.raw.rgbButtons[0]=0x80;device.poll(false);
     assert(api.acquires==4&&!wheels.Read().fresh&&cabinet_gear()==0);
+    assert(device.acquisition_boundaries==4);
+    // Simulate inability to restore non-exclusive mode. Neither native
+    // recovery path may attempt to acquire an old exclusive handle.
+    device.restoration_ok=false;
+    api.polls={DIERR_NOTACQUIRED};const auto prior_reads=api.reads;
+    device.poll(false);
+    assert(api.acquires==4&&api.reads==prior_reads&&device.acquisition_boundaries==5);
+    api.read_result=DIERR_INPUTLOST;
+    device.poll(false);
+    assert(api.acquires==4&&api.reads==prior_reads+1&&device.acquisition_boundaries==6);
 }

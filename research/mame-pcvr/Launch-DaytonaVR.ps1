@@ -440,7 +440,7 @@ function Test-DaytonaPackage([string]$Root,[string]$Expected,[bool]$RequireManif
     foreach ($name in @('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
         'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
         'Launch-DaytonaVR.ps1','Start-DaytonaCapture.ps1','00-CAPTURE-DAYTONA.bat',
-        'integration-revision.txt','mame-revision.txt',
+        'DaytonaPlay.exe','00-PLAY-DAYTONA.bat','integration-revision.txt','mame-revision.txt',
         'daytonavr.flt','driver-list.xml')) {
         if (!$seen.ContainsKey($name)) { throw "Required package hash missing: $name" }
     }
@@ -555,6 +555,7 @@ $managed=@(
 $saved=@{}
 $captureProfileHashes=@{}
 $selectedBinding=$null
+$responseStatus='UNOBSERVED'
 $responseExpected=$null
 $responseMode=$null
 $responseProfile=$null
@@ -655,6 +656,145 @@ function Convert-DaytonaSelectedBinding([object[]]$Report) {
     if (!$match.Success) { throw 'Invalid native selected profile description.' }
     $id=Convert-DaytonaWheelIdHex $match.Groups[1].Value
     return [pscustomobject]@{Id=$id; SteeringAxis=[int]$match.Groups[2].Value}
+}
+# Keep metadata from the same launch and final lifecycle. The last
+# camera sample need not be the exact frame sent to xrEndFrame.
+function Get-DaytonaObservedGeometry([string]$Key,[object[]]$MatchReport,[object[]]$DepthReport) {
+    $id=[regex]::Match($Key,'\A([1-9][0-9]{0,9})\t(0|[1-9][0-9]{0,18})\t(0|[1-9][0-9]{0,17})\z')
+    if (!$id.Success) { return 'HOLD_LAST_MARKER' }
+    $prefix=$id.Groups[1].Value+"`t"
+    $match=@($MatchReport | Where-Object { $_.ToString().StartsWith($prefix,[StringComparison]::Ordinal) })
+    $depth=@($DepthReport | Where-Object { $_.ToString().StartsWith($prefix,[StringComparison]::Ordinal) })
+    if ($match.Count -ne 1 -or $depth.Count -ne 1) { return 'HOLD_LAST_VIEW' }
+    $view=$match[0].ToString().Split([char]9); $clip=$depth[0].ToString().Split([char]9)
+    if ($view.Count -ne 5 -or $view[1] -cne 'MATCH' -or $view[2] -cne $id.Groups[2].Value -or
+        $view[3] -cne $id.Groups[3].Value -or $view[4] -cnotmatch '\A[1-9][0-9]{0,18}\z') { return 'HOLD_LAST_VIEW' }
+    if ($clip.Count -ne 6 -or $clip[1] -cne 'MATCH' -or $clip[5] -cne $view[4] -or
+        $clip[4] -cnotin @('WITHIN','INTERSECTS_CLIP')) { return 'HOLD_CLIP' }
+    try {
+        $lo=[double]::Parse($clip[2],[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture)
+        $hi=[double]::Parse($clip[3],[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture)
+        if ([double]::IsNaN($lo) -or [double]::IsNaN($hi) -or [double]::IsInfinity($lo) -or
+            [double]::IsInfinity($hi) -or $lo -gt $hi -or $hi -le 0) { return 'HOLD_CLIP' }
+        return 'LAST_VIEW_AND_CLIP_ONLY'
+    } catch { return 'HOLD_CLIP' }
+}
+# Startup request, a menu frame, a live session and a game projection are
+# four different observations. Require the real game path and a clean stop.
+function Get-DaytonaGameProjection([string]$Log,[string]$LogStatus) {
+    if ($LogStatus -cne 'complete') { return 'HOLD_LOG' }
+    $reader=$null
+    try {
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -lt 1 -or $item.Length -gt 67108864) { return 'HOLD_LOG' }
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -ne $item.Length) { return 'HOLD_LOG' }
+        $reader.BaseStream.Position=$item.Length-1
+        if ($reader.BaseStream.ReadByte() -ne 10) { return 'HOLD_LOG' }
+        $reader.BaseStream.Position=0
+        $asked=$false; $system=$false; $eyes=$false; $ready=$false; $producer=$false
+        $scene=$false; $first=$null; $stop=$false
+        $counters='; projection_frames=(0|[1-9][0-9]{0,17}) menu_only_frames=(0|[1-9][0-9]{0,17}) empty_frames=(0|[1-9][0-9]{0,17}); physical display UNTESTED by software counters\z'
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.StartsWith('DaytonaVR: ',[StringComparison]::Ordinal)) { continue }
+            if ($line -cmatch 'menu-only XR startup|menu-only OpenXR session|desktop only|renderer stopped or failed|XR (frame error|exit deadline exceeded|exit request failed)|OpenXR (instance loss|event loss|session loss)') { return 'HOLD_RUNTIME' }
+            if ($line -ceq 'DaytonaVR: XR startup requested; waiting for renderer') {
+                if ($asked -or $stop) { return 'HOLD_STARTUP' }
+                $asked=$true
+            } elseif ($line -cmatch '\ADaytonaVR: OpenXR system=.{1,256}; max layers=[1-9][0-9]{0,9}; max swapchain=[1-9][0-9]{0,9}x[1-9][0-9]{0,9}\z') {
+                if ($system) { return 'HOLD_SYSTEM' }
+                $system=$true
+            } elseif ($line -cmatch '\ADaytonaVR: D3D11 eye targets=[1-9][0-9]{0,4}x[1-9][0-9]{0,4} / [1-9][0-9]{0,4}x[1-9][0-9]{0,4}; DXGI format=[1-9][0-9]{0,2}; session created, projection not yet verified\z') {
+                if (!$system -or $eyes) { return 'HOLD_TARGETS' }
+                $eyes=$true
+            } elseif ($line -cmatch '\ADaytonaVR: XR session state [A-Z_]+ -> READY; software evidence only\z') {
+                if (!$eyes -or $stop) { return 'HOLD_SESSION' }
+                $ready=$true; $producer=$false; $scene=$false
+            } elseif ($line -ceq 'DaytonaVR: renderer ready; live scene producer subscribed (physical XR unverified)') {
+                if (!$asked -or !$ready -or $stop) { return 'HOLD_PRODUCER' }
+                $producer=$true
+            } elseif ($line -ceq 'DaytonaVR: XR session not ready; live capture suspended, desktop continues') {
+                $producer=$false; $scene=$false
+            } elseif ($line -ceq 'DaytonaVR: SCENE: BOTH EYES READY; software evidence only') {
+                if (!$producer -or $stop) { return 'HOLD_SCENE' }
+                $scene=$true
+            } elseif ($line.StartsWith('DaytonaVR: XR first stereo projection submitted',[StringComparison]::Ordinal)) {
+                if (!$scene -or $first -or $stop) { return 'HOLD_FIRST_PROJECTION' }
+                $first=[regex]::Match($line,('\ADaytonaVR: XR first stereo projection submitted'+$counters))
+                if (!$first.Success -or $first.Groups[1].Value -cne '1') { return 'HOLD_FIRST_PROJECTION' }
+            } elseif ($line.StartsWith('DaytonaVR: XR stopped',[StringComparison]::Ordinal)) {
+                if (!$first -or $stop) { return 'HOLD_STEREO' }
+                $end=[regex]::Match($line,('\ADaytonaVR: XR stopped'+$counters))
+                if (!$end.Success) { return 'HOLD_STOP' }
+                foreach ($i in 1..3) {
+                    if ([long]$end.Groups[$i].Value -lt [long]$first.Groups[$i].Value) { return 'HOLD_COUNTERS' }
+                }
+                $stop=$true
+            }
+        }
+        if (!$asked) { return 'HOLD_STARTUP' }
+        if (!$system -or !$eyes) { return 'HOLD_TARGETS' }
+        if (!$ready) { return 'HOLD_SESSION' }
+        if (!$first) { return 'HOLD_STEREO' }
+        if (!$stop) { return 'HOLD_STOP' }
+        return 'STEREO_SUBMISSION_ONLY'
+    } catch { return 'HOLD_LOG' }
+    finally { if ($null -ne $reader) { $reader.Dispose() } }
+}
+# Join the actual hardware-owner observation to an independent final
+# selected-generation timeline. Never upgrade this to motor/HMD proof.
+function Get-DaytonaBoardAudit([string]$Log,[string]$LogStatus,[int]$Axis,[object[]]$Drive,
+    [string]$DriveAgreement,[string]$DriveEnd,[string]$WheelAgreement,[string]$Response,[int]$ExitCode) {
+    if ($LogStatus -cne 'complete' -or $ExitCode -ne 0) { return 'HOLD_LOG_OR_EXIT' }
+    if ($WheelAgreement -cne 'AGREES_SEALED_METADATA' -or $Response -cne 'AGREES_LOADED_EXPONENTS' -or
+        $Axis -lt 0 -or $Axis -gt 7) { return 'HOLD_SELECTED_PROFILE' }
+    if ($DriveEnd -cne 'EXIT_RECORDED') { return 'HOLD_DRIVE_EXIT' }
+    $io=Get-DaytonaExitBoardIo $DriveAgreement $Drive
+    if ($io -cnotmatch '\A([1-9][0-9]*)\t([1-9][0-9]*)\z') { return 'HOLD_BOARD_IO' }
+    $reads=[int]$Matches[1]; $writes=[int]$Matches[2]
+    $serial=@($Drive | Where-Object { $_.ToString().StartsWith('board_selected_adc',[StringComparison]::Ordinal) })
+    if ($serial.Count -ne 1) { return 'HOLD_BOARD_ROWS' }
+    $reader=$null
+    try {
+        $item=Get-Item -LiteralPath $Log -ErrorAction Stop
+        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $item.Length -lt 1 -or $item.Length -gt 67108864) { return 'HOLD_LOG' }
+        $reader=[IO.StreamReader]::new($item.FullName,[Text.UTF8Encoding]::new($false,$true),$false)
+        if ($reader.BaseStream.Length -ne $item.Length) { return 'HOLD_LOG' }
+        $reader.BaseStream.Position=$item.Length-1
+        if ($reader.BaseStream.ReadByte() -ne 10) { return 'HOLD_LOG' }
+        $reader.BaseStream.Position=0
+        $native=$null
+        while ($null -ne ($line=$reader.ReadLine())) {
+            if (!$line.Contains('DaytonaVR board ADC:')) { continue }
+            if ($null -ne $native) { return 'HOLD_DUPLICATE' }
+            $native=[regex]::Match($line,'\ADaytonaVR board ADC: status=(BOTH_SIDES|PARTIAL|FIXED|STALE_SWEEP|STALE|NO_MATCH|UNBOUND|BINDING_REJECTED) axis=([0-7]) generation=(0|[1-9][0-9]{0,9}) confirmed=(0|[1-9][0-9]{0,9}) min=([0-9]{1,3}) max=([0-9]{1,3}) center=(0|[1-9][0-9]{0,9}) min_norm=(-?[0-9]{1,5}) max_norm=(-?[0-9]{1,5}); serial input only; output=OFF\z')
+            if (!$native.Success) { return 'HOLD_MALFORMED' }
+        }
+        if ($null -eq $native) { return 'HOLD_UNOBSERVED' }
+        $g=$native.Groups
+        if ([int]$g[2].Value -ne $Axis) { return 'HOLD_AXIS' }
+        if ($g[1].Value -cne 'BOTH_SIDES') { return 'HOLD_'+$g[1].Value }
+        $n=[long]$g[4].Value; $lo=[int]$g[5].Value; $hi=[int]$g[6].Value; $center=[long]$g[7].Value
+        $left=[int]$g[8].Value; $right=[int]$g[9].Value
+        if ([long]$g[3].Value -gt 4294967295 -or $n -lt 3 -or $lo -lt 32 -or $lo -gt 120 -or
+            $hi -lt 136 -or $hi -gt 224 -or $center -lt 1 -or $center -gt ($n-2) -or
+            $left -eq $right -or [Math]::Abs($left) -gt 65536 -or [Math]::Abs($right) -gt 65536) { return 'HOLD_RANGE' }
+        $row=[regex]::Match($serial[0].ToString(),'\Aboard_selected_adc\t(0|[1-9][0-9]{0,9})\t([1-9][0-9]{0,5})\t([1-9][0-9]{0,2})\t([1-9][0-9]{0,2})\t([1-9][0-9]{0,5})\tBOTH_SIDES\z')
+        if (!$row.Success) { return 'HOLD_SERIAL' }
+        $r=$row.Groups
+        if ($g[3].Value -cne $r[1].Value) { return 'HOLD_GENERATION' }
+        # Each corroborated scan consumes 8 D0 reads, R26, R27 and
+        # W80/W42/W43/W46, irrespective of the optional W23/P pair.
+        $count=[int]$r[2].Value
+        if ($count -lt 3 -or $reads -lt 10*$count -or $writes -lt 4*$count -or
+            [int]$r[3].Value -lt 32 -or [int]$r[3].Value -gt 120 -or
+            [int]$r[4].Value -lt 136 -or [int]$r[4].Value -gt 224 -or
+            [int]$r[5].Value -gt ($count-2)) { return 'HOLD_SERIAL_RANGE' }
+        return 'SERIAL_OBSERVED_ONLY'
+    } catch { return 'HOLD_LOG' }
+    finally { if ($null -ne $reader) { $reader.Dispose() } }
 }
 # Extract actual selected-cabinet admission transitions, not raw probe
 # replay, motor state, or a terminal record. Only complete log evidence is
@@ -1026,6 +1166,7 @@ try {
         }
         $cameraTrace=Join-Path $CaptureDirectory 'camera.tsv'
         $cameraTerminal=$null
+        $cameraAgreement='UNKNOWN';$exitCamera='UNKNOWN'
         try {
             $cameraTerminal=Get-DaytonaCameraTerminal (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
             if ($null -eq $cameraTerminal) { $cameraTerminal=[pscustomobject]@{Status='UNKNOWN';Records='UNKNOWN';LastParse='UNKNOWN'} }
@@ -1064,9 +1205,28 @@ try {
         if ($linkStatus -cne 'EPOCH_MISMATCH' -and $cameraReport -ccontains "capture_native_epochs`t1") {
             Write-CaptureReport $cameraCheck @('--majority-runs',$cameraTrace,[string]$CameraSampleParses) $cameraTrace (Join-Path $CaptureDirectory 'camera-majority-runs.txt')
         }
-        if ($Mode -eq 'VR' -and (Test-CaptureProfile $CameraProfile)) {
-            Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt')
-            Write-CaptureReport $cameraCheck @('--depth-envelope',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-depth-envelope.txt')
+        if ($Mode -eq 'VR') {
+            try {
+                $projection='HOLD_PROFILE_OR_EXIT'
+                $geometry='HOLD_TRACE_OR_PROFILE'
+                if (Test-CaptureProfile $CameraProfile) {
+                    $matched=@(Write-CaptureReport $cameraCheck @('--match',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-match.txt') -ReturnLines)
+                    $depths=@(Write-CaptureReport $cameraCheck @('--depth-envelope',$CameraProfile,$cameraTrace) $cameraTrace (Join-Path $CaptureDirectory 'camera-depth-envelope.txt') -ReturnLines)
+                    if ($gameExit -eq 0 -and (Test-CaptureProfile $CameraProfile)) {
+                        $projection=Get-DaytonaGameProjection (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status
+                        if ($inspect -ceq '--inspect-linked' -and $cameraAgreement -ceq 'AGREES_SEALED_METADATA' -and
+                            $driveAgreement -ceq 'AGREES_TERMINAL_METADATA' -and $null -ne $driveTerminal -and
+                            $driveTerminal.Status -ceq 'EXIT_RECORDED' -and $linkStatus -ceq 'MATCHED_MARKERS') {
+                            $geometry=Get-DaytonaObservedGeometry $exitCamera $matched $depths
+                        }
+                    }
+                }
+                $result=$projection
+                if ($projection -ceq 'STEREO_SUBMISSION_ONLY' -and $geometry -cne 'LAST_VIEW_AND_CLIP_ONLY') { $result=$geometry }
+                @("status=$result","runtime=$projection","geometry=$geometry",
+                    'scope=independent_software_observations_not_same_frame_metric_scale_cockpit_or_physical_HMD') |
+                    Set-Content -LiteralPath (Join-Path $CaptureDirectory 'game-projection.txt') -Encoding ASCII -ErrorAction Stop
+            } catch { Write-Warning 'Game projection report unavailable.' }
         }
         function Write-FfbCaptureReport([string]$Id,[string]$Name,[int]$ExpectedSteeringAxis=-1) {
             if ($verboseLog.Status -cne 'complete') { return }
@@ -1135,6 +1295,17 @@ try {
                     Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-agreement.txt') -Encoding UTF8 -ErrorAction Stop
                 if ($wheelAgreement -ceq 'MISMATCH') { Write-Warning 'Native wheel report or requested device disagrees with structural trace. Preserve both; do not use as complete calibration evidence.' }
             } catch { Write-Warning "Wheel agreement report unavailable: $_" }
+            if ($WheelProfile) {
+                $adcStatus='HOLD_PROFILE_OR_PROBE'
+                if ($selectedId -and (!$WheelProbeId -or $probeIsSelected) -and (Test-CaptureProfile $WheelProfile) -and $null -ne $driveTerminal) {
+                    $adcStatus=Get-DaytonaBoardAudit (Join-Path $CaptureDirectory 'game-verbose.log') $verboseLog.Status `
+                        $selectedBinding.SteeringAxis $validatedDriveReport $driveAgreement $driveTerminal.Status $wheelAgreement $responseStatus $gameExit
+                }
+                try {
+                    @("status=$adcStatus",'scope=selected_serial_input_only_not_physical_direction_force_or_HMD','output=OFF') |
+                        Set-Content -LiteralPath (Join-Path $CaptureDirectory 'wheel-board-adc.txt') -Encoding ASCII -ErrorAction Stop
+                } catch { Write-Warning 'Selected board input report unavailable.' }
+            }
             if ($selectedId -and (!$WheelProbeId -or [string]::Equals($selectedId,$WheelProbeId,[StringComparison]::Ordinal)) -and (Test-CaptureProfile $WheelProfile)) {
                 Write-CaptureReport $calibrator @('--preview',$wheelTrace,$WheelProfile) $wheelTrace (Join-Path $CaptureDirectory 'wheel-mapped.txt')
                 # The separate rearm report is only for sealed, identity-bound

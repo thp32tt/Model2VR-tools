@@ -70,6 +70,105 @@ EmulatedOffset Offset(const Observation& from,const Observation& to){
     if(atto<0){--sec;atto+=1000000000000000000LL;}
     return {sec,atto};
 }
+// Passive timeline evidence. Only a complete ordered MSM6253 D0 shift
+// and a nested same-tick write/echo count. No interpolation or torque.
+struct BoardAudit {
+    struct Coverage {
+        std::array<bool,256> seen{};
+        unsigned count=0,distinct=0,lo=0,hi=0,center=0;
+        void Add(unsigned x){
+            if(!count)lo=hi=x;
+            ++count;lo=std::min(lo,x);hi=std::max(hi,x);
+            if(!seen[x]){seen[x]=true;++distinct;}
+            if(x>=126&&x<=130)++center;
+        }
+        const char* State()const noexcept{
+            if(!count)return "NO_SCANS";
+            if(lo==255)return "ALL_FF";
+            if(lo<32||hi>224)return "OUT_OF_RANGE";
+            if(lo==hi)return "FIXED";
+            return lo<=120&&hi>=136&&center?"BOTH_SIDES":"PARTIAL";
+        }
+    } all{},selected{};
+    std::array<Observation,19> buf{};
+    unsigned size=0,pins=0,linked=0,transition=0,unknown=0,broken=0;
+    unsigned family1=0,family2=0,unexpected=0;
+    Observation command{},prior{},generation{},steer{},matched{};
+    static bool Recent(const Observation& a,const Observation& b,std::int64_t limit){
+        return a.id&&a.cabinet_epoch==b.cabinet_epoch&&Offset(a,b)<EmulatedOffset{0,limit};
+    }
+    bool Is(unsigned n,char k,unsigned ch)const{
+        return buf[n].kind==k&&buf[n].channel==ch;
+    }
+    bool Echo(unsigned n,unsigned ch,char callback='O')const {
+        const auto& w=buf[n];const auto& e=buf[n+1];
+        return Is(n,'W',ch)&&Is(n+1,callback,callback=='P'?0:ch)&&
+            e.value==w.value&&e.id==w.id+1&&e.sec==w.sec&&e.atto==w.atto;
+    }
+    bool Scan(const Observation& pin){
+        if((size!=17&&size!=19)||!Is(0,'W',128)||!Is(9,'R',38)||!Echo(10,66)||
+           !Echo(12,67)||!Is(14,'R',39)||(size==19&&!Echo(15,35,'P'))||
+           !Echo(size-2,70)||!Recent(buf[0],pin,1000000000000000LL))return false;
+        unsigned adc=0;
+        for(unsigned i=1;i<=8;++i){
+            if(!Is(i,'R',128)||((buf[i].value^buf[1].value)&0xfe))return false;
+            adc=2*adc+(buf[i].value&1);
+        }
+        all.Add(adc);
+        // A0 is a separate callback. This checks observed agreement in
+        // the final selected generation, never substitutes for GUID proof.
+        if(generation.id&&Recent(steer,pin,40000000000000000LL)&&steer.value==adc){
+            selected.Add(adc);matched=pin;
+        }
+        const auto& current=buf[14];
+        const bool same=Recent(prior,current,20000000000000000LL)&&prior.value==current.value;
+        prior=current;
+        if(!Recent(command,pin,20000000000000000LL)){++unknown;return true;}
+        if(current.value!=command.value||buf[9].value!=current.value){++broken;return true;}
+        if(size==17){++transition;return true;}
+        if(!same||buf[15].value!=current.value){++unknown;return true;}
+        ++linked;
+        // Report raw family contrasts only; the two upper bits do not
+        // establish road direction, gain, sign or a physical actuator.
+        const unsigned family=current.value&0xf8,tag=pin.value>>6;
+        if(family==0x50){if(tag==1)++family1;else ++unexpected;}
+        if(family==0x60){if(tag==2)++family2;else ++unexpected;}
+        return true;
+    }
+    void Add(const Observation& o){
+        if(o.kind=='V')return;
+        if(o.kind=='G'||o.kind=='L'){
+            size=0;prior={};command={};
+            if(o.kind=='L'&&o.channel==4){
+                if(!matched.id||matched.epoch!=o.epoch||Offset(matched,o)>=EmulatedOffset{0,40000000000000000LL})selected={};
+                return;
+            }
+            steer={};matched={};generation={};selected={};
+            if(o.kind=='G'&&o.source==2)generation=o;
+            return;
+        }
+        if(o.kind=='A'){
+            if(o.channel==0&&o.source==2)steer=o;
+            return;
+        }
+        if(o.kind=='C'){command=o;size=0;return;}
+        if(o.kind=='W'&&o.channel==128)size=0;
+        if(size<buf.size()&&(size||(o.kind=='W'&&o.channel==128)))buf[size++]=o;
+        else size=0;
+        if(o.kind=='O'&&o.channel==70){
+            ++pins;
+            if(!Scan(o)){++broken;prior={};}
+            size=0;
+        }
+    }
+    void Print()const{
+        std::cout<<"board_adc_serial\t"<<all.count<<'\t'<<all.distinct<<'\t'<<all.lo<<'\t'<<all.hi<<'\t'<<all.State()<<'\n';
+        std::cout<<"board_selected_adc\t"<<(generation.id?std::to_string(generation.channel):"NONE")<<'\t'
+            <<selected.count<<'\t'<<selected.lo<<'\t'<<selected.hi<<'\t'<<selected.center<<'\t'<<selected.State()<<'\n';
+        std::cout<<"board_path_totals\t"<<pins<<'\t'<<linked<<'\t'<<transition<<'\t'<<unknown<<'\t'<<broken<<'\n';
+        std::cout<<"board_constant_contrast\t"<<family1<<'\t'<<family2<<'\t'<<unexpected<<'\n';
+    }
+};
 struct CommandFirstObservation {
     std::uint64_t intervals=0;
     EmulatedOffset minimum{},maximum{};
@@ -273,6 +372,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     // A missing channel remains unknown, not a guessed neutral value.
     std::array<Observation,4> latest_cabinet{},marker_cabinet{};
     std::array<bool,4> cabinet_seen{},marker_seen{};
+    BoardAudit board;
     std::uint64_t board_reads=0,board_writes=0;
     if(first)window.reserve(static_cast<std::size_t>(last-first+1));
     while(next()){
@@ -296,6 +396,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
         auto& segment=segments.back();segment.last=id;segment.endSec=s;segment.endAtto=t;
         if(kind=='L'||kind=='G')++cabinet_epoch;
         const Observation observation{id,static_cast<std::uint64_t>(segments.size()),s,t,kind,channel,value,source,cabinet_epoch};
+        if(version>=5)board.Add(observation);
         if(kind=='G')generation_boundaries.push_back(observation);
         // All lifecycle callbacks fence evidence, including pause/resume at
         // equal emulated time. Only actual observed callbacks are retained.
@@ -431,6 +532,7 @@ void Inspect(const std::filesystem::path& path,std::uint64_t first=0,std::uint64
     std::cout<<"segment\tfirst_row\tlast_row\tstart_sec\tstart_atto\tend_sec\tend_atto\n";
     for(std::size_t i=0;i<segments.size();++i){const auto& g=segments[i];
         std::cout<<i+1<<'\t'<<g.first<<'\t'<<g.last<<'\t'<<g.startSec<<'\t'<<g.startAtto<<'\t'<<g.endSec<<'\t'<<g.endAtto<<'\n';}
+    if(version>=5)board.Print();
     std::cout<<"event\tchannel\tobservations\n";
     for(const auto& entry:counts)std::cout<<entry.first.first<<'\t'<<entry.first.second<<'\t'<<entry.second<<'\n';
     std::cout<<"command_byte\tobservations\n";

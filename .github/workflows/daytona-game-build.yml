@@ -2,7 +2,7 @@ name: Daytona standalone Windows game build
 on:
   workflow_dispatch:
   push:
-    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture, daytona-pcvr-dec14-camera-evidence]
+    branches: [daytona-pcvr, daytona-pcvr-astra-completion-20261211, daytona-pcvr-dec12-astra-pretest, daytona-pcvr-dec14-capture-clock, daytona-pcvr-dec14-native-capture, daytona-pcvr-dec14-camera-evidence, daytona-pcvr-pair6-windows-validation-dec15]
     paths:
       - '.github/workflows/daytona-game-build.yml'
       - 'research/mame-pcvr/**'
@@ -25,17 +25,21 @@ jobs:
         run: |
           cmake -S research/mame-pcvr -B build-daytona -A x64 -DDAYTONA_OPENXR=ON
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake --build build-daytona --config Release --target DaytonaVRRenderer daytona_bridge_test DaytonaWheelCalibrate DaytonaCameraCheck DaytonaDriveCheck --parallel
+          cmake --build build-daytona --config Release --target DaytonaVRRenderer daytona_bridge_test DaytonaWheelCalibrate DaytonaCameraCheck DaytonaDriveCheck DaytonaPlay daytona_play_test daytona_xr_resolution_test --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Preflight actual renderer and shared loader before lengthy MAME build
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          foreach ($file in @("DaytonaVRRenderer.dll","openxr_loader.dll","daytona_bridge_test.exe","DaytonaWheelCalibrate.exe","DaytonaCameraCheck.exe","DaytonaDriveCheck.exe")) {
+          foreach ($file in @("DaytonaVRRenderer.dll","openxr_loader.dll","daytona_bridge_test.exe","DaytonaWheelCalibrate.exe","DaytonaCameraCheck.exe","DaytonaDriveCheck.exe","DaytonaPlay.exe","daytona_play_test.exe","daytona_xr_resolution_test.exe")) {
             if (!(Test-Path -LiteralPath (Join-Path build-daytona/Release $file) -PathType Leaf)) {
               throw "Missing required x64 renderer component: $file"
             }
           }
+          & .\build-daytona\Release\daytona_play_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & .\build-daytona\Release\daytona_xr_resolution_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build-daytona\Release\daytona_bridge_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare pinned MAME source and Daytona-only driver filter
@@ -105,6 +109,7 @@ jobs:
       - name: Collect developer test package and exact integration sources
         shell: pwsh
         run: |
+          Copy-Item build-daytona/Release/DaytonaPlay.exe stage-daytona/
           Copy-Item build-daytona/Release/DaytonaVRRenderer.dll stage-daytona/
           Copy-Item build-daytona/Release/DaytonaWheelCalibrate.exe stage-daytona/
           Copy-Item build-daytona/Release/DaytonaCameraCheck.exe stage-daytona/
@@ -131,6 +136,7 @@ jobs:
           Copy-Item research/mame-pcvr stage-daytona/integration-source -Recurse
           Copy-Item research/mame-pcvr/Launch-DaytonaVR.ps1 stage-daytona/
           Copy-Item research/mame-pcvr/Start-DaytonaCapture.ps1 stage-daytona/
+          Get-Content research/mame-pcvr/00-PLAY-DAYTONA.bat | Set-Content stage-daytona/00-PLAY-DAYTONA.bat -Encoding ASCII
           Get-Content research/mame-pcvr/00-CAPTURE-DAYTONA.bat | Set-Content stage-daytona/00-CAPTURE-DAYTONA.bat -Encoding ASCII
           $tokens=$null; $parseErrors=$null
           $null=[System.Management.Automation.Language.Parser]::ParseFile(
@@ -152,6 +158,14 @@ jobs:
           Visual Studio and a separately installed Visual C++ runtime are not required for the included tools.
           VR needs a working headset and active Windows OpenXR runtime; do not replace openxr_loader.dll.
           Package integrity without ROMs: .\Launch-DaytonaVR.ps1 -VerifyPackageOnly -ExpectedIntegrationSha <exact-integration-sha>
+          Play: place your own ROM ZIPs in roms and run 00-PLAY-DAYTONA.bat (no PowerShell or capture timer).
+          Enter = desktop; 1..5 or WIDTHxHEIGHT = supported temporary fullscreen. D = current desktop mode.
+          Optional display-2d.txt can hold one WIDTHxHEIGHT as the default. Keep original game aspect.
+          V = calibrated camera-profile.txt required. Eye sizes come from active OpenXR, not the 2D mirror.
+          Select VDXR and the desired Virtual Desktop preset before launching. Restart after a preset change.
+          W toggles local selected-wheel.txt input only. L toggles local logs (paths/device IDs possible).
+          Logs may include bounded camera/drive observations, and wheel input only with W+L. Nothing is sent.
+          Motor remains OFF. A running desktop or exit code is not proof of headset projection.
           Desktop clock test: 00-CAPTURE-DAYTONA.bat (ROM folder prompt, game seconds 30-120).
           The batch uses Windows PowerShell for this process only. No global policy change.
           Desktop: .\Launch-DaytonaVR.ps1 -RomPath C:\roms
@@ -193,6 +207,8 @@ jobs:
       - name: Exercise shipped launcher in Windows PowerShell with an empty ROM directory
         shell: powershell
         run: |
+          python research/mame-pcvr/test_daytona_play_bat.py stage-daytona build-daytona/Release/daytona_play_test.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python research/mame-pcvr/test_daytona_capture_bat.py stage-daytona
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\research\mame-pcvr\test_daytona_staged_entry.ps1 -PackageDirectory stage-daytona -ExpectedIntegrationSha $env:GITHUB_SHA

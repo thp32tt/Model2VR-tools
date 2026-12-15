@@ -16,7 +16,7 @@ shcore.dll shell32.dll shlwapi.dll user32.dll winmm.dll ws2_32.dll wsock32.dll
 """.split())
 SDK_COMPONENTS = {
     'daytonavrrenderer.dll', 'openxr_loader.dll', 'daytonacameracheck.exe',
-    'daytonadrivecheck.exe', 'daytonawheelcalibrate.exe',
+    'daytonadrivecheck.exe', 'daytonawheelcalibrate.exe', 'daytonaplay.exe',
 }
 
 def imports_from_dump(output):

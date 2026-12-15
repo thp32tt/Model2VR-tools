@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_selected_wheel.hpp"
+#include "daytona_native_calibration.hpp"
 #include "daytona_wheel_telemetry.hpp"
 #include "daytona_cabinet_trace.hpp"
 #include <sstream>
@@ -8,6 +9,199 @@ using namespace model2vr_mame;
 #define CHECK(x) do{if(!(x))return __LINE__;}while(false)
 static SelectedWheelProfile Parse(const char* text){std::istringstream in(text);return SelectedWheelProfile::Parse(in);}
 int main(){
+    {
+        // Producer and board clocks are deterministic. Deliberately choose
+        // LZ: changing an unrelated X axis is not steering motion.
+        const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        const auto profile=Parse("ID\n2 1 0 -60000 0 60000 1 0 60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1 deadzone 0.1 0 0 response_curve 1.75 1 1");
+        CHECK(profile.mode==SelectedWheelMode::Explicit);
+        int owner=0,other=1;
+        for(int mode=0;mode<13;++mode){
+            SelectedWheelState state(profile);
+            const int axis=mode==1?0:2;
+            const unsigned offset=mode==2?0:8;
+            CHECK(!state.BindBoardAudit("wrong",&owner,2,8,true));
+            if(mode!=3){
+                const auto valid=state.BindBoardAudit("ID",&owner,axis,offset,mode!=4);
+                CHECK(valid==(mode!=1&&mode!=2&&mode!=4));
+            }
+            if(mode==5)CHECK(!state.BindBoardAudit("ID",&other,2,8,true));
+            auto poll=[&](int t,int steer){
+                std::array<std::int32_t,8> raw{(t&1)?60000:-60000,0,mode==6?0:steer};
+                return state.PublishFromPoll("ID",raw,7,0,0,ms(t),ms(t+1),{},mode==7?&other:&owner);
+            };
+            auto cycle=[&](int t,int steer,bool broken=false){
+                CHECK(poll(t,steer));
+                const auto sample=state.ReadCabinet(false,ms(t+2));
+                DaytonaDriveCycle c;
+                c.Latch(sample,ms(t+2));
+                unsigned wire=sample.cabinet.steering;
+                if(broken)wire^=1;
+                for(int i=7;i>=0;--i)c.Serial(((wire>>i)&1)|0xfe);
+                if(mode==8)c.Abort();
+                c.Write(0x47,100,t);c.Output(0x47,100,t);
+                CHECK(state.OfferDriveCycle(c,ms(t+3))==(!broken&&mode!=8));
+                CHECK(poll(t+5,steer));
+                return 0;
+            };
+            CHECK(cycle(1,-60000)==0);
+            CHECK(cycle(12,0)==0);
+            if(mode==9)state.Lost("ID",ms(20));
+            CHECK(cycle(23,60000)==0);
+            if(mode==10)CHECK(cycle(34,60000,true)==0);
+            if(mode==11)state.SetSuspended(true,ms(30));
+            if(mode==12){
+                // Fresh polls while parked do not refresh an old sweep.
+                for(int t=34;t<3100;t+=11)CHECK(cycle(t,60000)==0);
+                CHECK(std::string_view(state.BoardAudit(ms(3107)).status)=="STALE_SWEEP");
+                continue;
+            }
+            auto out=state.BoardAudit(ms(mode==10?42:31));
+            if(mode==0){
+                CHECK(std::string_view(out.status)=="BOTH_SIDES");
+                CHECK(out.axis==2&&out.count==3&&out.minimum==32&&out.maximum==224);
+                CHECK(out.low_raw==60000&&out.high_raw==-60000&&out.center==1);
+                CHECK(std::string_view(state.BoardAudit(ms(63)).status)=="STALE");
+                CHECK(std::string_view(state.BoardAudit(ms(28)).status)=="STALE");
+                CHECK(cycle(70,0)==0);
+                CHECK(std::string_view(state.BoardAudit(ms(77)).status)=="FIXED");
+                state.ResetGear(ms(78));
+                CHECK(!state.BoardAudit(ms(80)).count);
+            }else{
+                CHECK(std::string_view(out.status)!="BOTH_SIDES");
+                if(mode==6)CHECK(std::string_view(out.status)=="FIXED");
+                if(mode==9)CHECK(out.count==1);
+            }
+        }
+    }
+    {
+        using Clock=SelectedWheelState::Clock;
+        const auto ms=[](int n){return Clock::time_point{}+std::chrono::milliseconds(n);};
+        DaytonaDrivePreview packet{1,3,0,0x47,128,ms(10),ms(45)};
+        DaytonaDecodedEffect signed_sample{1,3,0,0x47,127,true};
+        DaytonaForceEnvelope guard;
+        CHECK(!guard.Tick(packet,signed_sample,true,ms(10)).duration_us); // no auto-arm
+        CHECK(!guard.Arm(packet,1,ms(10))); // wrong actuator
+        CHECK(guard.Arm(packet,0,ms(10)));
+        CHECK(!guard.Tick(packet,signed_sample,true,ms(11)).duration_us); // wait for newer cycle
+        ++packet.sequence;++signed_sample.sequence;
+        auto first=guard.Tick(packet,signed_sample,true,ms(12));
+        CHECK(first.nominal==127&&first.duration_us==20000&&first.axis==0);
+        CHECK(!guard.Tick(packet,signed_sample,true,ms(13)).duration_us); // no renewal
+        ++packet.sequence;++signed_sample.sequence;signed_sample.nominal=-7000;
+        auto neg=guard.Tick(packet,signed_sample,true,ms(15));
+        CHECK(neg.nominal==-1000&&neg.duration_us==20000);
+        ++packet.sequence;++signed_sample.sequence;signed_sample.nominal=10000;
+        auto pos=guard.Tick(packet,signed_sample,true,ms(26));
+        CHECK(pos.nominal==1000&&pos.duration_us==19000);
+        CHECK(guard.Tick(packet,signed_sample,true,ms(45)).stop&&!guard.Armed()); // deadman
+        for(unsigned mode=0;mode<13;++mode){
+            packet={10u+2*mode,3,0,0x47,128,ms(50),ms(85)};
+            CHECK(guard.Arm(packet,0,ms(50)));
+            ++packet.sequence;signed_sample={packet.sequence,3,0,0x47,-5,true};
+            CHECK(guard.Tick(packet,signed_sample,true,ms(51)).nominal==-5);
+            ++packet.sequence;++signed_sample.sequence;
+            auto now=ms(52);
+            if(mode==0)packet={};                    // loss
+            if(mode==1)++packet.generation;          // reset
+            if(mode==2)++signed_sample.generation;
+            if(mode==3)++signed_sample.sequence;     // mismatched decode
+            if(mode==4)signed_sample.validated=false;
+            if(mode==5)++signed_sample.raw;
+            if(mode==6)++signed_sample.axis;         // mismatched axis
+            if(mode==7)now=ms(49);                   // rollback
+            if(mode==8)now=ms(71);                   // prior finite pulse expired
+            if(mode==9)signed_sample.nominal=-10001; // implausible decode
+            if(mode==10)signed_sample.nominal=10001;
+            if(mode==11)packet.deadline=ms(5000);
+            const auto off=guard.Tick(packet,signed_sample,mode!=12,now); // focus loss
+            CHECK(off.stop&&!off.duration_us&&!off.nominal&&!guard.Armed());
+            CHECK(!guard.Tick(packet,signed_sample,true,ms(54)).duration_us);
+        }
+        packet={100,3,0,0x47,128,ms(80),ms(120)};
+        CHECK(guard.Arm(packet,0,ms(80)));++packet.sequence;
+        signed_sample={packet.sequence,3,0,0x47,0,true};
+        CHECK(guard.Tick(packet,signed_sample,true,ms(81)).stop&&guard.Armed());
+        CHECK(guard.Stop().stop&&!guard.Armed());
+        CHECK(guard.Arm(packet,0,ms(82)));
+        ++packet.sequence;++signed_sample.sequence;signed_sample.nominal=100;
+        CHECK(guard.Tick(packet,signed_sample,true,ms(83)).duration_us==20000);
+        // Same sequence cannot silently change sign or preserve an older pulse.
+        signed_sample.nominal=-100;
+        CHECK(guard.Tick(packet,signed_sample,true,ms(84)).stop&&!guard.Armed());
+        CHECK(guard.Arm(packet,0,ms(85)));
+        // Requiring a fresh session after a long silence also applies if
+        // no force was active at the time the provider went quiet.
+        ++packet.sequence;++signed_sample.sequence;
+        packet.observed=ms(130);packet.deadline=ms(150);
+        CHECK(guard.Tick(packet,signed_sample,true,ms(131)).stop&&!guard.Armed());
+    }
+    {
+        // The synthetic signed values below test only the output envelope.
+        // No force/direction is inferred from the original board byte.
+        SelectedWheelState state(Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1"));
+        auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::array<std::int32_t,8> raw{30000,0,0};
+        auto poll=[&](int n){return state.PublishFromPoll("ID",raw,7,0,2,ms(n),ms(n+1));};
+        CHECK(poll(1));
+        auto first=state.ReadCabinet(false,ms(3));
+        CHECK(first.fresh&&first.cabinet.steering==176);
+        DaytonaDriveCycle c;
+        auto cycle=[&](int n,unsigned bits=8,unsigned value=176,unsigned echo=0x47){
+            c.Latch(state.ReadCabinet(false,ms(n)),ms(n));
+            for(unsigned i=0;i<bits;++i)c.Serial(0xfe|((value>>(7-(i%8)))&1u));
+            c.Write(0x47,12,1);
+            c.Output(echo,12,1);
+            return state.OfferDriveCycle(c,ms(n+1));
+        };
+        CHECK(!cycle(3,7));CHECK(!cycle(3,9));CHECK(!cycle(3,8,175));CHECK(!cycle(3,8,176,0x48));
+        CHECK(cycle(3));
+        CHECK(!state.DrivePreview("ID",ms(4)).sequence); // waits for matching admitted poll
+        CHECK(!state.PublishFromPoll("other",raw,7,0,2,ms(4),ms(5)));
+        CHECK(poll(6));auto row=state.DrivePreview("ID",ms(8));
+        CHECK(row.sequence&&row.axis==0&&row.raw==0x47&&row.sensor==176);
+        CHECK(!state.DrivePreview("other",ms(8)).sequence);
+        CHECK(!state.DrivePreview("ID",ms(41)).sequence); // age from original poll, not receipt
+        CHECK(!state.OfferDriveCycle(c,ms(9))); // no replay
+        CHECK(!state.DrivePreview("ID",ms(9)).sequence);
+        CHECK(cycle(9));CHECK(poll(11));CHECK(state.DrivePreview("ID",ms(12)).sequence>row.sequence);
+        state.Lost("ID",ms(13));CHECK(!state.DrivePreview("ID",ms(13)).sequence);
+        CHECK(poll(14));CHECK(!state.DrivePreview("ID",ms(15)).sequence);
+        CHECK(cycle(16));state.SetSuspended(true,ms(18));state.SetSuspended(false,ms(19));
+        CHECK(poll(20));CHECK(!state.DrivePreview("ID",ms(21)).sequence);
+        CHECK(cycle(22));CHECK(poll(24));state.SetProviderAvailable(false,ms(26));
+        CHECK(!state.DrivePreview("ID",ms(26)).sequence);
+        state.SetProviderAvailable(true,ms(27));CHECK(poll(28));
+        CHECK(cycle(30));CHECK(poll(32));state.Finish();CHECK(!state.DrivePreview("ID",ms(33)).sequence);
+        CHECK(!cycle(34));
+    }
+    {
+        const auto p=Parse("ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 0 1");
+        SelectedWheelState state(p);
+        const auto ms=[](int n){return SelectedWheelState::Clock::time_point{}+std::chrono::milliseconds(n);};
+        std::istringstream cal("32 128 224 1 32 224 32 224");
+        const auto native=DaytonaNativeCalibration::Parse(cal);
+        unsigned reads=0;
+        const auto adc=[&](const SelectedWheelSample& sample){
+            return DaytonaDriveSteering(sample,[&](){++reads;return native.Apply(32,32,32).steering;});
+        };
+        CHECK(adc({})==224&&reads==1);
+        CHECK(adc(state.ReadCabinet(false,ms(1)))==128);
+        std::array<std::int32_t,8> raw{30000,0,0};
+        CHECK(state.PublishFromPoll("ID",raw,7,0,2,ms(2),ms(3)));
+        CHECK(adc(state.ReadCabinet(false,ms(4)))==176&&reads==1);
+        CHECK(adc(state.ReadCabinet(false,ms(300)))==128);
+        CHECK(adc(state.ReadCabinet(false,ms(6)))==176); // no side-effect expiration
+        state.Lost("ID",ms(7));
+        CHECK(adc(state.ReadCabinet(false,ms(8)))==128&&reads==1);
+        raw[0]=-60000;CHECK(state.PublishFromPoll("ID",raw,7,0,2,ms(9),ms(10)));
+        CHECK(adc(state.ReadCabinet(false,ms(11)))==32);
+        state.SetSuspended(true,ms(12));
+        CHECK(adc(state.ReadCabinet(false,ms(13)))==128&&reads==1);
+        SelectedWheelSample invalid;invalid.mode=SelectedWheelMode::Invalid;
+        CHECK(adc(invalid)==128&&reads==1);
+    }
+
     {
         // Diagnostic reads share the actual selected state but cannot commit
         // expiry, consume gear transitions, or revive stale ADC evidence.

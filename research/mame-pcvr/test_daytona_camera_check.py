@@ -73,6 +73,32 @@ with tempfile.TemporaryDirectory() as tmp:
     trace.write_bytes(raw.encode())
     assert b"UNKNOWN\tNA\tNA\t1" in cli("--epochs", trace)
     v3 = v2.replace("M2CAMERA2", "M2CAMERA3").replace("BEGIN\t1\t1\t2\t2\t3\n", "BEGIN\t1\t1\t2\t2\t3\t1\n")
+    trace.write_bytes(v3.encode())
+    observed=cli("--audit-rig", trace, "1", "1")
+    assert b"principal_before_crtc\t248\t192" in observed
+    assert b"optical_axes\t1\t2\t-3" in observed and b"units_per_m\tUNIDENTIFIABLE" in observed
+    assert b"cockpit_identity\tUNTESTED" in observed
+    assert b"game_hmd_start\tHOLD_METRIC_REFERENCES" in observed
+    assert not cli("--audit-rig",trace,"1","2",expected=1)
+    # A rigid ruler does not fit an arbitrary profile. References use the
+    # same focused XYZ representation as the source tap. They are fixtures,
+    # not real Daytona measurements. Independent physical evidence required.
+    refs=root/"rig.txt"
+    ruler=("M2RIG1 1 1 1\n"
+           "width 2 -240 0 1 240 0 1\n"
+           "height 3 0 -250 1 0 500 1\n")
+    refs.write_text(ruler,encoding="ascii")
+    assert b"conditional_units_per_m\t1" in cli("--audit-rig",trace,"1","1",refs)
+    assert b"game_hmd_start\tHOLD_LANDMARK_IDENTITY" in cli("--audit-rig",trace,"1","1",refs)
+    for bad in (ruler.replace("height","width"), ruler.replace("height 3","height 4"),
+                ruler.split("height")[0],ruler.replace("M2RIG1 1","M2RIG1 2"),
+                ruler.replace(" -240 "," -999 "),ruler.replace("height 3","height nan"),
+                ruler.replace("height 3 0 -250 1 0 500 1","height 2 240 0 1 -240 0 1"),
+                ruler.replace("width 2","width 0"),ruler.replace("height 3","height 3x"),
+                ruler.replace(" 240 0 1\n"," -240 0 1\n")):
+        refs.write_text(bad,encoding="ascii")
+        assert not cli("--audit-rig",trace,"1","1",refs,expected=1)
+
     # The native V3 collector merges equal keys and enforces kind-specific
     # focus before sealing. A malformed unselected group invalidates all
     # derived evidence, including attempts to build from a valid first row.

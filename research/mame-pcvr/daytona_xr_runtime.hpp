@@ -2,6 +2,7 @@
 #pragma once
 #include "daytona_xr_frame.hpp"
 #include "daytona_touch_actions.hpp"
+#include "daytona_xr_resolution.hpp"
 #include <dxgi1_2.h>
 #include <algorithm>
 #include <atomic>
@@ -140,18 +141,6 @@ inline bool DaytonaXrD3D11Extension(const std::vector<XrExtensionProperties>& ex
     }
     return found;
 }
-inline bool DaytonaXrEyeExtent(const XrViewConfigurationView& v,const XrSystemGraphicsProperties& limits,
-                               unsigned& w,unsigned& h) noexcept {
-    w=h=0;
-    if(v.type!=XR_TYPE_VIEW_CONFIGURATION_VIEW||!v.recommendedImageRectWidth||!v.recommendedImageRectHeight||
-       v.recommendedImageRectWidth>v.maxImageRectWidth||v.recommendedImageRectHeight>v.maxImageRectHeight||
-       !v.recommendedSwapchainSampleCount||v.recommendedSwapchainSampleCount>v.maxSwapchainSampleCount)return false;
-    // Single-sample D3D11 copy path remains unchanged; never assume a
-    // larger recommendation is supported by the runtime or renderer.
-    w=std::min({v.recommendedImageRectWidth,limits.maxSwapchainImageWidth,DiagnosticD3D11Renderer::MaxEyeDimension});
-    h=std::min({v.recommendedImageRectHeight,limits.maxSwapchainImageHeight,DiagnosticD3D11Renderer::MaxEyeDimension});
-    return w&&h;
-}
 class DaytonaXrRuntime {
     DaytonaSceneMailbox& mailbox_;
     std::thread::id owner_=std::this_thread::get_id();
@@ -241,19 +230,17 @@ class DaytonaXrRuntime {
         const auto proceed=[&](){return DaytonaMayBeginSession(false,stop_requested);};
         if(!proceed())return false;
         std::uint32_t count=0;
-        if(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,0,&count,nullptr)!=XR_SUCCESS||count!=2)return false;
-        if(!proceed())return false;
-        std::array<XrViewConfigurationView,2> views{};
-        for(auto& v:views)v.type=XR_TYPE_VIEW_CONFIGURATION_VIEW;
-        if(xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,2,&count,views.data())!=XR_SUCCESS||count!=2)return false;
-        // Validate both eyes before allocating either swapchain.
-        std::array<unsigned,2> widths{},heights{};
-        for(unsigned e=0;e<2;++e)if(!DaytonaXrEyeExtent(views[e],limits,widths[e],heights[e]))return false;
+        DaytonaXrEyePlans plans{};
+        auto enumerate=[&](std::uint32_t capacity,std::uint32_t* n,XrViewConfigurationView* views){
+            return xrEnumerateViewConfigurationViews(instance_,system_,XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,capacity,n,views);
+        };
+        // Validate the whole pair before allocating either swapchain.
+        if(!DaytonaXrQueryEyePlans(enumerate,proceed,limits,DiagnosticD3D11Renderer::MaxEyeDimension,plans))return false;
         if(!SelectColorFormat(limits,stop_requested))return false;
         for(unsigned e=0;e<2;++e){
             if(!proceed())return false;
             auto& t=targets_[e];
-            const auto w=widths[e],h=heights[e];
+            const auto w=plans[e].width,h=plans[e].height;
             XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
             ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
             ci.format=color_format_;ci.sampleCount=1;ci.width=w;ci.height=h;
@@ -274,7 +261,15 @@ class DaytonaXrRuntime {
         }
         // Do not create a live renderer or grant a producer epoch for
         // incompatible, aliased or wrong-device runtime eye images.
-        return proceed()&&DaytonaXrTargetPairValid(targets_,device_.Get());
+        if(!proceed()||!DaytonaXrTargetPairValid(targets_,device_.Get()))return false;
+        for(unsigned e=0;e<2;++e){
+            const auto& p=plans[e];
+            std::cerr<<"DaytonaVR: OpenXR render eye="<<e<<" requested="<<p.requestedWidth<<"x"<<p.requestedHeight
+                     <<" effective="<<targets_[e].width<<"x"<<targets_[e].height
+                     <<" policy="<<(p.limited()?"uniform-cap":"runtime-recommended")
+                     <<" samples=1; swapchain verified, not stream resolution\n";
+        }
+        return proceed();
     }
     bool Poll(const std::atomic<bool>* stop_requested){
         // Never submit using stale lifecycle/space state if a bounded poll

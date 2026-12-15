@@ -12,6 +12,7 @@ inline DaytonaSceneStatus DaytonaStereoFailureStatus(DaytonaStereoBuildFailure f
     case DaytonaStereoBuildFailure::ViewMixed:return DaytonaSceneStatus::ViewMixed;
     case DaytonaStereoBuildFailure::Projection:return DaytonaSceneStatus::ProjectionRejected;
     case DaytonaStereoBuildFailure::DepthClipped:return DaytonaSceneStatus::DepthClipped;
+    case DaytonaStereoBuildFailure::OutsideFov:return DaytonaSceneStatus::OutsideFov;
     default:return DaytonaSceneStatus::Rejected;
     }
 }

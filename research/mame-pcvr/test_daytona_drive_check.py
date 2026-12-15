@@ -506,3 +506,44 @@ with tempfile.TemporaryDirectory() as tmp:
         assert exit_io([rd,wr,(90,'L',kind),end])==[b'0',b'0']
         assert exit_io([rd,(1,'L',kind),wr,end])==[b'0',b'1']
         assert exit_io([wr,(1,'L',kind),rd,rd,wr,end])==[b'2',b'1']
+    # Real shift order, not eight copies of an inferred steering byte.
+    def board(scan_values=(32,128,224), variant='', version=6):
+        body=[('G',5,0,2),('C',0,0x52,0)]
+        for n,steer in enumerate(scan_values):
+            body.append(('A',0,steer,2))
+            bits=[('R',128,(steer>>bit)&1,0) for bit in range(7,-1,-1)]
+            scan=[('W',128,0,0),*bits,('R',38,82,0),('W',66,142,0),('O',66,142,0),
+                  ('W',67,142,0),('O',67,142,0),('R',39,82,0),('W',35,82,0),
+                  ('P',0,82,0),('W',70,71,0),('O',70,71,0)]
+            if n==2:
+                if variant=='alias':scan[2]=('R',129,1,0)
+                if variant=='relatch':scan.insert(3,('W',131,0,0))
+                if variant=='short':del scan[3]
+                if variant=='extra':scan.insert(3,bits[0])
+                if variant=='echo':scan[-2]=('W',70,72,0)
+                if variant=='other':scan.insert(-1,('V',1,0,0))
+                if variant=='generation':scan.insert(5,('G',6,0,2))
+                if variant=='pause':scan.insert(5,('L',0,0,0))
+                if variant=='no-p':del scan[15:17]
+                if variant=='changed':scan[14]=('R',39,83,0)
+                if variant=='D1':scan[3]=('R',128,2,0)
+                if variant=='cross':body[-1]=('A',0,32,2)
+            body.extend(scan)
+        body.append(('L',4,0,0))
+        return f'M2DRIVETIMELINE{version}\tdaytona\n'+''.join(
+            f'{i}\t1\t{1000000000000000 if variant=="time" and i>=len(body)-1 else 0}\t{k}\t{ch}\t{v}\t{src}\n'
+            for i,(k,ch,v,src) in enumerate(body,1))
+    for v in (5,6):
+        lines=run(board(version=v)).splitlines()
+        assert b'board_adc_serial\t3\t3\t32\t224\tBOTH_SIDES' in lines
+        assert b'board_selected_adc\t5\t3\t32\t224\t1\tBOTH_SIDES' in lines
+        assert b'board_path_totals\t3\t2\t0\t1\t0' in lines
+    assert b'board_adc_serial\t3\t1\t255\t255\tALL_FF' in run(board((255,)*3))
+    assert b'board_adc_serial\t3\t1\t128\t128\tFIXED' in run(board((128,)*3))
+    for fault in ('alias','relatch','short','extra','echo','other','generation','pause','D1','time','cross'):
+        out=run(board(variant=fault))
+        assert b'board_selected_adc\t5\t3\t32\t224\t1\tBOTH_SIDES' not in out,fault
+    for fault in ('no-p','changed'):
+        out=run(board(variant=fault))
+        assert b'board_path_totals\t3\t2\t0\t1\t0' not in out
+    run(board()[:-1],1)

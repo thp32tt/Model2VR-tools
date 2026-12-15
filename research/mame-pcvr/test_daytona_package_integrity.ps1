@@ -25,7 +25,7 @@ try {
     $names=@('DaytonaVR.exe','DaytonaVRRenderer.dll','openxr_loader.dll',
         'DaytonaWheelCalibrate.exe','DaytonaCameraCheck.exe','DaytonaDriveCheck.exe',
         'Launch-DaytonaVR.ps1','Start-DaytonaCapture.ps1','00-CAPTURE-DAYTONA.bat',
-        'integration-revision.txt','mame-revision.txt',
+        'DaytonaPlay.exe','00-PLAY-DAYTONA.bat','integration-revision.txt','mame-revision.txt',
         'daytonavr.flt','driver-list.xml','libstdc++-6.dll','libgcc_s_seh-1.dll','libwinpthread-1.dll')
     foreach ($name in $names) {
         $data=if ($name -eq 'integration-revision.txt') {$revision} else {"fixture $name"}

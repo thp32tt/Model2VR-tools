@@ -19,15 +19,15 @@ int main(){
     eye.recommendedSwapchainSampleCount=eye.maxSwapchainSampleCount=1;
     XrSystemGraphicsProperties limits{};limits.maxSwapchainImageWidth=128;limits.maxSwapchainImageHeight=128;
     unsigned w=0,h=0;
-    if(!DaytonaXrEyeExtent(eye,limits,w,h)||w!=128||h!=96)return 19;
+    if(!DaytonaXrEyeExtent(eye,limits,DiagnosticD3D11Renderer::MaxEyeDimension,w,h)||w!=128||h!=77)return 19;
     auto bad=eye;bad.type=XR_TYPE_UNKNOWN;
-    if(DaytonaXrEyeExtent(bad,limits,w,h)||w||h)return 20;
+    if(DaytonaXrEyeExtent(bad,limits,DiagnosticD3D11Renderer::MaxEyeDimension,w,h)||w||h)return 20;
     bad=eye;bad.recommendedImageRectWidth=257;
-    if(DaytonaXrEyeExtent(bad,limits,w,h))return 21;
+    if(DaytonaXrEyeExtent(bad,limits,DiagnosticD3D11Renderer::MaxEyeDimension,w,h))return 21;
     bad=eye;bad.maxSwapchainSampleCount=0;
-    if(DaytonaXrEyeExtent(bad,limits,w,h))return 22;
+    if(DaytonaXrEyeExtent(bad,limits,DiagnosticD3D11Renderer::MaxEyeDimension,w,h))return 22;
     bad=eye;bad.recommendedSwapchainSampleCount=0;
-    if(DaytonaXrEyeExtent(bad,limits,w,h))return 23;
+    if(DaytonaXrEyeExtent(bad,limits,DiagnosticD3D11Renderer::MaxEyeDimension,w,h))return 23;
     for(auto state:{XR_SESSION_STATE_IDLE,XR_SESSION_STATE_READY,XR_SESSION_STATE_SYNCHRONIZED,
         XR_SESSION_STATE_VISIBLE,XR_SESSION_STATE_FOCUSED,XR_SESSION_STATE_STOPPING,
         XR_SESSION_STATE_LOSS_PENDING,XR_SESSION_STATE_EXITING})

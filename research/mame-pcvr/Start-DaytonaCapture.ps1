@@ -16,7 +16,17 @@ try {
     $cap=Join-Path $PSScriptRoot ('capture-'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
     Write-Host "ROM folder: $rom"
     $target=120
-    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds $target
+    # A fixed local name and a literal Y only. Never auto-pick a
+    # joystick, derive an axis, or expand a profile path in cmd.exe.
+    $inputArgs=@{}
+    if ($env:DAYTONA_CAPTURE_USE_WHEEL -ieq 'Y') {
+        $profile=Get-Item -LiteralPath (Join-Path $PSScriptRoot 'selected-wheel.txt') -ErrorAction Stop
+        if ($profile.PSIsContainer -or ($profile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $profile.Length -lt 1 -or $profile.Length -gt 4096) { throw 'Invalid local selected-wheel.txt.' }
+        $inputArgs.WheelProfile=$profile.FullName
+        Write-Host 'Selected wheel input capture requested; axis and button telemetry will be saved locally. No force output.'
+    }
+    & (Join-Path $PSScriptRoot 'Launch-DaytonaVR.ps1') -RomPath $rom -RequirePackage -Mode Capture -CaptureDirectory $cap -DriveStartSeconds 30 -CameraStartSeconds 30 -CameraSampleParses 60 -CaptureSeconds $target @inputArgs
     $gameReturned=$true
     $terminal,$flushed=@(Get-Content -LiteralPath (Join-Path $cap 'drive-terminal.txt') -TotalCount 2)
     $linkReport=@(Get-Content -LiteralPath (Join-Path $cap 'camera-drive-links.txt') -TotalCount 4)
@@ -81,6 +91,14 @@ try {
         throw "Incomplete drive-board I/O (reads=$reads writes=$writes). Camera links are saved. Keep this capture for diagnosis."
     }
     Write-Host "Drive-board I/O in final clock segment: reads=$reads writes=$writes (not force or physical input)."
+    if ($inputArgs.Count) {
+        $adc=@(Get-Content -LiteralPath (Join-Path $cap 'wheel-board-adc.txt') -TotalCount 4)
+        if ($adc.Count -ne 3 -or $adc[0] -cne 'status=SERIAL_OBSERVED_ONLY' -or
+            $adc[1] -cne 'scope=selected_serial_input_only_not_physical_direction_force_or_HMD' -or $adc[2] -cne 'output=OFF') {
+            throw 'Selected wheel serial input unconfirmed. Keep wheel-board-adc.txt and drive-check.txt. Output OFF.'
+        }
+        Write-Host 'Observed selected serial steering only. Physical direction, force and HMD untested.'
+    }
     Write-Host "Linked capture saved (last drive second $exitSecond, last camera second $lastSec). Keep: $cap"
     exit 0
 } catch {

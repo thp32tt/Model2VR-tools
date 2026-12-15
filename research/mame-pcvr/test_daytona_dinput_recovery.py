@@ -50,4 +50,17 @@ with tempfile.TemporaryDirectory() as tmp:
             assert states == ["S", "S", "L"]
         else:
             assert states[3] == "S" and states[-1] == "L"
+    # Both recovery paths must release the selected lease before touching
+    # Acquire. Lease owner is attached AFTER stock joystick configuration.
+    provider = generated[generated.index("class joystick_input_dinput"):generated.index("} // anonymous namespace",generated.index("class joystick_input_dinput"))]
+    assert "create_device<daytona_joystick>" in provider
+    assert provider.index("add_device(DEVICE_CLASS_JOYSTICK") < provider.index("BindDaytona(")
+    assert provider.index("add_device(DEVICE_CLASS_JOYSTICK") < provider.index("AuditDaytonaInput(") < provider.index("BindDaytona(")
+    assert "instance->guidInstance, instance->guidProduct" in provider
+    poll = method("void dinput_joystick_device::poll(")
+    assert "DaytonaSelectedPollSource selected{model2vr_mame::SelectedDaytonaWheel(),this}" in poll
+    assert poll.count("selected.PublishFromPoll(") == 1
+    assert "instance->guidInstance, false" in provider
+    assert generated.count("if (!daytona_before_retry(*this)) return result;") == 2
+    assert "DaytonaLeaseReason::Unqualified" in provider
     print("Generated DirectInput poll + GetDeviceState recovery passed (scripted device; physical FFB UNTESTED)")

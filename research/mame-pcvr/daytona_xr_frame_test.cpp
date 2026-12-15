@@ -270,6 +270,17 @@ int main(){
     }
     cancel_frame.store(false);
     CHECK(fresh(1));
+    // Exact source key, valid depth but no lateral game geometry. No
+    // image acquisition, submission, or stale prior projection on failure.
+    {
+        auto outside=profile;outside.origin_source[0]=10000;
+        DaytonaSceneStatus observed{};
+        CHECK(SubmitDaytonaXrFrame(xr,session,space,anchor,targets,live,c.Get(),epoch,outside,false,
+            XR_NULL_HANDLE,nullptr,nullptr,nullptr,false,&observed)==DaytonaXrResult::Empty);
+        CHECK(observed==DaytonaSceneStatus::OutsideFov&&submitted==0&&count==4);
+        CHECK(calls[0]==1&&calls[1]==2&&calls[2]==3&&calls[3]==10);
+        count=0;
+    }
     // A mirrored profile matches the source key but leaves neither
     // eye with depth. End this frame without acquiring a swapchain;
     // the next valid profile must recover on the same live scene.

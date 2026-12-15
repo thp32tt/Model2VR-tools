@@ -164,7 +164,19 @@ struct SelectedWheelSample {
     std::uint64_t generation=0; // increments at live-to-lost and explicit reset boundaries
     DaytonaWheelAdmission admission=DaytonaWheelAdmission::Waiting;
     unsigned rearm_mask=0; // configured conditions not satisfied by the latest admitted poll
+    std::uint64_t board_poll=0; // only an exact, admitted, bound DirectInput observation
+    std::int32_t board_normalized=0;
 };
+// Drive CPU MSM6253 channel 0 uses the same calibrated cabinet scale as
+// the main game. This is a sensor input, not a motor-direction mapping.
+// A stale/invalid selected device must never fall back to a second wheel.
+template<class NativeSteer>
+std::uint8_t DaytonaDriveSteering(const SelectedWheelSample& sample,NativeSteer native){
+    if(sample.mode==SelectedWheelMode::Native)return native();
+    if(sample.mode!=SelectedWheelMode::Explicit||!sample.fresh||
+       sample.admission!=DaytonaWheelAdmission::Live)return 0x80;
+    return sample.cabinet.steering;
+}
 // Preserve transitions between MAME gearbox reads. This is a bounded
 // chronological journal, not a second DirectInput owner or force producer.
 struct SelectedWheelGearBatch {
@@ -205,11 +217,136 @@ inline bool DaytonaValidWheelPollPayload(const std::array<std::int32_t,8>& axes,
     }
     return true;
 }
+// One emulation owner, no cross-thread reads. A pin event alone is not a
+// motor command: reset and DDR changes can emit unrelated port callbacks.
+// Bind only one eight-bit latch, its actual MSB-first readback, and the
+// nested same-tick $46 write / pin echo. Transport is passive, never torque.
+class DaytonaDriveCycle {
+    friend class SelectedWheelState;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point at_{};
+    std::uint64_t generation_=0;
+    std::int64_t seconds_=0,atto_=0;
+    unsigned sensor_=0,bits_=0,serial_=0,raw_=0;
+    std::uint64_t poll_=0;
+    enum class Phase { Empty, Latched, Written, Echoed };
+    Phase phase_=Phase::Empty;
+public:
+    void Abort()noexcept {*this={};}
+    void Latch(const SelectedWheelSample& s,Clock::time_point now=Clock::now())noexcept {
+        *this={};
+        if(s.mode!=SelectedWheelMode::Explicit||!s.fresh||s.admission!=DaytonaWheelAdmission::Live||
+           s.cabinet.steering<32||s.cabinet.steering>224)return;
+        poll_=s.board_poll;at_=now;generation_=s.generation;sensor_=s.cabinet.steering;phase_=Phase::Latched;
+    }
+    void Serial(unsigned value)noexcept {
+        if(phase_!=Phase::Latched||bits_>=8||value>255){phase_=Phase::Empty;return;}
+        serial_=2*serial_+(value&1);++bits_;
+    }
+    void Write(unsigned value,std::int64_t seconds,std::int64_t atto)noexcept {
+        if(phase_!=Phase::Latched||bits_!=8||serial_!=sensor_||value>255||
+           seconds<0||atto<0||atto>=1000000000000000000LL){phase_=Phase::Empty;return;}
+        raw_=value;seconds_=seconds;atto_=atto;phase_=Phase::Written;
+    }
+    void Output(unsigned value,std::int64_t seconds,std::int64_t atto)noexcept {
+        phase_=phase_==Phase::Written&&value==raw_&&seconds_==seconds&&atto_==atto
+            ? Phase::Echoed : Phase::Empty;
+    }
+};
+inline DaytonaDriveCycle& CurrentDaytonaDriveCycle(){
+    static thread_local DaytonaDriveCycle cycle;return cycle;
+}
+// Not an actuator lease. A caller observes a recent raw pin only if the
+// original selected device subsequently completed another valid poll.
+struct DaytonaDrivePreview {
+    using Clock=std::chrono::steady_clock;
+    std::uint64_t sequence=0,generation=0;
+    int axis=-1;
+    unsigned raw=0,sensor=0;
+    Clock::time_point observed{},deadline{};
+};
+// Bench-only interface for a separately verified per-device decoder.
+// Raw board bytes, steering inversion, and game command bytes do NOT
+// establish the sign or magnitude of a physical constant-force effect.
+// No decoder, device creation, or hardware arming is provided here.
+struct DaytonaDecodedEffect {
+    std::uint64_t sequence=0,generation=0;
+    int axis=-1;
+    unsigned raw=0;
+    int nominal=0; // signed, DirectInput nominal units (not N m)
+    bool validated=false;
+};
+struct DaytonaEffectPlan {
+    int nominal=0,axis=-1;
+    unsigned duration_us=0; // zero means no start; never send an infinite effect
+    bool stop=false;
+};
+class DaytonaForceEnvelope {
+    using Clock=DaytonaDrivePreview::Clock;
+    bool armed_=false,active_=false,decoded_=false;
+    unsigned raw_=0,sensor_=0;
+    int nominal_=0;
+    std::uint64_t sequence_=0,generation_=0;
+    int axis_=-1;
+    Clock::time_point last_{},until_{},seen_{},lease_{};
+    static bool Fresh(const DaytonaDrivePreview& p,Clock::time_point now)noexcept {
+        return p.sequence&&p.axis>=0&&p.axis<8&&p.raw<=255&&p.sensor>=32&&p.sensor<=224&&
+               p.observed<=now&&now<p.deadline&&
+               p.observed<=Clock::time_point::max()-std::chrono::milliseconds(40)&&
+               p.deadline<=p.observed+std::chrono::milliseconds(40);
+    }
+public:
+    bool Armed()const noexcept{return armed_;}
+    DaytonaEffectPlan Stop()noexcept {
+        armed_=false;active_=false;return {0,-1,0,true};
+    }
+    // Arm on an idle baseline, never start from a pre-existing level.
+    bool Arm(const DaytonaDrivePreview& p,int actuator,Clock::time_point now)noexcept {
+        if(armed_||!Fresh(p,now)||actuator!=p.axis)return false;
+        armed_=true;axis_=actuator;generation_=p.generation;sequence_=p.sequence;
+        last_=now;seen_=p.observed;lease_=p.deadline;raw_=p.raw;sensor_=p.sensor;decoded_=false;return true;
+    }
+    // The consumer must stop on rejection/loss and send a *finite*
+    // device-side duration even when a watchdog runs. No silent restarts.
+    DaytonaEffectPlan Tick(const DaytonaDrivePreview& p,const DaytonaDecodedEffect& d,
+                           bool focused,Clock::time_point now)noexcept {
+        if(!armed_||!focused||!Fresh(p,now)||p.axis!=axis_||p.generation!=generation_||
+           now<last_||now>=lease_||p.observed<seen_||p.sequence<sequence_||(active_&&now>=until_)||
+           !d.validated||d.sequence!=p.sequence||d.generation!=generation_||
+           d.axis!=axis_||d.raw!=p.raw||d.nominal< -10000||d.nominal>10000)return Stop();
+        last_=now;
+        if(p.sequence==sequence_){
+            if(p.observed!=seen_||p.deadline!=lease_||p.raw!=raw_||p.sensor!=sensor_||
+               (decoded_&&d.nominal!=nominal_))return Stop();
+            return {}; // no restart/extension
+        }
+        lease_=p.deadline;raw_=p.raw;sensor_=p.sensor;nominal_=d.nominal;decoded_=true;
+        sequence_=p.sequence;seen_=p.observed;
+        const auto remaining=std::chrono::duration_cast<std::chrono::microseconds>(p.deadline-now);
+        if(remaining.count()<1)return Stop();
+        if(!d.nominal){active_=false;return {0,axis_,0,true};}
+        const auto duration=std::min(remaining,std::chrono::microseconds(20000));
+        active_=true;until_=now+duration;
+        return {std::clamp(d.nominal,-1000,1000),axis_,static_cast<unsigned>(duration.count()),false};
+    }
+};
+// Summary of one continuous generation. Only a later accepted poll may
+// confirm a complete ADC0 latch -> eight D0 reads -> W46/O46 transaction.
+// A path observation is not wheel direction, game response or torque.
+struct DaytonaBoardEvidence {
+    const char* status="UNBOUND";
+    int axis=-1;
+    std::uint64_t generation=0,count=0,center=0;
+    unsigned minimum=0,maximum=0;
+    std::int32_t low_raw=0,high_raw=0;
+};
 class SelectedWheelState {
 public:
     using Clock=std::chrono::steady_clock;
     using AdmissionClock=std::function<Clock::time_point()>;
 private:
+    DaytonaDrivePreview pending_drive_{},observed_drive_{};
+    std::uint64_t drive_sequence_=0;
     const SelectedWheelProfile profile_;
     std::mutex mutex_;
     SelectedWheelSample sample_;
@@ -219,6 +356,40 @@ private:
     unsigned last_button_count_=0;
     bool suspended_=false,finished_=false,provider_available_=true;
     bool paddle_conflict_=false;
+    // Only a selected, query-confirmed absolute axis can contribute proof.
+    // This pointer is compared for equality only, never dereferenced or logged.
+    const void* board_owner_=nullptr;
+    bool board_bound_=false,board_rejected_=false;
+    std::uint64_t poll_serial_=0;
+    struct BoardObservation {
+        std::uint64_t poll=0;
+        std::int32_t normalized=0;
+        unsigned serial=0;
+        Clock::time_point started{};
+    } waiting_{};
+    DaytonaBoardEvidence coverage_{};
+    Clock::time_point proof_start_{},proof_completed_{};
+    // A continuing stream of live polls while parked is not evidence
+    // of continuing steering movement. Age each band independently.
+    std::array<Clock::time_point,3> band_{};
+    void DropProof()noexcept {
+        waiting_={};coverage_={};proof_start_={};proof_completed_={};band_={};
+    }
+    void ConfirmProof(Clock::time_point now)noexcept{
+        const auto w=waiting_;waiting_={};
+        if(!w.poll)return;
+        // Never bridge a stale period, even when the regular game input
+        // remains admitted under its separate, longer compatibility lease.
+        if(coverage_.count&&(now<proof_completed_||now>=proof_start_+std::chrono::milliseconds(40)))DropProof();
+        auto& c=coverage_;
+        if(!c.count||w.serial<c.minimum){c.minimum=w.serial;c.low_raw=w.normalized;}
+        if(!c.count||w.serial>c.maximum){c.maximum=w.serial;c.high_raw=w.normalized;}
+        if(w.serial<=120)band_[0]=w.started;
+        if(w.serial>=126&&w.serial<=130){++c.center;band_[1]=w.started;}
+        if(w.serial>=136)band_[2]=w.started;
+        ++c.count;c.generation=generation_;proof_start_=w.started;proof_completed_=now;
+    }
+
     Clock::time_point admission_floor_=Clock::time_point::min();
     Clock::time_point revocation_floor_=Clock::time_point::min();
     bool revoked_=false;
@@ -232,6 +403,7 @@ private:
         return DaytonaWheelAdmission::Waiting;
     }
     void Clear(DaytonaWheelAdmission reason=DaytonaWheelAdmission::Waiting,unsigned mask=0)noexcept {
+        pending_drive_={};observed_drive_={};DropProof();
         // A resume/reset/reacquire does not imply provider availability.
         const auto lifecycle=LifecycleAdmission();
         if(lifecycle!=DaytonaWheelAdmission::Waiting){reason=lifecycle;mask=0;}
@@ -271,6 +443,77 @@ public:
     }
     bool Matches(std::string_view id)const noexcept {
         return profile_.mode==SelectedWheelMode::Explicit&&id==profile_.id;
+    }
+    bool BindBoardAudit(std::string_view id,const void* owner,int axis,unsigned offset,bool verified){
+        if(!Matches(id))return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        DropProof();
+        if(board_bound_||board_rejected_||!owner||!verified||axis<0||axis>7||
+           axis!=profile_.axes[0]||offset!=4u*unsigned(axis)){
+            board_rejected_=true;board_owner_=nullptr;return false;
+        }
+        board_bound_=true;board_owner_=owner;return true;
+    }
+    DaytonaBoardEvidence BoardAudit(Clock::time_point now=Clock::time_point::min()){
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(now==Clock::time_point::min())now=Clock::now();
+        auto c=coverage_;c.axis=profile_.mode==SelectedWheelMode::Explicit?profile_.axes[0]:-1;
+        if(board_rejected_)c.status="BINDING_REJECTED";
+        else if(!board_bound_)c.status="UNBOUND";
+        else if(!c.count)c.status="NO_MATCH";
+        else if(!sample_.fresh||c.generation!=generation_||now<proof_completed_||now<admission_floor_||
+                now>=proof_start_+std::chrono::milliseconds(40)||GearExpired(now))c.status="STALE";
+        else if(c.minimum==c.maximum)c.status="FIXED";
+        else if(c.count>=3&&c.minimum<=120&&c.maximum>=136&&c.center&&c.low_raw!=c.high_raw){
+            const auto recent=[now](Clock::time_point start){
+                return start<=Clock::time_point::max()-std::chrono::seconds(3)&&
+                       now>=start&&now<start+std::chrono::seconds(3);
+            };
+            c.status=std::all_of(band_.begin(),band_.end(),recent)?"BOTH_SIDES":"STALE_SWEEP";
+        }
+        else c.status="PARTIAL";
+        return c;
+    }
+    void ReportBoardAudit(){
+        if(profile_.mode!=SelectedWheelMode::Explicit||!DaytonaPathEnv("DAYTONAVR_WHEEL_PROBE"))return;
+        const auto c=BoardAudit();
+        std::fprintf(stderr,"DaytonaVR board ADC: status=%s axis=%d generation=%llu confirmed=%llu min=%u max=%u center=%llu min_norm=%d max_norm=%d; serial input only; output=OFF\n",
+            c.status,c.axis,static_cast<unsigned long long>(c.generation),static_cast<unsigned long long>(c.count),
+            c.minimum,c.maximum,static_cast<unsigned long long>(c.center),int(c.low_raw),int(c.high_raw));
+    }
+    // The sensor lease starts at the provider's ORIGINAL poll, not at the
+    // later board echo or the next poll. No older record survives an error.
+    bool OfferDriveCycle(DaytonaDriveCycle& cycle,Clock::time_point now=Clock::time_point::min()){
+        const auto c=cycle;cycle={};
+        if(profile_.mode!=SelectedWheelMode::Explicit)return false;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(now==Clock::time_point::min())now=Clock::now();
+        pending_drive_={};
+        if(c.phase_!=DaytonaDriveCycle::Phase::Echoed||!sample_.fresh||
+           sample_.admission!=DaytonaWheelAdmission::Live||generation_!=c.generation_||
+           last_>c.at_||c.at_>now||
+           sample_.cabinet.steering!=c.sensor_||drive_sequence_==~std::uint64_t(0)||
+           last_>Clock::time_point::max()-std::chrono::milliseconds(40)||
+           now>=last_+std::chrono::milliseconds(40)||GearExpired(now)){
+            observed_drive_={};DropProof();return false;
+        }
+        // A poll may have landed between ReadCabinet and the latch. Equal
+        // steering bytes/timestamps do not by themselves identify that poll.
+        if(c.poll_&&c.poll_==sample_.board_poll&&board_owner_&&!board_rejected_)
+            waiting_={c.poll_,sample_.board_normalized,c.serial_,last_};
+        else DropProof();
+        pending_drive_={++drive_sequence_,generation_,profile_.axes[0],c.raw_,c.sensor_,
+                        now,last_+std::chrono::milliseconds(40)};
+        return true;
+    }
+    DaytonaDrivePreview DrivePreview(std::string_view id,Clock::time_point now=Clock::time_point::min()){
+        if(!Matches(id))return {};
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(now==Clock::time_point::min())now=Clock::now();
+        if(!sample_.fresh||!observed_drive_.sequence||generation_!=observed_drive_.generation||
+           now<admission_floor_||now<observed_drive_.observed||now>=observed_drive_.deadline||
+           SampleExpired(now)||GearExpired(now))return {};
+        return observed_drive_;
     }
     // The existing provider may query the immutable selected steering slot
     // for the exact device only. This is input mapping, not motor discovery.
@@ -499,7 +742,7 @@ public:
     bool PublishFromPoll(std::string_view id,const std::array<std::int32_t,8>& axes,
                          std::uint8_t available,std::uint32_t buttons,unsigned button_count,
                          Clock::time_point started,Clock::time_point finished,
-                         const AdmissionClock& clock={}){
+                         const AdmissionClock& clock={},const void* provider=nullptr){
         if(!Matches(id))return false;
         std::lock_guard<std::mutex> lock(mutex_);
         // Equal clock ticks cannot establish that a poll began after loss,
@@ -547,7 +790,36 @@ public:
         // A delayed overlapping poll cannot replace a newer sample or
         // revoke it with a stale failure.
         admission_floor_=admitted;
+        if(board_owner_&&provider!=board_owner_){
+            board_rejected_=true;board_owner_=nullptr;DropProof();
+        }
+        if(board_owner_&&poll_serial_!=~std::uint64_t(0)){
+            sample_.board_poll=++poll_serial_;
+            sample_.board_normalized=axes[profile_.axes[0]];
+        }else DropProof();
+        if(pending_drive_.sequence){
+            if(pending_drive_.generation==generation_&&started>=pending_drive_.observed&&
+               admitted<pending_drive_.deadline){
+                observed_drive_=pending_drive_;
+                ConfirmProof(admitted);
+            }else{observed_drive_={};DropProof();}
+            pending_drive_={};
+        }
         return true;
+    }
+};
+// One non-owning view for this single MAME poll. Carry the actual provider
+// instance through the original selected poll API, not a global "current"
+// owner; a second device with the same text identity is not interchangeable.
+struct DaytonaSelectedPollSource {
+    SelectedWheelState& state;
+    const void* provider;
+    bool Matches(std::string_view id)const {return state.Matches(id);}
+    bool PublishFromPoll(std::string_view id,const std::array<std::int32_t,8>& axes,
+                         std::uint8_t available,std::uint32_t buttons,unsigned button_count,
+                         SelectedWheelState::Clock::time_point start,SelectedWheelState::Clock::time_point finish,
+                         const SelectedWheelState::AdmissionClock& clock)const {
+        return state.PublishFromPoll(id,axes,available,buttons,button_count,start,finish,clock,provider);
     }
 };
 // Emulation-owner observation only: never log debugger peeks or every ADC

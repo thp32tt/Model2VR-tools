@@ -125,6 +125,78 @@ bool Candidate(const Record& r,const Group& g){
        std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6)return false;
     return MatchRecord(r,ConvertDaytonaBridgeProfile(p))==Match::Match;
 }
+// Projection geometry only. The pre-CRTC principal point is not a physical
+// camera position. For positive depth the MAME object perspective origin
+// is the ray intersection in de-focused camera space, not the driver's seat.
+void AuditRig(const std::vector<Record>& records,const std::string& parse,const std::string& group,
+              const std::filesystem::path* references){
+    std::int64_t id=0;unsigned index=0;
+    Require(ReadFields(parse,id)&&ReadFields(group,index)&&id>0&&index,"invalid rig key");
+    const auto r=std::find_if(records.begin(),records.end(),[&](const Record& a){return a.id==id;});
+    Require(r!=records.end()&&r->epoch>0&&index<=r->groups.size(),"rig needs an observed epoch/parse/group");
+    const auto& g=r->groups[index-1];
+    Require(Candidate(*r,g)&&g.xy_observed&&g.zmax>0,"rig needs an unambiguous object group");
+    auto p=ConvertDaytonaBridgeProfile(g.p);
+    p.axes={p.focus[0]>0?1:-1,p.focus[1]>0?2:-2,-3};
+    p.origin_source={0,0,0};
+    if(references){
+        // Require at least two distinct rulers using focused source endpoints.
+        // Bounds are a necessary check, NOT proof of vertex correspondence.
+        Require(std::filesystem::is_regular_file(*references)&&std::filesystem::file_size(*references)<=65536,
+                "invalid or oversized ruler file");
+        std::ifstream in(*references,std::ios::binary);std::string row,tag;
+        std::int64_t epoch=0,record=0;unsigned n=0;
+        Require(bool(std::getline(in,row))&&ReadFields(row,tag,epoch,record,n)&&tag=="M2RIG1"&&
+                epoch==r->epoch&&record==r->id&&n==index,"mismatched rig epoch/parse/group");
+        using Point=std::array<double,3>;
+        struct Ruler {std::string key; Point a,b;double metres;};
+        std::vector<Ruler> rulers;std::vector<double> ratios;
+        const auto raw=[&](const Point& v){
+            Require(v[0]>=g.xmin&&v[0]<=g.xmax&&v[1]>=g.ymin&&v[1]<=g.ymax&&
+                    v[2]>=g.zmin&&v[2]<=g.zmax&&v[2]>0,"ruler outside source bounds");
+            return Point{v[0]/p.focus[0],v[1]/p.focus[1],v[2]};
+        };
+        const auto distance=[](const Point& a,const Point& b){
+            return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+        };
+        while(std::getline(in,row)){
+            Ruler m{};auto& a=m.a;auto& b=m.b;
+            Require(rulers.size()<128&&row.size()<=1024&&
+                    ReadFields(row,m.key,m.metres,a[0],a[1],a[2],b[0],b[1],b[2])&&
+                    !m.key.empty()&&m.key.size()<=64&&m.key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==std::string::npos&&
+                    Bounded(m.metres)&&m.metres>0,"invalid physical ruler");
+            a=raw(a);b=raw(b);
+            if(b<a)std::swap(a,b);
+            for(const auto& prior:rulers)Require(prior.key!=m.key&&(prior.a!=a||prior.b!=b),"duplicate ruler");
+            const double ratio=distance(a,b)/m.metres;
+            Require(std::isfinite(ratio)&&ratio>=.0001&&ratio<=1e6,"invalid units per metre");
+            rulers.push_back(m);ratios.push_back(ratio);
+        }
+        Require(in.eof()&&!in.bad()&&ratios.size()>=2,"need two independent physical references");
+        std::sort(ratios.begin(),ratios.end());
+        p.units_per_m=(ratios[ratios.size()/2]+ratios[(ratios.size()-1)/2])/2;
+        // Existing tools/build_daytona_camera_profile.py scale policy, now
+        // checked through the native tracking transform. Do not write a rig.
+        for(const auto& m:rulers){
+            Point a{},b{};
+            Require(DaytonaSourceToTracking(p,m.a,a)&&DaytonaSourceToTracking(p,m.b,b)&&
+                    std::abs(distance(a,b)/m.metres-1)<=.03,"metric references disagree");
+        }
+    }
+    std::cout.imbue(std::locale::classic());
+    std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10)
+             <<"epoch_parse_group\t"<<r->epoch<<'\t'<<r->id<<'\t'<<index<<'\n'
+             <<"principal_before_crtc\t"<<p.center[0]<<'\t'<<384-p.center[1]<<'\n'
+             <<"optical_axes\t"<<p.axes[0]<<'\t'<<p.axes[1]<<"\t-3\n"
+             <<"optical_origin\t0\t0\t0\n";
+    if(references)std::cout<<"conditional_units_per_m\t"<<p.units_per_m<<"\nlandmark_identity\tUNVERIFIED\n";
+    else std::cout<<"units_per_m\tUNIDENTIFIABLE\n";
+    std::cout<<"cockpit_identity\tUNTESTED\nphysical_calibration\tUNTESTED\n";
+    // An audit never manufactures a launch profile. Two entered rulers
+    // can agree numerically without identifying actual cockpit landmarks.
+    std::cout<<"game_hmd_start\t"<<(references?"HOLD_LANDMARK_IDENTITY":"HOLD_METRIC_REFERENCES")<<'\n';
+}
+
 void Prefix(std::ostream& out,const DaytonaBridgeProfile& p){
     out<<p.window;for(auto v:p.viewport)out<<' '<<v;for(auto v:p.center)out<<' '<<v;
     for(auto v:p.focus)out<<' '<<v;
@@ -376,6 +448,11 @@ template<class Char> int Run(int argc,Char** argv){
             else MatchTrace(records,ConvertDaytonaBridgeCalibration(c));
             return 0;
         }
+        if((argc==5||argc==6)&&std::filesystem::path(argv[1])=="--audit-rig"){
+            const auto refs=argc==6?std::filesystem::path(argv[5]):std::filesystem::path{};
+            AuditRig(ReadTrace(std::filesystem::path(argv[2])),std::filesystem::path(argv[3]).string(),
+                     std::filesystem::path(argv[4]).string(),argc==6?&refs:nullptr);return 0;
+        }
         if((argc==12||argc==16)&&std::filesystem::path(argv[1])=="--build"){
             const auto records=ReadTrace(std::filesystem::path(argv[2]));
             std::int64_t id=0;unsigned index=0;
@@ -401,7 +478,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --inspect-linked camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --majority-runs camera.tsv sample_parses | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --inspect-linked camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --majority-runs camera.tsv sample_parses | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --audit-rig camera.tsv parse group [reference-rulers] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

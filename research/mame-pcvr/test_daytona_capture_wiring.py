@@ -18,6 +18,26 @@ else:
     raise AssertionError('unexpected scheduler source admitted')
 clock='machine().scheduler().daytona_capture_time()'
 assert driver.count(clock)==19 and video.count(clock)==7
+# Z80 serial steering must be latched by the original MSM6253 only once.
+# No cabinet A/gear commit, synthetic read or second input device.
+binding='subdevice<msm6253_device>("driveadc")->set_input_cb<0>(*this, FUNC(model2o_state::daytona_drive_steering_r));'
+assert driver.count(binding)==1, "unassigned drive board ADC0 reads 0xff"
+config=driver.split("void model2o_state::daytona(machine_config &config)",1)[1].split("\n}",1)[0]
+assert config.index('sj25_0207_01(config);')<config.index(binding)
+callback=driver.split('ioport_value model2o_state::daytona_drive_steering_r()',1)[1].split("\n}",1)[0]
+assert callback.count("SelectedDaytonaWheel().ReadCabinet(false)")==1
+assert callback.count('ioport("STEER")->read()')==1 and 'DaytonaDriveSteering' in callback
+assert not any(call in callback for call in ('RecordDaytona', 'Publish', 'ReadGear', 'daytona_steer_r()'))
+assert driver.count('subdevice<msm6253_device>("driveadc")->address_w(offset, data);')==1
+assert driver.count('subdevice<msm6253_device>("driveadc")->d0_r(space);')==1
+
+assert callback.count('CurrentDaytonaDriveCycle().Latch(sample)')==1
+serial=driver.split('u8 model2_state::daytona_driveadc_r(',1)[1].split("\n}",1)[0]
+assert serial.index('d0_r(space)')<serial.index('!machine().side_effects_disabled()')<serial.index('if (offset==0) model2vr_mame::CurrentDaytonaDriveCycle().Serial(data)')
+out=driver.split('void model2_state::daytona_driveio2_w(',1)[1].split("\n}",1)[0]
+assert out.index('offset==6')<out.index('CurrentDaytonaDriveCycle().Write(')<out.index('->write(offset, data)')<out.index('OfferDriveCycle(')
+assert driver.count('if constexpr (Channel==0x46) model2vr_mame::CurrentDaytonaDriveCycle().Output(')==1
+assert driver.count('OfferDriveCycle(')==1
 for kind in ('C','P'):
     assert f"const auto stamp={clock}; model2vr_mame::RecordDaytonaTimeline('{kind}',0,data,0,stamp.seconds(),stamp.attoseconds());" in driver
 assert f'const auto t={clock}; model2vr_mame::DaytonaCameraObservations().Begin(t.seconds(),t.attoseconds());' in video

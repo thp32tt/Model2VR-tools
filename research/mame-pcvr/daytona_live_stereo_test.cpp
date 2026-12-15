@@ -177,6 +177,50 @@ int main(){
     // Actual preflight distinguishes an absent exact key from mixed
     // source geometry; neither can replace the previous complete packet.
     DaytonaStereoBuildFailure failure{};
+    // One eye entirely outside any side plane must not replace a prior
+    // stereo packet. A triangle enclosing the frustum has no inside vertex.
+    {
+        StereoPacket guarded;
+        CHECK(BuildLiveStereo(*source,profile,eyes,guarded));
+        const auto original=guarded.triangles[0].vertices[0];
+        for(unsigned side=0;side<4;++side)for(unsigned e=0;e<2;++e){
+            auto lost=eyes;const unsigned k=(side/2)*2;
+            lost[e].fov_tangents[k]=side%2?2.0:-3.0;
+            lost[e].fov_tangents[k+1]=side%2?3.0:-2.0;
+            CHECK(!BuildLiveStereo(*source,profile,lost,guarded,nullptr,{},&failure));
+            CHECK(failure==DaytonaStereoBuildFailure::OutsideFov);
+            for(unsigned i=0;i<2;++i)CHECK(guarded.triangles[0].vertices[0].clip[i]==original.clip[i]);
+        }
+        auto wide=*source;
+        for(auto& vertex:wide.polygons[0].vertices){vertex.x*=8;vertex.y*=8;}
+        CHECK(BuildLiveStereo(wide,profile,eyes,guarded));
+        auto split=*source;
+        auto left=split.polygons[0];
+        for(auto& vertex:left.vertices)vertex.x-=800;
+        for(auto& vertex:split.polygons[0].vertices)vertex.x+=800;
+        split.polygons.insert(split.polygons.begin(),left);
+        CHECK(!BuildLiveStereo(split,profile,eyes,guarded,nullptr,{},&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::OutsideFov);
+        // A different, centrally located triangle outside the depth
+        // interval cannot admit the horizontally excluded triangles.
+        auto distant_polygon=source->polygons[0];
+        for(auto& vertex:distant_polygon.vertices)vertex.z=200;
+        split.polygons.insert(split.polygons.begin(),distant_polygon);
+        CHECK(!BuildLiveStereo(split,profile,eyes,guarded,nullptr,{},&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::OutsideFov);
+        auto edge=packet.triangles[0];
+        for(auto& v:edge.vertices)v.clip[0]={1,1,0.5f,1};
+        CHECK(detail::MayIntersectDaytonaFov(edge,0));
+        for(auto& v:edge.vertices)v.clip[0][0]=std::nextafter(1.f,2.f);
+        CHECK(!detail::MayIntersectDaytonaFov(edge,0));
+        auto lease=box.AcquireLease(epoch,std::chrono::seconds(5));
+        DaytonaLeasedStereoPacket live;
+        CHECK(live.Build(box,lease,profile,eyes));
+        auto outside=profile;outside.origin_source[0]=10;
+        CHECK(!live.Build(box,lease,outside,eyes,nullptr,&failure));
+        CHECK(failure==DaytonaStereoBuildFailure::OutsideFov&&live.Material().data()==source->material.data());
+        CHECK(live.Build(box,lease,profile,eyes));
+    }
     // A correct key and finite clip values do not guarantee a depth
     // interval in both eyes. One failed eye revokes the entire packet.
     auto mirrored=profile;mirrored.axes[2]=3;
