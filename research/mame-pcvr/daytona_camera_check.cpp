@@ -2,6 +2,8 @@
 #include "daytona_view_profile.hpp"
 #include "model2vr_geometry_source.hpp"
 #include <cstdio>
+#include <charconv>
+#include <string_view>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -125,6 +127,153 @@ bool Candidate(const Record& r,const Group& g){
        std::abs(p.focus[0])<1e-6||std::abs(p.focus[1])<1e-6)return false;
     return MatchRecord(r,ConvertDaytonaBridgeProfile(p))==Match::Match;
 }
+// Diagnostic only: corroborate declared source metadata with the exact
+// local bitmap payload, not with a nearby auto-stop screenshot.
+std::string WitnessBytes(const std::filesystem::path& p,std::size_t max){
+    Require(std::filesystem::is_regular_file(p),"expected an ordinary local witness file");
+    std::ifstream f(p,std::ios::binary|std::ios::ate);
+    const auto n=f.tellg();
+    Require(bool(f)&&n>0&&static_cast<std::uintmax_t>(n)<=max,"missing or oversized witness file");
+    std::string bytes(static_cast<std::size_t>(n),'\0');f.seekg(0);
+    Require(bool(f.read(bytes.data(),static_cast<std::streamsize>(n)))&&f.peek()==std::char_traits<char>::eof()&&
+        !f.bad(),"changed, short or invalid witness file");
+    return bytes;
+}
+template<class T> T RigNumber(std::string_view word,int radix=10){
+    T value{};
+    const auto parsed=std::from_chars(word.data(),word.data()+word.size(),value,radix);
+    Require(parsed.ptr==word.data()+word.size()&&parsed.ec==std::errc{}&&!word.empty(),"invalid witness number");
+    return value;
+}
+template<std::size_t N> auto RigSplit(std::string_view line,char delim){
+    std::array<std::string_view,N> out{};
+    for(std::size_t i=0;i<N;++i){
+        const auto at=line.find(delim);
+        Require((at==std::string_view::npos)==(i==N-1),"wrong witness field count");
+        out[i]=line.substr(0,at);
+        if(at!=std::string_view::npos)line.remove_prefix(at+1);
+    }
+    return out;
+}
+template<std::size_t N> auto RigFields(std::string_view line,const char* const (&keys)[N]){
+    auto out=RigSplit<N>(line,' ');
+    for(std::size_t i=0;i<N;++i){
+        const std::string_view k(keys[i]);
+        Require(out[i].size()>k.size()+1&&out[i].substr(0,k.size())==k&&out[i][k.size()]=='=',"unexpected witness field");
+        out[i].remove_prefix(k.size()+1);
+    }
+    return out;
+}
+template<class F> void RigLogLines(std::string_view bytes,const F& accept){
+    Require(!bytes.empty()&&bytes.back()=='\n'&&bytes.find('\0')==std::string_view::npos,"truncated or invalid witness log");
+    for(std::size_t offset=0;offset<bytes.size();){
+        const auto end=bytes.find('\n',offset);
+        auto row=bytes.substr(offset,end-offset);
+        if(!row.empty()&&row.back()=='\r')row.remove_suffix(1);
+        accept(row,offset);
+        offset=end+1;
+    }
+}
+void VerifyRigStill(const std::vector<Record>& records,const std::filesystem::path& log,
+                    const std::filesystem::path& bitmap){
+    const auto bytes=WitnessBytes(log,16*1024*1024);
+    const std::string_view marker="DaytonaVR rig still: ";
+    std::size_t at=0;std::string_view receipt;
+    RigLogLines(bytes,[&](std::string_view row,std::size_t offset){
+        if(row.substr(0,marker.size())==marker){
+            Require(receipt.empty()&&row.size()>marker.size()&&row.size()<512,"duplicate or invalid still receipt");
+            at=offset;receipt=row.substr(marker.size());
+        }
+    });
+    Require(!receipt.empty(),"no exact native still receipt; a timed screenshot alone cannot establish this");
+    auto f=RigFields(receipt,{"epoch","parse","frame","sec","atto","groups","lamps","rect","bgr_fnv","cockpit","metre"});
+    const auto epoch=RigNumber<std::int64_t>(f[0]),id=RigNumber<std::int64_t>(f[1]);
+    const auto frame=RigNumber<std::uint64_t>(f[2]);const auto sec=RigNumber<std::int64_t>(f[3]),atto=RigNumber<std::int64_t>(f[4]);
+    const auto n=RigNumber<unsigned>(f[5]);const auto lamps=RigNumber<int>(f[6]);
+    const auto rect=RigSplit<4>(f[7],',');
+    const auto x=RigNumber<unsigned>(rect[0]),y=RigNumber<unsigned>(rect[1]);
+    const auto w=RigNumber<unsigned>(rect[2]),h=RigNumber<unsigned>(rect[3]);
+    Require(x<=4096&&y<=4096&&w&&w<=1024&&h&&h<=768&&lamps>=-1&&lamps<=15&&
+        f[8].size()==16&&f[9]=="UNVERIFIED"&&f[10]=="UNVERIFIED","invalid native still receipt");
+    const auto digest=RigNumber<std::uint64_t>(f[8],16);
+    const auto rec=std::find_if(records.begin(),records.end(),[&](const Record& r){return r.id==id;});
+    Require(id>0&&epoch>0&&rec!=records.end()&&rec->epoch==epoch&&rec->sec==sec&&rec->atto==atto&&n==rec->groups.size(),
+        "no exact still parse/epoch/camera metadata match");
+    const auto bmp=WitnessBytes(bitmap,54+1024*768*3);
+    const unsigned stride=(w*3+3)&~3u,body=stride*h;
+    Require(bmp.size()==54+body&&bmp[0]=='B'&&bmp[1]=='M',"bitmap length or type differs from receipt");
+    const auto read=[&](unsigned i){std::uint32_t v=0;for(unsigned k=0;k<4;++k)v|=std::uint32_t(static_cast<unsigned char>(bmp[i+k]))<<(8*k);return v;};
+    Require(read(2)==bmp.size()&&read(6)==0&&read(10)==54&&read(14)==40&&read(18)==w&&read(22)==h&&
+        read(26)==(1u|(24u<<16))&&read(30)==0&&read(34)==body&&read(38)==0&&read(42)==0&&read(46)==0&&read(50)==0,
+        "wrong native witness BMP fields");
+    std::uint64_t fp=14695981039346656037ULL;
+    for(unsigned i=0;i<body;++i){
+        const auto byte=static_cast<unsigned char>(bmp[54+i]);
+        Require(i%stride<3*w||!byte,"nonzero witness line padding");
+        fp=(fp^byte)*1099511628211ULL;
+    }
+    Require(fp==digest,"native still pixel fingerprint mismatch");
+    bool screen=false,closed=false,has_forward_object=false,saw_lamps=false;
+    std::array<unsigned,64> positives{};
+    std::array<std::array<int,2>,64> raster_origin{};
+    unsigned seen=0;
+    const auto for_key=[&](const auto& fields,bool frame_needed=true){
+        if(RigNumber<std::int64_t>(fields[0])!=id)return false;
+        if(frame_needed)Require(RigNumber<std::uint64_t>(fields[1])==frame,"still raster frame identity mismatch");
+        return true;
+    };
+    RigLogLines(bytes,[&](std::string_view row,std::size_t offset){
+        const auto rest=[&](std::string_view p){return row.substr(0,p.size())==p?row.substr(p.size()):std::string_view{};};
+        if(auto a=rest("DaytonaVR camera screen: ");!a.empty()){
+            const auto fields=RigFields(a,{"parse","frame","sec","atto","geometry","full","published","forwarded"});
+            if(!for_key(fields))return;
+            const auto ss=RigNumber<std::int64_t>(fields[2]),sa=RigNumber<std::int64_t>(fields[3]);
+            Require(!screen&&offset<at&&ss>=sec&&sa>=0&&sa<1000000000000000000LL&&(ss>sec||sa>=atto)&&
+                fields[4]=="2"&&fields[5]=="1"&&fields[6]=="0"&&fields[7]=="0","not a fresh full desktop screen for this witness");
+            screen=true;
+        }else if(auto a=rest("DaytonaVR camera retire: ");!a.empty()){
+            const auto fields=RigFields(a,{"parse","sec","atto","reason"});
+            Require(!for_key(fields,false),"still camera parse was retired");
+        }else if(auto a=rest("DaytonaVR camera raster: ");!a.empty()){
+            const auto fields=RigFields(a,{"parse","frame","group","preclip","retained","projected","corners","positive_z","origin"});
+            if(!for_key(fields))return;
+            const auto group=RigNumber<unsigned>(fields[2]),pre=RigNumber<unsigned>(fields[3]),keep=RigNumber<unsigned>(fields[4]);
+            const auto got=RigNumber<unsigned>(fields[5]),corners=RigNumber<unsigned>(fields[6]),positive=RigNumber<unsigned>(fields[7]);
+            Require(screen&&!closed&&offset<at&&group==seen+1&&group<=n&&pre==rec->groups[seen].polys&&
+                keep<=pre&&got==keep&&corners>=3*got&&corners<=8*got&&positive<=got,"inconsistent native projected raster group");
+            const auto origin=RigSplit<2>(fields[8],',');
+            const auto ox=RigNumber<int>(origin[0]),oy=RigNumber<int>(origin[1]);
+            Require(ox>=-100000&&ox<=100000&&oy>=-100000&&oy<=100000,"invalid raster principal point");
+            raster_origin[seen]={ox,oy};
+            positives[seen]=positive;
+            const auto& g=rec->groups[seen++];
+            if(g.kind==1&&g.p.focus[0]!=0&&g.p.focus[1]!=0&&positive)has_forward_object=true;
+        }else if(auto a=rest("DaytonaVR camera raster end: ");!a.empty()){
+            const auto fields=RigFields(a,{"parse","frame","status","groups"});
+            if(!for_key(fields))return;
+            Require(screen&&!closed&&offset<at&&fields[2]=="COMPLETE"&&RigNumber<unsigned>(fields[3])==n&&seen==n,
+                "missing complete raster witness");
+            closed=true;
+        }else if(auto a=rest("DaytonaVR cabinet lamps: ");!a.empty()){
+            const auto fields=RigFields(a,{"epoch","parse","frame","vr_mask","cockpit"});
+            if(RigNumber<std::int64_t>(fields[1])!=id)return;
+            Require(screen&&closed&&!saw_lamps&&offset<at&&lamps>=0&&RigNumber<int>(fields[3])==lamps&&
+                RigNumber<std::int64_t>(fields[0])==epoch&&RigNumber<std::uint64_t>(fields[2])==frame&&fields[4]=="UNVERIFIED",
+                "mismatched cabinet lamp corroboration");
+            saw_lamps=true;
+        }
+    });
+    Require(screen&&closed&&has_forward_object&&saw_lamps==(lamps>=0),"incomplete visual raster evidence");
+    const auto dx=raster_origin[0][0]-rec->groups[0].p.center[0],dy=raster_origin[0][1]-(384-rec->groups[0].p.center[1]);
+    for(unsigned i=0;i<n;++i)Require(raster_origin[i][0]-rec->groups[i].p.center[0]==dx&&
+        raster_origin[i][1]-(384-rec->groups[i].p.center[1])==dy,"inconsistent CRTC offsets");
+    std::cout<<"matched_current_native_bitmap\t"<<epoch<<'\t'<<id<<'\t'<<frame<<'\t'<<w<<'\t'<<h<<'\n';
+    for(unsigned i=0;i<n;++i)if(positives[i]&&Candidate(*rec,rec->groups[i]))
+        std::cout<<"candidate_group\t"<<i+1<<"\tprincipal_in_still\t"<<raster_origin[i][0]-int(x)<<
+            '\t'<<raster_origin[i][1]-int(y)<<'\n';
+    std::cout<<"cockpit_identity\tUNVERIFIED\nunits_per_m\tUNIDENTIFIABLE\nphysical_calibration\tUNTESTED\n";
+}
+
 // Projection geometry only. The pre-CRTC principal point is not a physical
 // camera position. For positive depth the MAME object perspective origin
 // is the ray intersection in de-focused camera space, not the driver's seat.
@@ -448,6 +597,10 @@ template<class Char> int Run(int argc,Char** argv){
             else MatchTrace(records,ConvertDaytonaBridgeCalibration(c));
             return 0;
         }
+        if(argc==5&&std::filesystem::path(argv[1])=="--verify-still"){
+            VerifyRigStill(ReadTrace(std::filesystem::path(argv[2])),std::filesystem::path(argv[3]),std::filesystem::path(argv[4]));
+            return 0;
+        }
         if((argc==5||argc==6)&&std::filesystem::path(argv[1])=="--audit-rig"){
             const auto refs=argc==6?std::filesystem::path(argv[5]):std::filesystem::path{};
             AuditRig(ReadTrace(std::filesystem::path(argv[2])),std::filesystem::path(argv[3]).string(),
@@ -478,7 +631,7 @@ template<class Char> int Run(int argc,Char** argv){
             WriteNew(std::filesystem::path(argv[11]),out.str());
             std::cout<<"Observed camera fields combined with operator-supplied axes/units; physical calibration UNTESTED\n";return 0;
         }
-        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --inspect-linked camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --majority-runs camera.tsv sample_parses | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --audit-rig camera.tsv parse group [reference-rulers] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
+        if(argc!=2){std::cerr<<"Usage: DaytonaCameraCheck <profile> | --inspect camera.tsv | --inspect-linked camera.tsv | --bounds camera.tsv [--epoch N] | --epochs camera.tsv | --majority-runs camera.tsv sample_parses | --candidates camera.tsv [--epoch N] | --match profile camera.tsv [--epoch N] | --verify-still camera.tsv game-verbose.log camera-witness.bmp | --audit-rig camera.tsv parse group [reference-rulers] | --depth-envelope profile camera.tsv [--epoch N] | --build camera.tsv parse group axisX axisY axisZ units_per_m near_m far_m new-profile [--origin sourceX sourceY sourceZ]\n";return 2;}
         DaytonaBridgeCalibration c{};
         Require(ReadDaytonaBridgeCalibration(std::filesystem::path(argv[1]),c),"Camera profile rejected: unreadable, malformed or outside numeric bounds");
         std::cout<<"Camera profile structure accepted; real camera calibration UNTESTED\n";return 0;

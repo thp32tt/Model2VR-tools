@@ -169,6 +169,7 @@ public:
         for(auto key:{L"DAYTONAVR_PROFILE",L"DAYTONAVR_MENU_ONLY",L"DAYTONAVR_SETTINGS",L"DAYTONAVR_WHEEL_PROFILE",
             L"DAYTONAVR_INPUT_PROFILE",L"DAYTONAVR_PRECLIP",L"DAYTONAVR_WHEEL_PROBE",L"DAYTONAVR_WHEEL_PROBE_ID",
             L"MODEL2VR_DAYTONA_CAMERA_TRACE",L"MODEL2VR_DAYTONA_CAMERA_START_SECONDS",L"MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES",
+            L"MODEL2VR_DAYTONA_RIG_STILL",
             L"MODEL2VR_DAYTONA_DRIVE_TIMELINE",L"MODEL2VR_DAYTONA_DRIVE_TIMELINE_START_SECONDS",
             L"MODEL2VR_DAYTONA_DRIVE_IO_TRACE",L"MODEL2VR_DAYTONA_DRIVE_BUS_TRACE",L"MODEL2VR_DAYTONA_CABINET_TRACE",
             L"MODEL2VR_MAME_DRIVE_TRACE",L"MODEL2VR_MAME_SCENE_TRACE"})environment(key,nullptr);
@@ -200,6 +201,10 @@ public:
         require(c.log&&!folder.empty(),"Missing opt-in local diagnostics directory.");
         environment(L"MODEL2VR_DAYTONA_CAMERA_TRACE",(folder/L"camera.tsv").c_str());
         environment(L"MODEL2VR_DAYTONA_CAMERA_SAMPLE_PARSES",L"60");
+        if(!c.vr){
+            environment(L"MODEL2VR_DAYTONA_RIG_STILL",(folder/L"camera-witness.bmp").c_str());
+            log.write("Optional 2D proof: reach the desired view, then press the normal Snapshot key (default F12) once. Witness kept locally.\n");
+        }
         environment(L"MODEL2VR_DAYTONA_DRIVE_TIMELINE",(folder/L"drive-timeline.tsv").c_str());
         // Never infer a device from its position. The native probe uses the
         // selected profile's exact ID. Its sample cap does not end the game.

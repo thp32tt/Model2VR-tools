@@ -28,6 +28,18 @@ def patch_screen_header(original):
     anchor="\tscreen_device &set_video_attributes(u32 flags)"
     return replace_once(original.decode(),anchor,
         "\tu32 video_attributes() const noexcept { return m_video_attributes; }\n"+anchor).encode()
+def patch_snapshot_host(original):
+    if git_blob(original)!="f93ea6d41f6aa48c07dcfd40d60473ea5481b14c":
+        raise ValueError("Expected exact MAME 0.289 video.cpp")
+    s=replace_once(original.decode(),'#include "ui/uimain.h"',
+        '#include "ui/uimain.h"\n#include "../mame/sega/daytona_camera_probe.hpp"')
+    # The real manual snapshot request is separate from automatic timed
+    # screenshots. The existing native snapshot continues without changes.
+    anchor="void video_manager::save_active_screen_snapshots()\n{"
+    return replace_once(s,anchor,anchor+
+        '\n\tif (!machine().paused() && std::string_view(machine().system().name) == "daytona")\n'
+        '\t\tmodel2vr_mame::RequestDaytonaRigStill();').encode()
+
 def patch_winmain(original):
     if git_blob(original)!=WINMAIN_BLOB:
         raise ValueError("Expected exact MAME 0.289 winmain.cpp")
@@ -215,6 +227,7 @@ def patch_video(original):
         "\t\t\t\t\t\t\tdaytona_camera->ProjectedRaster(unsigned(poly - raster->poly_list), *poly, window);")
     s=replace_once(s,"\tmodel2vr_trace.Plane(bitmap, false);",
         "\tmodel2vr_trace.Plane(bitmap, false);\n"
+        '\tmodel2vr_mame::DaytonaRigKey witness{};\n'
         "\tif (daytona_admission.camera_parse)\n"
         "\t\tmodel2vr_mame::DaytonaCameraObservations().BeginRaster(daytona_admission.camera_parse, !m_render_test_mode && !m_render_done, m_crtc_xoffset, m_crtc_yoffset, m_raster->poly_list_index);")
     s=replace_once(s,"void model2_state::render_frame_start()\n{",
@@ -312,7 +325,7 @@ def patch_video(original):
     # Consume the unowned stage at the real screen-update boundary as well.
     s=replace_once(s,"\tmodel2vr_trace.Finish();",
         "\tm_raster->model2vr_preclip.Invalidate();\n\tmodel2vr_trace.Finish();")
-    return replace_once(s,"\tmodel2vr_trace.Finish();",
+    s=replace_once(s,"\tmodel2vr_trace.Finish();",
         '\tconst bool daytona_scene_published = model2vr_trace.Finish(model2vr_mame::SceneFrame::Clock::now(), daytona_admission.expires);\n'
         '\tif (std::string_view(machine().system().name) == "daytona") {\n'
         '\t\tmodel2vr_mame::RecordDaytonaClipCadence(screen.frame_number(), cliprect, screen.visible_area(), daytona_scene_published, daytona_geometry);\n'
@@ -323,8 +336,20 @@ def patch_video(original):
         '\t\tif (daytona_admission.camera_parse) {\n'
         '\t\t\tconst auto t = machine().scheduler().daytona_capture_time();\n'
         '\t\t\tmodel2vr_mame::WriteDaytonaCameraScreenLink(stderr, daytona_admission, screen.frame_number(), t.seconds(), t.attoseconds(), model2vr_mame::DaytonaFullVisibleClip(cliprect, screen.visible_area()), daytona_scene_published, daytona_forwarded);\n'
-        '\t\t\tmodel2vr_mame::DaytonaCameraObservations().FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number(), model2vr_mame::DaytonaCabinetViewLampMask(m_lamps));\n'
-        '\t\t}\n\t}').encode()
+        '\t\t\tconst auto& visible = screen.visible_area();\n'
+        '\t\t\tconst bool witness_full = daytona_geometry == model2vr_mame::DaytonaGeometryOutcome::NoAdmission && model2vr_mame::DaytonaFullVisibleClip(cliprect, visible) && visible.min_x >= 0 && visible.min_y >= 0 && visible.max_x < bitmap.width() && visible.max_y < bitmap.height();\n'
+        '\t\t\tmodel2vr_mame::DaytonaCameraObservations().FinishRaster(stderr, daytona_admission.camera_parse, screen.frame_number(), model2vr_mame::DaytonaCabinetViewLampMask(m_lamps), witness_full, &witness);\n'
+        '\t\t}\n'
+        '\t}')
+    # The earlier scene-tap finish precedes the last foreground tile copy.
+    # Copy the exact FINAL native bitmap only after that original operation.
+    return replace_once(s,"\tcopybitmap_trans(bitmap, m_sys24_bitmap, 0, 0, 0, 0, cliprect, 0);\n\n\treturn 0;\n}",
+        "\tcopybitmap_trans(bitmap, m_sys24_bitmap, 0, 0, 0, 0, cliprect, 0);\n"
+        "\tif (witness.parse) {\n"
+        "\t\tconst auto& visible = screen.visible_area();\n"
+        "\t\tif (!model2vr_mame::WriteDaytonaRigStill(stderr, model2vr_mame::DaytonaPathEnv(model2vr_mame::DaytonaRigStillEnv), witness, visible.min_x, visible.min_y, visible.width(), visible.height(), [&bitmap](int y, int x) noexcept { return bitmap.pix(y, x); }))\n"
+        '\t\t\tstd::fprintf(stderr, "DaytonaVR rig still: WRITE_FAILED (local file not accepted).\\n");\n'
+        "\t}\n\n\treturn 0;\n}").encode()
 def patch_header(original):
     s=instrument_header(original).decode()
     s=replace_once(s,'#include "model2vr_geometry_source.hpp"',
@@ -584,6 +609,7 @@ def main():
     win=a.mame_root/"src/osd/windows/winmain.cpp"
     dinput=a.mame_root/"src/osd/modules/input/input_dinput.cpp"
     source={a.mame_root/"src/emu/schedule.h":patch_schedule_header,
+            a.mame_root/"src/emu/video.cpp":patch_snapshot_host,
             a.mame_root/"src/emu/screen.h":patch_screen_header,sega/"model2_v.cpp":patch_video,sega/"model2.h":patch_header,
             sega/"model2.cpp":patch_driver,win:patch_winmain,dinput:patch_dinput}
     original={p:p.read_bytes() for p in source}
@@ -594,7 +620,7 @@ def main():
            "daytona_scene_mailbox.hpp","model2vr_drive_trace.hpp","daytona_bridge_abi.h",
            "daytona_bridge_convert.hpp","daytona_bridge_client.hpp","daytona_bridge_producer.hpp","daytona_cabinet_controls.hpp","daytona_drive_bus.hpp",
            "daytona_wheel_input.hpp","daytona_native_calibration.hpp","daytona_preclip_stage.hpp",
-           "daytona_selected_wheel.hpp","daytona_dinput_effect.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_view_profile.hpp","daytona_native_path.hpp","daytona_wheel_telemetry.hpp")
+           "daytona_selected_wheel.hpp","daytona_dinput_effect.hpp","daytona_cabinet_trace.hpp","daytona_camera_probe.hpp","daytona_rig_witness.hpp","daytona_view_profile.hpp","daytona_native_path.hpp","daytona_wheel_telemetry.hpp")
     headers={sega/n:Path(__file__).with_name(n).read_bytes() for n in names}
     if any(p.exists() for p in headers):
         raise ValueError("Refusing to overwrite existing bridge headers")

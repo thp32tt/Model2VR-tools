@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "daytona_native_path.hpp"
+#include "daytona_rig_witness.hpp"
 #include "model2vr_geometry_source.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -89,6 +90,13 @@ class DaytonaCameraProbe {
     bool active_=false,stopped_=false,finished_=false,suspended_=false;
     DaytonaCameraTerminal failure_=DaytonaCameraTerminal::NoRecords;
     std::FILE* file_=nullptr;
+    std::uint64_t rig_after_=0,rig_until_=0;
+    DaytonaRigClock::time_point rig_expires_{};
+    bool rig_done_=false;
+    bool RigPending(DaytonaRigClock::time_point now) noexcept {
+        if(rig_until_&&(parse_>rig_until_||now>=rig_expires_))rig_until_=0;
+        return rig_until_!=0;
+    }
     bool Write(const std::string& s) noexcept {
         if(std::fwrite(s.data(),1,s.size(),file_)!=s.size()||std::fflush(file_)!=0){
             stopped_=true;failure_=DaytonaCameraTerminal::WriteFailed;return false;
@@ -98,6 +106,17 @@ class DaytonaCameraProbe {
 public:
     explicit DaytonaCameraProbe(std::FILE* file=nullptr,int start_seconds=0,int sample_parses=60) noexcept:
         start_seconds_(start_seconds),sample_parses_(sample_parses),file_(file){}
+    // This request is set by the actual F12 UI event, not by a synthetic
+    // frame or the automatic end-of-timer screenshot. Wait for a new parse.
+    bool RequestRigStill(bool configured,DaytonaRigClock::time_point now=DaytonaRigClock::now()) noexcept {
+        constexpr std::uint64_t budget=120;
+        if(!configured||!file_||finished_||stopped_||suspended_||rig_done_||records_>=600||
+           parse_>static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())-budget||
+           RigPending(now))return false;
+        rig_after_=parse_;rig_until_=parse_+budget;
+        rig_expires_=now+std::chrono::seconds(5);
+        return true;
+    }
     void Invalidate() noexcept {
         active_=false;size_=0;polys_=0;
         raster_state_=RasterState::Idle;raster_size_=0;raster_group_=0;
@@ -107,7 +126,7 @@ public:
     // Actual machine exit is terminal, unlike reset or pause.
     bool Finish(DaytonaCameraReport* report=nullptr) noexcept {
         if(finished_)return false;
-        finished_=true;Invalidate();
+        finished_=true;rig_until_=0;Invalidate();
         if(report){
             report->records=records_;report->last_parse=sealed_parse_;
             report->status=start_seconds_<0||start_seconds_>86400||sample_parses_<1||sample_parses_>60?
@@ -120,7 +139,7 @@ public:
         stopped_=true;return true;
     }
     void ResetSampling() noexcept {
-        Invalidate();
+        rig_until_=0;Invalidate();
         if(stopped_)return;
         eligible_=0;last_sec_=-1;last_atto_=0;
         if(epoch_==std::numeric_limits<std::int64_t>::max()){
@@ -152,7 +171,8 @@ public:
         // Preserve the global parse ID, and open a new time epoch only
         // through the actual reset/pause lifecycle.
         if(sec<last_sec_||(sec==last_sec_&&atto<last_atto_))return;
-        active_=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
+        const bool regular=(eligible_++%static_cast<unsigned>(sample_parses_))==0;
+        active_=regular||(rig_until_&&RigPending(DaytonaRigClock::now()));
     }
     bool Active()const noexcept{return active_;}
     std::uint64_t LastSealedParse()const noexcept{return sealed_parse_;}
@@ -245,7 +265,9 @@ public:
     // Emit only aggregate metadata, never individual vertices or assets.
     // COMPLETE means all retained slots reached projection exactly once;
     // it does not prove coverage, cockpit identity, stereo or HMD delivery.
-    bool FinishRaster(std::FILE* out,std::uint64_t id,std::uint64_t frame,int lamps=-1) noexcept {
+    bool FinishRaster(std::FILE* out,std::uint64_t id,std::uint64_t frame,int lamps=-1,
+                      bool full_visible=false,DaytonaRigKey* rig=nullptr) noexcept {
+        if(rig)*rig={};
         if(!id||id!=sealed_parse_||active_||raster_state_==RasterState::Idle)return false;
         bool complete=RasterActive();
         for(unsigned i=0;i<size_;++i)
@@ -263,9 +285,19 @@ public:
         }
         if(std::fprintf(out,"DaytonaVR camera raster end: parse=%llu frame=%llu status=%s groups=%u\n",
             parse_id,screen_frame,status,complete?size_:0)<0)return false;
-        if(complete&&lamps>=0&&lamps<=15)
-            return std::fprintf(out,"DaytonaVR cabinet lamps: epoch=%lld parse=%llu frame=%llu vr_mask=%d cockpit=UNVERIFIED\n",
-                static_cast<long long>(epoch_),parse_id,screen_frame,lamps)>=0;
+        if(complete&&lamps>=0&&lamps<=15&&
+            std::fprintf(out,"DaytonaVR cabinet lamps: epoch=%lld parse=%llu frame=%llu vr_mask=%d cockpit=UNVERIFIED\n",
+                static_cast<long long>(epoch_),parse_id,screen_frame,lamps)<0)return false;
+        if(rig&&complete&&full_visible&&rig_until_&&id>rig_after_&&RigPending(DaytonaRigClock::now())){
+            bool has_forward_object=false;
+            for(unsigned i=0;i<size_;++i)
+                has_forward_object=has_forward_object||(groups_[i].kind==GeometryKind::Object&&
+                    raster_counts_[i].positive_z&&groups_[i].fx!=0&&groups_[i].fy!=0);
+            if(has_forward_object){
+                *rig={epoch_,last_sec_,last_atto_,id,frame,size_,lamps>=0&&lamps<=15?lamps:-1};
+                rig_done_=true;rig_until_=0;
+            }
+        }
         return true;
     }
     bool Seal(bool complete,std::int64_t sec,std::int64_t atto) noexcept {
@@ -316,6 +348,13 @@ inline DaytonaCameraSink& DaytonaCameraCaptureSink(){
     static DaytonaCameraSink sink;return sink;
 }
 inline DaytonaCameraProbe& DaytonaCameraObservations(){return DaytonaCameraCaptureSink().probe;}
+inline void RequestDaytonaRigStill() noexcept {
+    const auto* path=DaytonaPathEnv(DaytonaRigStillEnv);
+    const auto* profile=DaytonaPathEnv("DAYTONAVR_PROFILE");
+    const auto* menu=DaytonaPathEnv("DAYTONAVR_MENU_ONLY");
+    if(path&&*path&&!(profile&&*profile)&&!(menu&&*menu)&&DaytonaCameraObservations().RequestRigStill(true))
+        std::fprintf(stderr,"DaytonaVR rig still request: waiting for next complete native frame.\n");
+}
 // Called only by actual machine exit. Report flushed complete records,
 // not a complete race, calibrated camera, or delivered stereo frames.
 inline void FinishDaytonaCameraObservations() noexcept {

@@ -33,6 +33,8 @@ jobs:
           python3 test_daytona_wheel_calibrate.py /tmp/daytona-wheel-calibrate
           g++ -std=c++17 -Wall -Wextra -Werror daytona_camera_check.cpp -o /tmp/daytona-camera-check
           python3 test_daytona_camera_check.py /tmp/daytona-camera-check
+          g++ -std=c++17 -Wall -Wextra -Werror daytona_rig_witness_test.cpp -o /tmp/daytona-rig-witness
+          python3 test_daytona_rig_witness.py /tmp/daytona-camera-check /tmp/daytona-rig-witness
           g++ -std=c++17 -Wall -Wextra -Werror daytona_camera_probe_test.cpp -o /tmp/daytona-camera
           /tmp/daytona-camera
           g++ -std=c++17 -Wall -Wextra -Werror daytona_drive_bus_test.cpp -o /tmp/daytona-bus
@@ -70,6 +72,7 @@ jobs:
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/screen.h -o /tmp/daytona-mame/src/emu/screen.h
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/schedule.h -o /tmp/daytona-mame/src/emu/schedule.h
           curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/screen.cpp -o /tmp/daytona-core-screen.cpp
+          curl -fLsS https://raw.githubusercontent.com/mamedev/mame/mame0289/src/emu/video.cpp -o /tmp/daytona-mame/src/emu/video.cpp
           python3 research/mame-pcvr/apply_daytona_bridge.py /tmp/daytona-mame --apply
           python3 research/mame-pcvr/test_daytona_capture_wiring.py /tmp/daytona-mame
           python3 research/mame-pcvr/test_daytona_dinput_recovery.py /tmp/daytona-mame/src/osd/modules/input/input_dinput.cpp
@@ -224,6 +227,7 @@ jobs:
           & .\research\mame-pcvr\test_daytona_capture_profile.ps1
           & .\research\mame-pcvr\test_daytona_package_integrity.ps1
           python research/mame-pcvr/test_daytona_camera_check.py .\build\Release\DaytonaCameraCheck.exe
+          python research/mame-pcvr/test_daytona_rig_witness.py .\build\Release\DaytonaCameraCheck.exe .\build\Release\daytona_rig_witness_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & .\build\Release\daytona_camera_probe_test.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -23,7 +23,8 @@ with TemporaryDirectory() as tmp:
     assert b'powershell' not in (root/'00-PLAY-DAYTONA.bat').read_bytes().lower()
     # Deliberately polluted inherited state must not select a mode.
     env={**os.environ,'DAYTONAVR_PROFILE':'none','DAYTONAVR_MENU_ONLY':'1',
-          'DAYTONAVR_WHEEL_PROFILE':'none','MODEL2VR_DAYTONA_DRIVE_TIMELINE':'unexpected.tsv'}
+          'DAYTONAVR_WHEEL_PROFILE':'none','MODEL2VR_DAYTONA_DRIVE_TIMELINE':'unexpected.tsv',
+          'MODEL2VR_DAYTONA_RIG_STILL':'unexpected.bmp'}
 
     def run(keys, expected=1, mock=False):
         p=subprocess.run([os.environ['COMSPEC'],'/d','/c',r'..\00-PLAY-DAYTONA.bat'],
@@ -32,7 +33,7 @@ with TemporaryDirectory() as tmp:
         assert p.returncode==expected,(p.returncode,p.stdout)
         if not mock:
             assert b'Play: ' not in p.stdout and b'Game exit=' not in p.stdout,p.stdout
-        assert not list(root.glob('capture-*')) and not (root/'unexpected.tsv').exists()
+        assert not list(root.glob('capture-*')) and not (root/'unexpected.tsv').exists() and not (root/'unexpected.bmp').exists()
         return p.stdout
 
     out=run('D')
@@ -68,9 +69,12 @@ with TemporaryDirectory() as tmp:
     (root/'selected-wheel.txt').write_text('ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\n')
     out=run('L\nW\nV',0,True)
     assert b'Synthetic VR+W+L request received' in out and b'Game exit=0' in out,out
+    out=run('L\nD',7,True)
+    assert b'Synthetic desktop witness path only' in out and b'Game exit=7' in out,out
+    assert not list(root.glob('daytona-play-*/camera-witness.bmp'))
     out=run('D',9,True)
     assert b'Synthetic desktop request received' in out and b'Game exit=9' in out,out
-    assert len(list(root.glob('daytona-play-*/game-verbose.log')))==2
+    assert len(list(root.glob('daytona-play-*/game-verbose.log')))==3
     (root/'00-PLAY-DAYTONA.bat').write_bytes((root/'00-PLAY-DAYTONA.bat').read_bytes()+b'\r\n')
     out=run('D')
     assert b'Package hash mismatch:' in out and b'Checking local ROM set' not in out,out

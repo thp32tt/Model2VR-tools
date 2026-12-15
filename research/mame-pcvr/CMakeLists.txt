@@ -26,6 +26,7 @@ add_executable(DaytonaWheelCalibrate daytona_wheel_calibrate.cpp)
 add_executable(DaytonaCameraCheck daytona_camera_check.cpp)
 add_executable(DaytonaDriveCheck daytona_drive_check.cpp)
 add_executable(daytona_camera_probe_test daytona_camera_probe_test.cpp)
+add_executable(daytona_rig_witness_test daytona_rig_witness_test.cpp)
 add_executable(daytona_drive_bus_test daytona_drive_bus_test.cpp)
 add_executable(daytona_bridge_test daytona_bridge_test.cpp)
 # Both CI jobs already request daytona_bridge_test. Make its Windows native
@@ -103,7 +104,7 @@ endif()
 # the native MSVC run. MinGW does not infer wmain, and its default DLL
 # prefix disagrees with the names the client resolves on Windows.
 if(MINGW)
-  foreach(helper DaytonaWheelCalibrate DaytonaCameraCheck DaytonaDriveCheck)
+  foreach(helper DaytonaWheelCalibrate DaytonaCameraCheck DaytonaDriveCheck daytona_rig_witness_test)
     target_link_options(${helper} PRIVATE -municode)
   endforeach()
   if(TARGET DaytonaVRRenderer)

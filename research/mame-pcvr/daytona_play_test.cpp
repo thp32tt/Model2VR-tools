@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "daytona_play.hpp"
+#include "daytona_native_path.hpp"
 #include <sstream>
 #include <cstdlib>
 using namespace daytona_play;
@@ -104,6 +105,7 @@ int main(int argc,char** argv){
         if(has("-verifyroms")){
             CHECK(!exists("DAYTONAVR_WHEEL_PROFILE")&&!exists("DAYTONAVR_PROFILE"));
             CHECK(!exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&!exists("DAYTONAVR_WHEEL_PROBE"));
+            CHECK(!exists("MODEL2VR_DAYTONA_RIG_STILL"));
             std::cout<<"Synthetic audit only\n";return 0;
         }
         CHECK(has("daytona")&&has("-keepaspect")&&has("dinput")&&!has("-str")&&!has("-seconds_to_run"));
@@ -112,9 +114,18 @@ int main(int argc,char** argv){
             CHECK(has("1280x720")&&has("-noswitchres")&&has("-verbose")&&!has("-switchres"));
             CHECK(exists("DAYTONAVR_WHEEL_PROFILE")&&exists("DAYTONAVR_PROFILE")&&exists("DAYTONAVR_WHEEL_PROBE"));
             CHECK(exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&exists("MODEL2VR_DAYTONA_CAMERA_TRACE"));
+            CHECK(!exists("MODEL2VR_DAYTONA_RIG_STILL"));
             std::cout<<"Synthetic VR+W+L request received\n";return 0;
         }
-        CHECK(has("-nowindow")&&has("d3d")&&!has("-verbose")&&!has("-switchres"));
+        CHECK(has("-nowindow")&&has("d3d")&&!has("-switchres"));
+        if(has("-verbose")){
+            const auto* p=model2vr_mame::DaytonaPathEnv("MODEL2VR_DAYTONA_RIG_STILL");
+            CHECK(p&&std::filesystem::path(p).filename()=="camera-witness.bmp");
+            CHECK(exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&exists("MODEL2VR_DAYTONA_CAMERA_TRACE"));
+            CHECK(!exists("DAYTONAVR_PROFILE")&&!exists("DAYTONAVR_WHEEL_PROFILE"));
+            std::cout<<"Synthetic desktop witness path only\n";return 7;
+        }
+        CHECK(!exists("MODEL2VR_DAYTONA_RIG_STILL"));
         CHECK(!exists("DAYTONAVR_WHEEL_PROFILE")&&!exists("DAYTONAVR_PROFILE")&&!exists("DAYTONAVR_WHEEL_PROBE"));
         CHECK(!exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&!exists("MODEL2VR_DAYTONA_CAMERA_TRACE"));
         std::cout<<"Synthetic desktop request received\n";return 9;
