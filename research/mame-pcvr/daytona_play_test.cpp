@@ -5,6 +5,7 @@
 #include <cstdlib>
 using namespace daytona_play;
 #define CHECK(ok) do{if(!(ok))throw std::runtime_error("Check failed at line "+std::to_string(__LINE__));}while(0)
+#include "daytona_play_evidence_test.hpp"
 namespace {
 struct Host {
     int fail=0,audit=0,game=0,started=0;
@@ -97,8 +98,11 @@ void testSessionReceipt(){
 }
 
 int main(int argc,char** argv){
-    if(argc==1)testSessionReceipt();
+    if(argc==1){testSessionReceipt();evidence_fixture::TestLaunchEvidence();}
     if(argc>1){
+        // CRT text mode supplies CRLF on Windows; preserve the same bytes
+        // as the real MAME child without emitting a double carriage return.
+        auto emit=[](std::string_view line){for(char c:line)if(c!='\r')std::cout.put(c);};
         auto exists=[](const char* key){return std::getenv(key)!=nullptr;};
         std::vector<std::string> tokens(argv+1,argv+argc);
         auto has=[&](std::string_view s){return std::find(tokens.begin(),tokens.end(),s)!=tokens.end();};
@@ -106,6 +110,14 @@ int main(int argc,char** argv){
             CHECK(!exists("DAYTONAVR_WHEEL_PROFILE")&&!exists("DAYTONAVR_PROFILE"));
             CHECK(!exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&!exists("DAYTONAVR_WHEEL_PROBE"));
             CHECK(!exists("MODEL2VR_DAYTONA_RIG_STILL"));
+            if(std::filesystem::is_regular_file("roms/.fixture-model1io-missing")){
+                emit(evidence_fixture::missing); emit(evidence_fixture::bad_set);
+                return 2;
+            }
+            if(std::filesystem::is_regular_file("roms/.fixture-model1io-wrong")){
+                emit(evidence_fixture::wrong_crc); emit(evidence_fixture::wrong_size); emit(evidence_fixture::bad_set);
+                return 2;
+            }
             std::cout<<"Synthetic audit only\n";return 0;
         }
         CHECK(has("daytona")&&has("-keepaspect")&&has("dinput")&&!has("-str")&&!has("-seconds_to_run"));
@@ -115,7 +127,9 @@ int main(int argc,char** argv){
             CHECK(exists("DAYTONAVR_WHEEL_PROFILE")&&exists("DAYTONAVR_PROFILE")&&exists("DAYTONAVR_WHEEL_PROBE"));
             CHECK(exists("MODEL2VR_DAYTONA_DRIVE_TIMELINE")&&exists("MODEL2VR_DAYTONA_CAMERA_TRACE"));
             CHECK(!exists("MODEL2VR_DAYTONA_RIG_STILL"));
-            std::cout<<"Synthetic VR+W+L request received\n";return 0;
+            std::cout<<"Synthetic VR+W+L request received\n";
+            emit(evidence_fixture::screen4); emit(evidence_fixture::group); emit(evidence_fixture::end);
+            return 0;
         }
         CHECK(has("-nowindow")&&has("d3d")&&!has("-switchres"));
         if(has("-verbose")){

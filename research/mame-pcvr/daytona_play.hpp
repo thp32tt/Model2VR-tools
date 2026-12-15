@@ -251,7 +251,7 @@ template<class Host> int launch(Host& host,const Choice& c){
     if(c.wheel)host.validateWheel();
     const int status=host.run({"-verifyroms","daytona","-noreadconfig","-rompath","roms"},true,c);
     if(status!=0){
-        if(status==2)throw std::runtime_error("ROM audit failed. Check your own daytona.zip and, for split sets, model1io.zip in roms. No game started.");
+        if(status==2)throw std::runtime_error("ROM audit failed. See the specific local findings above; no game started.");
         throw std::runtime_error("ROM audit did not complete; no game started.");
     }
     if(c.vr)host.enableCamera();

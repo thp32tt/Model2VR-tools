@@ -2,6 +2,7 @@
 // Windows player for the local, user-owned ROM directory. No shell script
 // interpreter, download, input inference or physical force actuation.
 #include "daytona_play.hpp"
+#include "daytona_play_evidence.hpp"
 #include "daytona_selected_wheel.hpp"
 #include "daytona_view_profile.hpp"
 #include <bcrypt.h>
@@ -239,6 +240,8 @@ public:
         // Drain native stdout/stderr even when logging is off or capped. Never
         // wait for EOF from a grandchild process after the game has exited.
         SessionReceipt receipt;
+        RomAuditReceipt audit_report;
+        CapturedFrameReceipt camera_report;
         std::array<char,16384> data{};bool observed=false;std::string last;
         ULONGLONG next=0;bool pipeOpen=true;DWORD state=WAIT_TIMEOUT;
         do{
@@ -251,8 +254,13 @@ public:
                 if(!ReadFile(read.get(),data.data(),std::min(ready,static_cast<DWORD>(data.size())),&received,nullptr)||!received){
                     pipeOpen=false;break;
                 }
-                if(!audit&&c.vr)receipt.feed({data.data(),received});
-                log.write({data.data(),received});
+                const std::string_view bytes(data.data(),received);
+                if(audit)audit_report.feed(bytes);
+                else{
+                    if(c.vr)receipt.feed(bytes);
+                    if(c.log)camera_report.feed(bytes);
+                }
+                log.write(bytes);
             }
             if(!audit&&state==WAIT_TIMEOUT&&GetTickCount64()>=next){
                 next=GetTickCount64()+400;
@@ -270,7 +278,11 @@ public:
         DWORD code=0;
         require(GetExitCodeProcess(process.get(),&code)!=0,"No native exit code.");
         if(!audit&&!observed)log.write("MAME window size unobserved.\n");
-        if(!audit&&c.vr)log.write(receipt.summary(code));
+        if(audit)log.write(audit_report.summary(code));
+        else{
+            log.write(camera_report.summary(c.vr,c.log,code));
+            if(c.vr)log.write(receipt.summary(code));
+        }
         log.write(std::string(audit?"ROM audit":"Game")+" exit="+std::to_string(code)+"\n");
         return code>255?1:static_cast<int>(code);
     }

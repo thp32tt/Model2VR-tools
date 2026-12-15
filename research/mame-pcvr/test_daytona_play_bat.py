@@ -37,7 +37,7 @@ with TemporaryDirectory() as tmp:
         return p.stdout
 
     out=run('D')
-    assert b'ROM audit failed.' in out and b'model1io.zip' in out,out
+    assert b'ROM audit failed.' in out and b'DAYTONA_SET_NOT_FOUND:' in out and b'model1io.zip' not in out,out
     assert not list(root.glob('daytona-play-*/game-verbose.log'))
     out=run('bad&echo BAD>bad.txt\nq',0)
     assert b'Invalid size;' in out and not (root/'bad.txt').exists() and not (caller/'bad.txt').exists()
@@ -69,13 +69,28 @@ with TemporaryDirectory() as tmp:
     (root/'selected-wheel.txt').write_text('ID\n0 1 2 -60000 0 60000 0 60000 -60000 -60000 60000 -1 -1 -1 -1 -1 -1 -1\n')
     out=run('L\nW\nV',0,True)
     assert b'Synthetic VR+W+L request received' in out and b'Game exit=0' in out,out
+    assert b'CAMERA_FRAME_MATCHED_QUEUED parse=42 native_frame=24' in out,out
+    assert b'HMD_STEREO_UNVERIFIED; FFB_PHYSICAL_OFF_UNTESTED' in out and b'XR game projection unconfirmed' in out,out
+    assert b'XR software submissions=' not in out,out
+    for name, required, forbidden in [
+        ('missing',[b'MODEL1IO_MISSING:',b'model1io.zip'],[b'MODEL1IO_BAD_CHECKSUM:', b'MODEL1IO_BAD_LENGTH:']),
+        ('wrong',[b'MODEL1IO_BAD_CHECKSUM:',b'MODEL1IO_BAD_LENGTH:'],[b'MODEL1IO_MISSING:']),
+    ]:
+        marker=root/'roms'/('.fixture-model1io-'+name)
+        marker.touch()
+        try:
+            out=run('D')
+            assert all(x in out for x in required) and all(x not in out for x in forbidden),out
+            assert b'No game started.' in out or b'no game started.' in out,out
+        finally:
+            marker.unlink()
     out=run('L\nD',7,True)
-    assert b'Synthetic desktop witness path only' in out and b'Game exit=7' in out,out
+    assert b'Synthetic desktop witness path only' in out and b'Game exit=7' in out and b'CAMERA_FRAME_UNCONFIRMED' in out,out
     assert not list(root.glob('daytona-play-*/camera-witness.bmp'))
     out=run('D',9,True)
-    assert b'Synthetic desktop request received' in out and b'Game exit=9' in out,out
+    assert b'Synthetic desktop request received' in out and b'Game exit=9' in out and b'CAMERA_NOT_REQUESTED' in out,out
     assert len(list(root.glob('daytona-play-*/game-verbose.log')))==3
     (root/'00-PLAY-DAYTONA.bat').write_bytes((root/'00-PLAY-DAYTONA.bat').read_bytes()+b'\r\n')
     out=run('D')
-    assert b'Package hash mismatch:' in out and b'Checking local ROM set' not in out,out
+    assert b'Package hash mismatch:' in out and b'Checking local ROM set' not in out and b'MODEL1IO_' not in out,out
     print('PASS staged player BAT: empty ROM, malformed input, calibration, logging, package mismatch; no game launched.')
